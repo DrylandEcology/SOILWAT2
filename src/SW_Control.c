@@ -554,9 +554,15 @@ static void begin_year_site(SW_RUN *sw, LOG_INFO *siteLog) {
     SW_SKY_new_year(
         sw->ModelSim,
         sw->ModelSim->yearIdxSpinSim,
-        sw->RunIn.SkyRunIn.snow_density,
-        sw->RunIn.SkyRunIn.snow_density_daily
+        &sw->RunIn.SkyRunIn,
+        sw->WeatherIn,
+        &sw->RunIn.ModelRunIn,
+        &sw->AtmDemSim,
+        siteLog
     );
+    if (siteLog->stopRun) {
+        return; // Exit function prematurely due to error
+    }
 
     // SW_FLW_new_year() not needed
     SW_SIT_new_year(
@@ -923,7 +929,10 @@ static void fill_weather_blocks(
             missingDays =
                 (Bool) (needed[(2 * site) + block] &&
                         SW_WTH_any_day_missing(
-                            target, blockFirst[block], blockLast[block]
+                            target,
+                            blockFirst[block],
+                            blockLast[block],
+                            SW_Runs[site].WeatherIn->use_shortWaveRadMonthly
                         ));
 
             if (missingDays && block == 1) {
@@ -2321,7 +2330,15 @@ void SW_CTL_init_run(SW_RUN *sw, LOG_INFO *siteLog, LOG_INFO *main_LogInfo) {
     // SW_MKV_init_run() not needed
     SW_PET_init_run(&sw->AtmDemSim);
 
-    SW_SKY_init_run(&sw->RunIn.SkyRunIn, siteLog);
+    // SW_SKY_init_run() must be called after `SW_PET_init_run()`
+    SW_SKY_init_run(
+        &sw->RunIn.SkyRunIn,
+        sw->WeatherIn,
+        &sw->RunIn.ModelRunIn,
+        sw->ModelIn->startyr,
+        &sw->AtmDemSim,
+        siteLog
+    );
     // False positive, incorrect path of execution is assumed by Clang Tidy
     // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
     if (siteLog->stopRun) {

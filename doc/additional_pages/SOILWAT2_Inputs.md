@@ -290,12 +290,18 @@ Daily weather:
     \ref weathsetupin are ignored.
     Otherwise, daily weather is read from text files as for txt-based runs.
 
-Mean monthly climate (cloud cover, wind speed, and relative humidity):
+Mean monthly climate (cloud cover, wind speed, relative humidity, and
+downward surface shortwave radiation):
   * The flags for mean monthly inputs in \ref weathsetupin
     activate the use of mean monthly values (for all modes).
   * Values are read from \ref climatein (txt-based) or,
     for each variable of the input group `inClimate` that is enabled in
     \ref SW2_netCDF_input_variables, from netCDF files (nc-based).
+  * All rows of \ref climatein are required, but values of a variable
+    are used and validated only if its monthly flag is activated;
+    otherwise, they may be `nan`.
+    Mean monthly snow density and number of precipitation events per day
+    (\ref climatein) are always used.
 
 All other settings in \ref weathsetupin (e.g., weather generator,
 fixes to weather inputs, description of shortwave radiation, and scaling
@@ -344,11 +350,123 @@ parameters) apply to all modes.
     \ref weathsetupin is activated; a monthly flag overrides the
     corresponding daily inputs (for humidity: all daily humidity inputs),
     including enabled `inWeather` variables in nc-based runs.
+  * Mean monthly downward surface shortwave radiation is used if the
+    corresponding monthly flag in \ref weathsetupin is activated
+    (see \ref monthly_rsds); it overrides daily shortwave radiation inputs.
   * Every simulated day requires values of air temperature, precipitation,
     wind speed, actual vapor pressure (from any humidity input), and
-    cloud cover or shortwave radiation.
+    cloud cover or shortwave radiation (daily or mean monthly).
     Missing values may be imputed (see weather generator in
     \ref weathsetupin).
+
+### Mean monthly shortwave radiation {#monthly_rsds}
+
+Mean monthly downward surface shortwave radiation inputs are used
+if the monthly flag in \ref weathsetupin is activated. The input values are
+obtained from \ref climatein (txt-based) or via variable `shortWaveRad` from
+the input group `inClimate` (nc-based).
+Units and definition are described by the same setting of \ref weathsetupin
+as for daily inputs (`desc_rsds`):
+  * 0: mean daily global horizontal irradiation [MJ m-2 d-1]
+  * 1: flux density [W m-2] averaged over 24 hours
+  * 2: flux density [W m-2] averaged over the daylight period
+
+Mean monthly inputs are interpreted as
+  * options 0 and 1: the monthly sum of irradiation divided by the number
+    of days in the month (i.e., the arithmetic mean of daily values);
+  * option 2: the monthly sum of irradiation divided by the total daylight
+    duration of the month. This is the mean of daily radiation
+    (each day as flux density averaged over its daylight period) weighted
+    by day length; it differs from the unweighted mean of daily radiation
+    if daily radiation changes together with day length within a month
+    (mostly at high latitudes). Check the definition of the product in use.
+
+Inputs are not converted to other units, also not in nc-based runs
+(column "ncVarUnits" is ignored for `shortWaveRad`).
+Check the units of the product in use.
+
+Mean monthly radiation is not interpolated directly. Instead,
+  * mean monthly radiation is multiplied by the monthly scaling parameter
+    of shortwave radiation,
+  * the mean monthly clearness index of each month is calculated as the
+    ratio of the monthly sums of global horizontal irradiation
+    (from the scaled mean monthly input) and of extraterrestrial horizontal
+    irradiation of the site (calculated for the current calendar year),
+  * the mean monthly clearness index is linearly interpolated to daily values
+    (mean monthly values represent the 15th day of a month), and
+  * daily global horizontal irradiation is the product of the daily
+    clearness index and daily extraterrestrial horizontal irradiation.
+
+Thus, daily radiation retains the astronomical variation within a month.
+Linear interpolation of the clearness index does not exactly preserve
+monthly means, e.g., up to about 3% for the example site;
+deviations can reach tens of percent in months near polar night
+where extraterrestrial irradiation changes steeply within a month
+(e.g., about -46% in February at 75 degrees north for a test case),
+whereas annual sums are much less affected (e.g., -0.6%).
+
+Limits of the mean monthly clearness index:
+  * Months with mean daily extraterrestrial horizontal irradiation below
+    1 MJ m-2 d-1 (at latitudes above about 63 degrees, during and near polar
+    night): the clearness index is undefined or poorly behaved;
+    these months use the clearness index of the nearest month(s) with more
+    extraterrestrial irradiation. Their radiation inputs do not affect
+    results, but they must be valid (finite and not negative).
+  * Mean monthly radiation (after scaling) larger than extraterrestrial
+    radiation is an error unless the fix of radiation inputs is requested in
+    \ref weathsetupin; the fix resets the clearness index to 1 with a warning.
+  * A warning (without modification of the value) is issued if the
+    clearness index of a month is larger than the modeled clear-sky
+    clearness index for clean and dry air (Allen et al. 2006).
+    The modeled clear-sky clearness index is not a physical upper limit:
+    it is empirical, underestimates transmissivity at low sun angles,
+    and does not account for multiple reflections over snow.
+  * The mean monthly clearness index is checked when a simulation run
+    is set up (for the calendar of the first simulation year),
+    i.e., before the simulation starts; warnings are reported only then
+    (and not again when values are re-calculated at changes between
+    leap and non-leap years).
+
+Daily radiation is otherwise treated as observed radiation, e.g.,
+for the estimation of global irradiation on tilted surfaces and,
+if cloud cover is not an input, for the estimation of cloud cover
+(which affects net longwave radiation of potential evapotranspiration).
+If cloud cover is an input (daily or mean monthly), then cloud cover is used
+for longwave radiation and mean monthly radiation for shortwave radiation;
+a warning is issued because the two inputs may be inconsistent.
+
+Notes:
+  * Tilted surfaces: observed radiation (including mean monthly radiation)
+    is separated into direct beam and diffuse radiation with a diffuse
+    fraction that increases with decreasing clearness index
+    (Allen et al. 2006, eq. 41), whereas radiation estimated from cloud cover
+    keeps the diffuse fraction of the clear-sky model. Therefore, switching
+    from cloud cover to mean monthly radiation can change radiation on
+    tilted surfaces considerably even if global horizontal radiation is
+    the same; e.g., for the example site with a 30-degree north-facing slope,
+    annual global tilted irradiation increased by about 20% and potential
+    evapotranspiration by about 10%, whereas potential evapotranspiration of
+    the horizontal site changed by about 0.1%.
+    (The example mean monthly radiation inputs approximate the global
+    horizontal irradiation that the model estimates from cloud cover;
+    thus, these numbers compare two methods to separate and transpose
+    radiation, not observed vs. modeled radiation.)
+    In addition, the diffuse fraction is a nonlinear function of the
+    clearness index; a clearness index that does not vary from day to day
+    (as from mean monthly inputs) underestimates direct beam and
+    overestimates diffuse radiation compared to daily radiation inputs
+    with the same mean (e.g., by about 9% and 15%, respectively, if half of
+    the days have a clearness index of 0.75 and the other half of 0.35);
+    the bias increases with day-to-day variability of the clearness index
+    and vanishes if the daily clearness index is at least 0.42 on all days
+    (where eq. 41 is linear).
+    Global irradiation on tilted surfaces (and thus potential
+    evapotranspiration) is therefore biased, particularly for steep slopes,
+    whereas global horizontal irradiation does not depend on the separation
+    into direct beam and diffuse radiation.
+  * Mean monthly radiation does not represent day-to-day variation of
+    radiation, e.g., lower radiation on wet days; this affects, for instance,
+    potential evapotranspiration on days with precipitation.
 
 ### Humidity
 
@@ -452,7 +570,9 @@ for each calendar month (applied after imputation of missing values):
   * Additive: maximum and minimum air temperature, cloud cover,
     relative humidity (limited to 0 - 100 %)
   * Multiplicative: precipitation, wind speed, actual vapor pressure,
-    shortwave radiation (the latter three limited to values \f$\geq 0\f$)
+    shortwave radiation (the latter three limited to values \f$\geq 0\f$);
+    for mean monthly shortwave radiation, the scaling parameter applies to
+    the mean monthly input (see section on mean monthly shortwave radiation)
 
 Humidity scaling is applied to actual vapor pressure, and relative humidity
 follows (order: temperature, relative humidity, actual vapor pressure):

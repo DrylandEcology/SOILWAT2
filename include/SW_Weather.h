@@ -95,8 +95,13 @@ void check_and_update_dailyInputFlags(
     Bool use_cloudCoverMonthly,
     Bool use_humidityMonthly,
     Bool use_windSpeedMonthly,
+    Bool use_shortWaveRadMonthly,
     Bool *dailyInputFlags,
     LOG_INFO *LogInfo
+);
+
+void SW_WTH_check_cloudCover_shortWaveRadMonthly(
+    const SW_WEATHER_INPUTS *SW_WeatherIn, LOG_INFO *LogInfo
 );
 
 void averageClimateAcrossYears(
@@ -261,10 +266,17 @@ void generateMissingWeather(
     LOG_INFO *LogInfo
 );
 
-Bool SW_WTH_is_day_missing(const SW_WEATHER_HIST *yearWeather, TimeInt doy0);
+Bool SW_WTH_is_day_missing(
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt doy0,
+    Bool use_shortWaveRadMonthly
+);
 
 Bool SW_WTH_any_day_missing(
-    const SW_WEATHER_HIST *yearWeather, TimeInt firstDoy, TimeInt lastDoy
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt firstDoy,
+    TimeInt lastDoy,
+    Bool use_shortWaveRadMonthly
 );
 
 void SW_WTH_copy_days_by_date(

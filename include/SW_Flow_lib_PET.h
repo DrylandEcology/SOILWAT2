@@ -63,6 +63,25 @@ double clearnessindex_diffuse(double K_b);
 
 double actual_horizontal_transmissivityindex(double tau);
 
+double rsds_to_H_gh_factor(
+    unsigned int desc_rsds, double dl, double H_oh, LOG_INFO *LogInfo
+);
+
+void clearnessindex_monthly(
+    SW_ATMD_SIM *SW_AtmDem,
+    double lat,
+    double elev,
+    double slope,
+    double aspect,
+    const double shortWaveRad[],
+    unsigned int desc_rsds,
+    Bool fixMAXRSDS,
+    Bool reportWarnings,
+    const TimeInt cum_monthdays[],
+    double clearnessIndex[],
+    LOG_INFO *LogInfo
+);
+
 
 double solar_radiation(
     SW_ATMD_SIM *SW_AtmDem,

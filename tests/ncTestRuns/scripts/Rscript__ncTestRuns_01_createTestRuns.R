@@ -1416,6 +1416,42 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       count = inDimPermCounts[["clim"]]
     )
 
+    #--- ..** inClimate: shortWaveRad ------
+    # Values represent daily global horizontal irradiation [MJ m-2 d-1]
+    # (`desc_rsds = 0`); they are used only if the mean monthly shortwave
+    # radiation flag in `weathsetup.in` is turned on.
+    # Other sites/grid cells (located near the example site) receive 90% of
+    # the example values (site-specific values that remain below
+    # extraterrestrial irradiation)
+    u <- getModifiedNCUnits(usedUnits, "inClimate", "shortWaveRad")
+    tmpRSDS <- Cloud["ShortWR", , drop = TRUE]
+
+    rSW2st::setVariableNCSW(
+      nc,
+      varName = "shortWaveRad",
+      long_name = "mean monthly downward surface shortwave radiation",
+      dimensions = inDimNames[["clim"]],
+      # units in nc-inputs.tsv are NA because they depend on `desc_rsds`
+      units = if (is.na(u[["ncVarUnitsModified"]])) {
+        "MJ m-2 d-1"
+      } else {
+        u[["ncVarUnitsModified"]]
+      },
+      coordinates = varAttrSp[["coordinates"]],
+      grid_mapping = varAttrSp[["grid_mapping"]],
+      dataType = dataType,
+      values = createTestRunData(
+        x = round(tmpRSDS, digits = nDigsClim),
+        otherValues = round(0.9 * tmpRSDS, digits = nDigsClim),
+        usedUnits = u,
+        dims = inDimCounts[["clim"]],
+        dimPermutation = inDimPerms[["clim"]],
+        spDims = inputSpDims,
+        idExampleSite = idInputExampleSite
+      ),
+      count = inDimPermCounts[["clim"]]
+    )
+
     RNetCDF::close.nc(nc)
   }
 
@@ -3063,14 +3099,24 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   if (identical(listTestRuns[k0, "inWeather"], "gridMET")) {
     #--- ..** inWeather gridMET ------
     desc_rsds <- 1L # shortWaveRad is flux density over 24 hours
-    vars_climate_deactivate <- c("cloudcov", "windspeed", "r_humidity")
+    vars_climate_deactivate <- c(
+      "cloudcov",
+      "windspeed",
+      "r_humidity",
+      "shortWaveRad"
+    )
     fix_weather <- "fixPERCENT"
   }
 
   if (identical(listTestRuns[k0, "inWeather"], "MACAv2METDATA")) {
     #--- ..** inWeather MACAv2METDATA ------
     desc_rsds <- 1L # shortWaveRad is flux density over 24 hours
-    vars_climate_deactivate <- c("cloudcov", "windspeed", "r_humidity")
+    vars_climate_deactivate <- c(
+      "cloudcov",
+      "windspeed",
+      "r_humidity",
+      "shortWaveRad"
+    )
     # rhsmin > rhsmax occurs (e.g., 1983-09-14; independent bias correction)
     fix_weather <- c("fixMINMAX", "fixPERCENT")
   }
@@ -3078,7 +3124,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   if (identical(listTestRuns[k0, "inWeather"], "Daymet")) {
     #--- ..** inWeather Daymet ------
     desc_rsds <- 2L # shortWaveRad is flux density over daylight period
-    vars_climate_deactivate <- c("cloudcov", "r_humidity")
+    vars_climate_deactivate <- c("cloudcov", "r_humidity", "shortWaveRad")
     impute_weather <- 3L # use LOCF to handle fixed 365-day calendar of Daymet
     fix_weather <- c("fixPERCENT", "fixMAXRSDS")
   }
@@ -3118,7 +3164,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     # Set radiation description
     setTxtInput(
       filename = fname,
-      tag = "Description of downward surface shortwave radiation",
+      tag = "# Description of downward surface shortwave radiation",
       value = desc_rsds,
       classic = TRUE
     )
@@ -3134,12 +3180,35 @@ for (k0 in seq_len(nrow(listTestRuns))) {
           cloudcov = "# Mean monthly sky cover$",
           windspeed = "# Mean monthly wind speed$",
           r_humidity = "# Mean monthly relative humidity$",
+          shortWaveRad = "# Mean monthly downward surface shortwave radiation",
           stop(vars_climate_deactivate[[kc]], " is not implemented.")
         ),
         value = 0L,
         classic = TRUE
       )
     }
+  }
+
+  if (identical(listTestRuns[k0, "monthlyRSDS"], "yes")) {
+    # Turn on mean monthly shortwave radiation
+    # (values from inClimate's `monthlyClimate.nc`)
+    stopifnot(!"shortWaveRad" %in% vars_climate_deactivate)
+    setTxtInput(
+      filename = fname,
+      tag = "# Mean monthly downward surface shortwave radiation",
+      value = 1L,
+      classic = TRUE
+    )
+
+    # Turn off cloud cover inputs so that cloud cover is estimated from
+    # shortwave radiation (consistent short- and longwave radiation)
+    stopifnot(!"cloudcov" %in% vars_weather)
+    setTxtInput(
+      filename = fname,
+      tag = "# Mean monthly sky cover$",
+      value = 0L,
+      classic = TRUE
+    )
   }
 
   if (!is.null(vars_weather)) {

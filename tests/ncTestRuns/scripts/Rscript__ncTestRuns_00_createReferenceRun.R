@@ -115,7 +115,8 @@ implementedReferences <- c(
   "example-spinup",
   "example-spinup-slowDyn",
   "example-spinup-slowDyn-unlimitedTime",
-  "example-spinup-startDoy100"
+  "example-spinup-startDoy100",
+  "example-monthlyRSDS"
 )
 
 
@@ -178,6 +179,25 @@ for (k0 in seq_along(dir_refRuns)) {
       filename = fname,
       tag = "# 0 = use historical data only$",
       value = 2L,
+      classic = TRUE
+    )
+  }
+
+  #--- * Turn on mean monthly shortwave radiation (monthlyRSDS) ------
+  # and turn off cloud cover inputs (cloud cover is estimated from
+  # shortwave radiation)
+  if (grepl("monthlyRSDS", basename(dir_refRuns[[k0]]), fixed = TRUE)) {
+    fname <- file.path(dir_refRuns[[k0]], "Input", "weathsetup.in")
+    setTxtInput(
+      filename = fname,
+      tag = "# Mean monthly downward surface shortwave radiation",
+      value = 1L,
+      classic = TRUE
+    )
+    setTxtInput(
+      filename = fname,
+      tag = "# Mean monthly sky cover$",
+      value = 0L,
       classic = TRUE
     )
   }

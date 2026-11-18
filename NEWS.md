@@ -107,6 +107,9 @@
   (spinup, annual climate predictors) is filled with the same calendar dates of
   a complete year (with a warning) (@dschlaep).
 
+* New option to use mean monthly downward surface shortwave radiation
+  instead of daily inputs (#544; @dschlaep).
+
 
 ## Bugfixes
 * Removed user-provided constant N_SUID_ASSIGN (#469; @N1ckP3rsl3y).
@@ -174,6 +177,12 @@
   `"SW2_netCDF_output_variables.tsv"` to select the output time periods of
   each netCDF output variable; the selection must be a subset of the
   time steps requested by `"outsetup.in"`.
+* New flag in `"weathsetup.in"` for mean monthly shortwave radiation.
+* New row in `"climate.in"` with mean monthly downward surface
+  shortwave radiation; values are used and validated only if mean monthly
+  shortwave radiation is turned on (via `"weathsetup.in"`).
+* New nc-input variable `"shortWaveRad"` of the input group `"inClimate"`
+  (in `"SW2_netCDF_input_variables.tsv"`).
 * New inputs `"trimOutputToSimulationTime"` and
   `"enableExpandedSimulationTime"` via `"desc_nc.in"` to trim output files
   to the simulated time period or to enable an expandable simulation

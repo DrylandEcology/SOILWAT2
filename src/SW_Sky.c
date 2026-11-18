@@ -35,15 +35,81 @@
 /* =================================================== */
 /*                INCLUDES / DEFINES                   */
 /* --------------------------------------------------- */
-#include "include/SW_Sky.h"         // for SW_SKY_new_year, SW_SKY_read
-#include "include/filefuncs.h"      // for CloseFile, GetALine, LogError
-#include "include/generic.h"        // for Bool, LOGERROR, swTRUE
-#include "include/SW_datastructs.h" // for LOG_INFO, SW_MODEL, SW_SKY_INPUTS
-#include "include/SW_Defines.h"     // for MAX_FILENAMESIZE, MAX_MONTHS
-#include "include/SW_Files.h"       // for eSky
-#include "include/Times.h"          // for isleapyear, interpolate_monthlyV...
-#include <math.h>                   // for isfinite
-#include <stdio.h>                  // for sscanf, FILE
+#include "include/SW_Sky.h"          // for SW_SKY_new_year, SW_SKY_read
+#include "include/filefuncs.h"       // for CloseFile, GetALine, LogError
+#include "include/generic.h"         // for Bool, LOGERROR, swTRUE
+#include "include/SW_datastructs.h"  // for LOG_INFO, SW_MODEL, SW_SKY_INPUTS
+#include "include/SW_Defines.h"      // for MAX_FILENAMESIZE, MAX_MONTHS
+#include "include/SW_Files.h"        // for eSky
+#include "include/SW_Flow_lib_PET.h" // for clearnessindex_monthly
+#include "include/Times.h"           // for isleapyear, Time_new_year, ...
+#include <math.h>                    // for isfinite, fmax
+#include <stdio.h>                   // for sscanf, FILE
+
+/* =================================================== */
+/*             Local Function Definitions              */
+/* --------------------------------------------------- */
+
+/**
+@brief Mean monthly clearness index from scaled mean monthly shortwave
+radiation inputs
+
+Mean monthly shortwave radiation inputs are multiplied by the monthly
+scaling parameters #SW_WEATHER_INPUTS.scale_shortWaveRad
+before the clearness index is calculated (and checked),
+see clearnessindex_monthly().
+
+@param[in] SkyRunIn Struct of type SW_SKY_INPUTS which describes sky
+    conditions of the simulated site
+@param[in] WeatherIn Struct of type SW_WEATHER_INPUTS holding
+    meteorological input settings
+@param[in] ModelRunIn Struct of type SW_MODEL_RUN_INPUTS holding
+    site location (latitude, elevation, slope, aspect)
+@param[in] reportWarnings Report warnings (errors are always reported)
+@param[in] cum_monthdays Monthly cumulative number of days for "current"
+    year
+@param[in,out] SW_AtmDem Memoized variables pertaining to atmospheric demand
+@param[out] clearnessIndex Array of size #MAX_MONTHS with mean monthly
+    clearness index [0-1]
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void clearnessIndex_from_monthlyInputs(
+    const SW_SKY_INPUTS *SkyRunIn,
+    const SW_WEATHER_INPUTS *WeatherIn,
+    const SW_MODEL_RUN_INPUTS *ModelRunIn,
+    Bool reportWarnings,
+    const TimeInt cum_monthdays[],
+    SW_ATMD_SIM *SW_AtmDem,
+    double clearnessIndex[],
+    LOG_INFO *LogInfo
+) {
+    unsigned int month;
+    double shortWaveRadScaled[MAX_MONTHS];
+
+    // Scale mean monthly inputs (multiplicative, as for daily
+    // shortwave radiation inputs)
+    for (month = 0; month < MAX_MONTHS; month++) {
+        shortWaveRadScaled[month] = fmax(
+            0.,
+            WeatherIn->scale_shortWaveRad[month] * SkyRunIn->shortWaveRad[month]
+        );
+    }
+
+    clearnessindex_monthly(
+        SW_AtmDem,
+        ModelRunIn->latitude,
+        ModelRunIn->elevation,
+        ModelRunIn->slope,
+        ModelRunIn->aspect,
+        shortWaveRadScaled,
+        WeatherIn->desc_rsds,
+        WeatherIn->fixWeatherData[idFixMAXRSDS],
+        reportWarnings,
+        cum_monthdays,
+        clearnessIndex,
+        LogInfo
+    );
+}
 
 /* =================================================== */
 /*             Global Function Definitions             */
@@ -51,6 +117,10 @@
 
 /**
 @brief Reads in file for sky.
+
+The file contains six required rows of mean monthly values
+(cloud cover, wind speed, relative humidity, snow density,
+number of precipitation events per day, downward surface shortwave radiation).
 
 @param[in] txtInFiles Array of program in/output files
 @param[out] SW_SkyIn Struct of type SW_SKY_INPUTS which describes sky conditions
@@ -79,6 +149,7 @@ void SW_SKY_read(
     char *MyFileName;
     char inbuf[MAX_FILENAMESIZE];
     char tmpStrs[MAX_MONTHS][20] = {{'\0'}};
+    const int nRowsRequired = 6;
 
     MyFileName = txtInFiles[eSky];
     f = OpenFile(MyFileName, "r", LogInfo);
@@ -148,6 +219,11 @@ void SW_SKY_read(
                 SW_SkyIn->n_rain_per_day[k] = tmp[k];
             }
             break;
+        case 5:
+            for (k = 0; k < MAX_MONTHS; k++) {
+                SW_SkyIn->shortWaveRad[k] = tmp[k];
+            }
+            break;
 
         default:
             LogError(
@@ -165,6 +241,17 @@ void SW_SKY_read(
         lineno++;
     }
 
+    if (!LogInfo->stopRun && lineno < nRowsRequired) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "%s : too few rows (%d instead of %d).",
+            MyFileName,
+            lineno,
+            nRowsRequired
+        );
+    }
+
 closeFile: { CloseFile(&f, LogInfo); }
 }
 
@@ -172,12 +259,30 @@ closeFile: { CloseFile(&f, LogInfo); }
 @brief Interpolate monthly input values to daily records
 (depends on "current" year)
 
+Mean monthly snow density is interpolated to daily values.
+
+If mean monthly shortwave radiation is requested
+(#SW_WEATHER_INPUTS.use_shortWaveRadMonthly), then it is converted to a
+mean monthly clearness index (see clearnessindex_monthly())
+after multiplication with the monthly scaling parameters
+#SW_WEATHER_INPUTS.scale_shortWaveRad; the mean monthly clearness index
+is then interpolated to daily values,
+see #SW_SKY_INPUTS.clearnessIndex_daily.
+Errors are reported, but warnings are not
+(warnings are reported once per run by SW_SKY_init_run()).
+
 @param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
     time information about the simulation run
 @param[in] yearIdxSpinSim Index of current year across spinup and simulation
     period
-@param[in] snow_density[] Snow density (kg/m3)
-@param[out] snow_density_daily[] Interpolated daily snow density (kg/m3)
+@param[in,out] SkyRunIn Struct of type SW_SKY_INPUTS which describes sky
+    conditions of the simulated site
+@param[in] WeatherIn Struct of type SW_WEATHER_INPUTS holding
+    meteorological input settings
+@param[in] ModelRunIn Struct of type SW_MODEL_RUN_INPUTS holding
+    site location (latitude, elevation, slope, aspect)
+@param[in,out] SW_AtmDem Memoized variables pertaining to atmospheric demand
+@param[out] LogInfo Holds information on warnings and errors
 
 Note: time must be set with SW_MDL_new_year() or Time_new_year()
 prior to this function.
@@ -185,14 +290,20 @@ prior to this function.
 void SW_SKY_new_year(
     SW_MODEL_SIM *SW_ModelSim,
     int yearIdxSpinSim,
-    double snow_density[MAX_MONTHS],
-    double snow_density_daily[MAX_DAYS + 1]
+    SW_SKY_INPUTS *SkyRunIn,
+    const SW_WEATHER_INPUTS *WeatherIn,
+    const SW_MODEL_RUN_INPUTS *ModelRunIn,
+    SW_ATMD_SIM *SW_AtmDem,
+    LOG_INFO *LogInfo
 ) {
 
     Bool interpAsBase1 = swTRUE;
     TimeInt year = SW_ModelSim->year;
-    Bool firstDayMissing = (Bool) (snow_density_daily[0] == SW_MISSING);
+    TimeInt doy;
+    Bool firstDayMissing =
+        (Bool) (SkyRunIn->snow_density_daily[0] == SW_MISSING);
     Bool inSpinup = SW_ModelSim->inSpinup;
+    double clearnessIndex[MAX_MONTHS];
 
     /* We only need to re-calculate values if this is first year or
        if previous year was different from current year in leap/noleap status
@@ -202,12 +313,55 @@ void SW_SKY_new_year(
         (SW_ModelSim->progRestarted && firstDayMissing)) {
 
         interpolate_monthlyValues(
-            snow_density,
+            SkyRunIn->snow_density,
             interpAsBase1,
             SW_ModelSim->cum_monthdays,
             SW_ModelSim->days_in_month,
-            snow_density_daily
+            SkyRunIn->snow_density_daily
         );
+
+        if (WeatherIn->use_shortWaveRadMonthly) {
+            // Warnings were reported by SW_SKY_init_run()
+            clearnessIndex_from_monthlyInputs(
+                SkyRunIn,
+                WeatherIn,
+                ModelRunIn,
+                swFALSE,
+                SW_ModelSim->cum_monthdays,
+                SW_AtmDem,
+                clearnessIndex,
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+
+            interpolate_monthlyValues(
+                clearnessIndex,
+                interpAsBase1,
+                SW_ModelSim->cum_monthdays,
+                SW_ModelSim->days_in_month,
+                SkyRunIn->clearnessIndex_daily
+            );
+
+            // Linear interpolation of values in [0, 1] stays in [0, 1];
+            // this check guards against unexpected values
+            for (doy = 1; doy <= MAX_DAYS; doy++) {
+                if (!isfinite(SkyRunIn->clearnessIndex_daily[doy]) ||
+                    SkyRunIn->clearnessIndex_daily[doy] < 0. ||
+                    GT(SkyRunIn->clearnessIndex_daily[doy], 1.)) {
+                    LogError(
+                        LogInfo,
+                        LOGERROR,
+                        "Daily clearness index (%f) from mean monthly "
+                        "shortwave radiation is not in [0, 1] on day %u.",
+                        SkyRunIn->clearnessIndex_daily[doy],
+                        doy
+                    );
+                    return; // Exit function prematurely due to error
+                }
+            }
+        }
     }
 }
 
@@ -219,9 +373,13 @@ these variables are checked by checkYearlyWeather() at a daily time step.
 
 @param[in] SkyRunIn Struct of type SW_SKY_INPUTS which describes sky conditions
     of the simulated site
+@param[in] use_shortWaveRadMonthly Flag indicating that mean monthly
+    shortwave radiation is used (and thus checked)
 @param[out] LogInfo Holds information on warnings and errors
 */
-void checkSky(SW_SKY_INPUTS *SkyRunIn, LOG_INFO *LogInfo) {
+void checkSky(
+    SW_SKY_INPUTS *SkyRunIn, Bool use_shortWaveRadMonthly, LOG_INFO *LogInfo
+) {
     unsigned int mon;
 
     for (mon = 0; mon < MAX_MONTHS; mon++) {
@@ -250,18 +408,88 @@ void checkSky(SW_SKY_INPUTS *SkyRunIn, LOG_INFO *LogInfo) {
             );
             return;
         }
+
+        if (use_shortWaveRadMonthly &&
+            (missing(SkyRunIn->shortWaveRad[mon]) ||
+             !isfinite(SkyRunIn->shortWaveRad[mon]) ||
+             SkyRunIn->shortWaveRad[mon] < 0.)) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Mean monthly shortwave radiation (%.4f) is missing, negative "
+                "or not finite in month %d.",
+                SkyRunIn->shortWaveRad[mon],
+                mon + 1
+            );
+            return;
+        }
     }
 }
 
-void SW_SKY_init_run(SW_SKY_INPUTS *SkyRunIn, LOG_INFO *LogInfo) {
-    TimeInt day;
+/**
+@brief Initialize sky-related values for a simulation run
 
-    checkSky(SkyRunIn, LogInfo);
+Mean monthly inputs are validated, see checkSky().
+If mean monthly shortwave radiation is used
+(#SW_WEATHER_INPUTS.use_shortWaveRadMonthly), then the mean monthly
+clearness index is calculated and checked for the calendar of the
+first simulation year (see clearnessindex_monthly()); this reports
+errors and warnings before a simulation starts and only once per run.
+(SW_SKY_new_year() re-calculates the clearness index for each calendar
+type, i.e., leap or non-leap year, without reporting warnings.)
+
+@param[in,out] SkyRunIn Struct of type SW_SKY_INPUTS which describes sky
+    conditions of the simulated site
+@param[in] WeatherIn Struct of type SW_WEATHER_INPUTS holding
+    meteorological input settings
+@param[in] ModelRunIn Struct of type SW_MODEL_RUN_INPUTS holding
+    site location (latitude, elevation, slope, aspect)
+@param[in] startyr First calendar year of the simulation period
+@param[in,out] SW_AtmDem Memoized variables pertaining to atmospheric demand
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_SKY_init_run(
+    SW_SKY_INPUTS *SkyRunIn,
+    const SW_WEATHER_INPUTS *WeatherIn,
+    const SW_MODEL_RUN_INPUTS *ModelRunIn,
+    TimeInt startyr,
+    SW_ATMD_SIM *SW_AtmDem,
+    LOG_INFO *LogInfo
+) {
+    TimeInt day;
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    double clearnessIndex[MAX_MONTHS];
+
+    checkSky(SkyRunIn, WeatherIn->use_shortWaveRadMonthly, LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
     }
 
+    if (WeatherIn->use_shortWaveRadMonthly) {
+        // Check only (report errors and warnings once before the simulation
+        // starts); the values are discarded: SW_SKY_new_year() calculates
+        // the clearness index for the calendar of each simulated year
+        Time_init_model(days_in_month);
+        Time_new_year(startyr, days_in_month, cum_monthdays);
+
+        clearnessIndex_from_monthlyInputs(
+            SkyRunIn,
+            WeatherIn,
+            ModelRunIn,
+            swTRUE,
+            cum_monthdays,
+            SW_AtmDem,
+            clearnessIndex,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+    }
+
     for (day = 0; day < MAX_DAYS + 1; day++) {
         SkyRunIn->snow_density_daily[day] = SW_MISSING;
+        SkyRunIn->clearnessIndex_daily[day] = SW_MISSING;
     }
 }

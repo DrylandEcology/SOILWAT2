@@ -194,7 +194,8 @@ static const char *const swInVarUnits[SW_NINKEYSNC][SW_INNMAXVARS] = {
      "m s-1",  // windspeed
      "%",      // r_humidity
      "kg m-3", // snow_density
-     "1"}      // n_rain_per_day
+     "1",      // n_rain_per_day
+     "NA"}     // shortWaveRad
 };
 
 /** Values of the column "SW2 variable" of the tsv nc-input file.
@@ -305,7 +306,8 @@ static const char *const possVarNames[SW_NINKEYSNC][SW_INNMAXVARS] = {
      "windspeed",
      "r_humidity",
      "snow_density",
-     "n_rain_per_day"}
+     "n_rain_per_day",
+     "shortWaveRad"}
 };
 
 
@@ -373,6 +375,7 @@ static const int eiv_shortWaveRad = 1 + SHORT_WR;
 // static const int eiv_monthlyRHumidity = 3;
 // static const int eiv_monthlySnowDensity = 4;
 // static const int eiv_monthlyNRainPerDay = 5;
+static const int eiv_monthlyShortWaveRad = 6;
 /* inSite */
 // static const int eiv_tsoilConst = 1;
 // static const int eiv_AlphaSoilDry = 2;
@@ -6272,6 +6275,7 @@ static void get_weather_flags(
         SW_WeatherIn->use_cloudCoverMonthly,
         SW_WeatherIn->use_humidityMonthly,
         SW_WeatherIn->use_windSpeedMonthly,
+        SW_WeatherIn->use_shortWaveRadMonthly,
         SW_WeatherIn->dailyInputFlags,
         LogInfo
     );
@@ -7405,7 +7409,7 @@ static void read_spatial_topo_climate_site_inputs(
             for (site = 0; site < numDomSites; site++) {
                 siteIdx = keyInIdx[site];
 
-                double *values[][5] = {
+                double *values[][6] = {
                     /* must match possVarNames[eSW_InSpatial] */
                     {&SW_Runs[site].RunIn.ModelRunIn.latitude,
                      &SW_Runs[site].RunIn.ModelRunIn.longitude},
@@ -7420,7 +7424,8 @@ static void read_spatial_topo_climate_site_inputs(
                      SW_Runs[site].RunIn.SkyRunIn.windspeed,
                      SW_Runs[site].RunIn.SkyRunIn.r_humidity,
                      SW_Runs[site].RunIn.SkyRunIn.snow_density,
-                     SW_Runs[site].RunIn.SkyRunIn.n_rain_per_day},
+                     SW_Runs[site].RunIn.SkyRunIn.n_rain_per_day,
+                     SW_Runs[site].RunIn.SkyRunIn.shortWaveRad},
                     {&SW_Runs[site].RunIn.SiteRunIn.Tsoil_constant,
                      &SW_Runs[site].RunIn.SiteRunIn.alpha_soil_dry,
                      &SW_Runs[site].RunIn.SiteRunIn.alpha_soil_sat,
@@ -11970,9 +11975,11 @@ void SW_NCIN_create_units_converters(
                     system, SW_netCDFIn->units_sw[key][varIndex], UT_UTF8
                 );
 
-                /* If the input variable is shortwave radiation or
-                   swrcp, the internal units should be NA */
+                /* If the input variable is shortwave radiation (daily or
+                   mean monthly) or swrcp, the internal units should be NA */
                 if (!((key == eSW_InWeather && varIndex == eiv_shortWaveRad) ||
+                      (key == eSW_InClimate &&
+                       varIndex == eiv_monthlyShortWaveRad) ||
                       (key == eSW_InSoil && varIndex >= eiv_swrcpMS[0] &&
                        varIndex <= eiv_swrcpMS[SWRC_PARAM_NMAX - 1]))) {
 
@@ -12020,6 +12027,7 @@ void SW_NCIN_create_units_converters(
             }
 
             (void) eiv_shortWaveRad;
+            (void) eiv_monthlyShortWaveRad;
 #endif
 
             if (LogInfo->stopRun) {
@@ -12131,6 +12139,7 @@ void SW_NCIN_precalc_lookups(
 ) {
 
     SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+    const Bool *climateVarFlags = NULL;
 
     int domFileID = SW_Domain->SW_PathInputs.ncDomFileIDs[vNCdom];
     Bool primCRSIsGeo =
@@ -12162,6 +12171,25 @@ void SW_NCIN_precalc_lookups(
             SW_Domain->spatialTol,
             LogInfo
         );
+        if (LogInfo->stopRun) {
+            goto checkForFail; /* Exit prematurely due to error */
+        }
+
+        /* Mean monthly shortwave radiation not from nc: all sites use the
+           (single) value set from the text input `climate.in` */
+        climateVarFlags = SW_netCDFIn->readInVars[eSW_InClimate];
+
+        if (SW_WeatherIn->use_shortWaveRadMonthly &&
+            !(climateVarFlags[0] && climateVarFlags[eiv_monthlyShortWaveRad + 1]
+            )) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Mean monthly shortwave radiation is used, but variable "
+                "'shortWaveRad' of input group 'inClimate' is not read from "
+                "netCDF; all sites use the values from 'climate.in'."
+            );
+        }
     }
 
 checkForFail:
@@ -12203,6 +12231,11 @@ checkForFail:
         );
         return;
 #endif
+    }
+
+    // Daily input flags are final (txt-based or nc-based weather inputs)
+    if (SW_Domain->rank == ROOT_PROC) {
+        SW_WTH_check_cloudCover_shortWaveRadMonthly(SW_WeatherIn, LogInfo);
     }
 
     get_invar_information(SW_netCDFIn, &SW_Domain->SW_PathInputs, LogInfo);

@@ -33,6 +33,7 @@ inClimate	windspeed	m s-1	1	Input_nc/inClimate/monthlyClimate.nc	windspeed	m s-1
 inClimate	r_humidity	%	1	Input_nc/inClimate/monthlyClimate.nc	r_humidity	%	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA
 inClimate	snow_density	kg m-3	1	Input_nc/inClimate/monthlyClimate.nc	snow_density	kg m-3	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA
 inClimate	n_rain_per_day	1	1	Input_nc/inClimate/monthlyClimate.nc	n_rain_per_day	1	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA
+inClimate	shortWaveRad	NA	1	Input_nc/inClimate/monthlyClimate.nc	shortWaveRad	NA	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA
 																						
 inSoil	indexSpatial	1	1	Input_nc/inSoil/index_soil.nc	index	1	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	NA	NA	NA	NA	NA	NA	NA
 inSoil	layerDepth	cm	1	Input_nc/inSoil/soil.nc	hzdpt	cm	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	vertical	NA	NA	NA	NA	NA	NA	NA

@@ -34,7 +34,7 @@ static const int numVarsInKey[SW_NINKEYSNC] = {
     5,                                /* inSite */
     2 + 5 * NVEGTYPES,                /* inVeg */
     15,                               /* inWeather */
-    6                                 /* inClimate */
+    7                                 /* inClimate */
 };
 
 #define ForEachNCInKey(k) for ((k) = 0; (k) < eSW_LastInKey; (k)++)

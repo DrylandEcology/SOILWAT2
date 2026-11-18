@@ -1073,11 +1073,17 @@ TEST(WeatherTest, WeatherCopyDaysByCalendarDate) {
         target.actualVaporPressure[doy - 1] = 1.;
         target.cloudcov_daily[doy - 1] = 50.;
     }
-    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 1, 366));
+    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 1, 366, swFALSE));
 
     target.windspeed_daily[49] = SW_MISSING;
-    EXPECT_TRUE(SW_WTH_any_day_missing(&target, 1, 99));
-    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 51, 366));
+    EXPECT_TRUE(SW_WTH_any_day_missing(&target, 1, 99, swFALSE));
+    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 51, 366, swFALSE));
+
+    // Cloud cover and shortwave radiation are not required
+    // if mean monthly shortwave radiation is used
+    target.cloudcov_daily[59] = SW_MISSING;
+    EXPECT_TRUE(SW_WTH_any_day_missing(&target, 51, 366, swFALSE));
+    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 51, 366, swTRUE));
 }
 
 // Finalizing one year scales by the calendar of that year (here, non-leap
@@ -1564,7 +1570,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDewpointOnly) {
 
     // Daily flag of dew point temperature is kept if humidity is not monthly
     check_and_update_dailyInputFlags(
-        swFALSE, swFALSE, swFALSE, inputFlags, &LogInfo
+        swFALSE, swFALSE, swFALSE, swFALSE, inputFlags, &LogInfo
     );
     sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_TRUE(inputFlags[TEMP_DEWPOINT]);
@@ -1630,10 +1636,334 @@ TEST_F(WeatherFixtureTest, WeatherInputDewpointOnly) {
     // Daily flag of dew point temperature is turned off if humidity is monthly
     inputFlags[TEMP_DEWPOINT] = swTRUE;
     check_and_update_dailyInputFlags(
-        swFALSE, swTRUE, swFALSE, inputFlags, &LogInfo
+        swFALSE, swTRUE, swFALSE, swFALSE, inputFlags, &LogInfo
     );
     sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(inputFlags[TEMP_DEWPOINT]);
+}
+
+TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
+    // Mean monthly shortwave radiation is converted to a daily clearness
+    // index that reproduces (approximately, because of linear interpolation)
+    // the mean monthly inputs
+    sw_init_logs(NULL, &LogInfo);
+
+    SW_MODEL_SIM *ModelSim = SW_Run.ModelSim;
+    SW_SKY_INPUTS *SkyRunIn = &SW_Run.RunIn.SkyRunIn;
+    double sumH_gh[MAX_MONTHS] = {0.};
+    double K_unscaled[MAX_DAYS + 1];
+    double K_monthly[MAX_MONTHS];
+    double sun_angles[7];
+    double int_cos_theta[2];
+    double int_sin_beta[2];
+    double H_o[2];
+    unsigned int doy;
+    unsigned int month;
+
+    // Example inputs provide mean monthly radiation [MJ m-2 d-1]
+    for (month = 0; month < MAX_MONTHS; month++) {
+        ASSERT_FALSE(missing(SkyRunIn->shortWaveRad[month]));
+    }
+
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    SW_Run.WeatherIn->desc_rsds = 0;
+
+    SW_PET_init_run(&SW_Run.AtmDemSim);
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    ModelSim->year = 1999;
+    Time_new_year(
+        ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
+    );
+
+    SW_SKY_new_year(
+        ModelSim,
+        0,
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
+        month = doy2month(doy, ModelSim->cum_monthdays);
+
+        sun_hourangles(
+            &SW_Run.AtmDemSim,
+            doy,
+            SW_Run.RunIn.ModelRunIn.latitude,
+            SW_Run.RunIn.ModelRunIn.slope,
+            SW_Run.RunIn.ModelRunIn.aspect,
+            sun_angles,
+            int_cos_theta,
+            int_sin_beta
+        );
+        solar_radiation_extraterrestrial(
+            SW_Run.AtmDemSim.memoized_G_o, doy, int_cos_theta, H_o
+        );
+
+        EXPECT_GE(SkyRunIn->clearnessIndex_daily[doy], 0.);
+        EXPECT_LE(SkyRunIn->clearnessIndex_daily[doy], 1.);
+
+        sumH_gh[month] += SkyRunIn->clearnessIndex_daily[doy] * H_o[0];
+        K_unscaled[doy] = SkyRunIn->clearnessIndex_daily[doy];
+    }
+
+    // Monthly means are reproduced within the bias of linear interpolation
+    for (month = 0; month < MAX_MONTHS; month++) {
+        EXPECT_NEAR(
+            sumH_gh[month] / ModelSim->days_in_month[month],
+            SkyRunIn->shortWaveRad[month],
+            0.035 * SkyRunIn->shortWaveRad[month]
+        ) << "month = "
+          << month + 1;
+    }
+
+    // Daily values on the 15th of a month equal the monthly values
+    clearnessindex_monthly(
+        &SW_Run.AtmDemSim,
+        SW_Run.RunIn.ModelRunIn.latitude,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        SW_Run.RunIn.ModelRunIn.slope,
+        SW_Run.RunIn.ModelRunIn.aspect,
+        SkyRunIn->shortWaveRad,
+        SW_Run.WeatherIn->desc_rsds,
+        swFALSE,
+        swTRUE,
+        ModelSim->cum_monthdays,
+        K_monthly,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (month = 0; month < MAX_MONTHS; month++) {
+        doy = ((month == Jan) ? 0 : ModelSim->cum_monthdays[month - 1]) + 15;
+        EXPECT_NEAR(SkyRunIn->clearnessIndex_daily[doy], K_monthly[month], tol9)
+            << "month = " << month + 1;
+    }
+
+    // Scaling applies to mean monthly inputs (before interpolation):
+    // uniform scaling scales the daily clearness index
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] = 1.2;
+    }
+    SW_SKY_new_year(
+        ModelSim,
+        0,
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
+        EXPECT_NEAR(
+            SkyRunIn->clearnessIndex_daily[doy], 1.2 * K_unscaled[doy], tol9
+        );
+    }
+
+    // Month-specific scaling: values on the 15th equal the scaled monthly
+    // values, and there are no jumps at the boundary between months
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] =
+            (month % 2 == 0) ? 0.8 : 1.2;
+    }
+    SW_SKY_new_year(
+        ModelSim,
+        0,
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (month = 0; month < MAX_MONTHS; month++) {
+        doy = ((month == Jan) ? 0 : ModelSim->cum_monthdays[month - 1]) + 15;
+        EXPECT_NEAR(
+            SkyRunIn->clearnessIndex_daily[doy],
+            SW_Run.WeatherIn->scale_shortWaveRad[month] * K_monthly[month],
+            tol9
+        ) << "month = "
+          << month + 1;
+    }
+
+    // Last day of June vs. first day of July: change smaller than the
+    // change that a step in scaling (0.8 vs. 1.2) would cause
+    doy = ModelSim->cum_monthdays[Jun];
+    EXPECT_LT(
+        fabs(
+            SkyRunIn->clearnessIndex_daily[doy + 1] -
+            SkyRunIn->clearnessIndex_daily[doy]
+        ),
+        0.1 * K_monthly[Jul]
+    );
+
+    // Scaling that leads to a clearness index larger than 1 is an error
+    // (without fix) at the start of a run and in each re-calculation
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] = 3.;
+    }
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_SKY_new_year(
+        ModelSim,
+        0,
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+
+    // With fix: reset to 1 with warnings at the start of a run;
+    // re-calculations do not repeat the warnings
+    sw_init_logs(NULL, &LogInfo);
+    SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS] = swTRUE;
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_GT(LogInfo.numWarnings, 0);
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_SKY_new_year(
+        ModelSim,
+        0,
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
+        EXPECT_LE(SkyRunIn->clearnessIndex_daily[doy], 1.);
+    }
+    SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS] = swFALSE;
+
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] = 1.;
+    }
+
+    // Missing mean monthly radiation is an error if used
+    SkyRunIn->shortWaveRad[Jul] = SW_MISSING;
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swFALSE;
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+}
+
+TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiationOverridesDaily) {
+    sw_init_logs(NULL, &LogInfo);
+
+    Bool inputFlags[MAX_INPUT_COLUMNS];
+    int k;
+
+    for (k = 0; k < MAX_INPUT_COLUMNS; k++) {
+        inputFlags[k] = swFALSE;
+    }
+    inputFlags[TEMP_MAX] = swTRUE;
+    inputFlags[TEMP_MIN] = swTRUE;
+    inputFlags[PPT] = swTRUE;
+    inputFlags[SHORT_WR] = swTRUE;
+
+    // Daily flag of shortwave radiation is kept if radiation is not monthly
+    check_and_update_dailyInputFlags(
+        swFALSE, swFALSE, swFALSE, swFALSE, inputFlags, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_TRUE(inputFlags[SHORT_WR]);
+
+    // Daily flag of shortwave radiation is turned off if radiation is monthly
+    check_and_update_dailyInputFlags(
+        swFALSE, swFALSE, swFALSE, swTRUE, inputFlags, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_FALSE(inputFlags[SHORT_WR]);
+}
+
+TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiationCloudCoverWarning) {
+    // Cloud cover inputs (mean monthly or daily) together with
+    // mean monthly shortwave radiation produce a warning
+    int k;
+    SW_WEATHER_INPUTS *WeatherIn = SW_Run.WeatherIn;
+
+    WeatherIn->use_cloudCoverMonthly = swFALSE;
+    for (k = 0; k < MAX_INPUT_COLUMNS; k++) {
+        WeatherIn->dailyInputFlags[k] = swFALSE;
+    }
+
+    WeatherIn->use_shortWaveRadMonthly = swFALSE;
+    WeatherIn->use_cloudCoverMonthly = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRadMonthly(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    WeatherIn->use_cloudCoverMonthly = swFALSE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRadMonthly(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    WeatherIn->use_cloudCoverMonthly = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRadMonthly(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+
+    WeatherIn->use_cloudCoverMonthly = swFALSE;
+    WeatherIn->dailyInputFlags[CLOUD_COV] = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRadMonthly(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 }
 
 TEST_F(WeatherFixtureTest, WeatherInputHumidityPrecedence) {
@@ -2228,7 +2558,7 @@ TEST_F(WeatherFixtureTest, WeatherLOCFKeepsMissingAfterOutsideReset) {
     // First output day: nothing to carry forward
     EXPECT_TRUE(missing(allHist[0].temp_max[doyStart0]));
     EXPECT_TRUE(missing(allHist[0].temp_avg[doyStart0]));
-    EXPECT_TRUE(SW_WTH_is_day_missing(&allHist[0], doyStart0));
+    EXPECT_TRUE(SW_WTH_is_day_missing(&allHist[0], doyStart0, swFALSE));
 
     deallocateAllWeather(&allHist);
 }
@@ -2420,7 +2750,9 @@ TEST_F(WeatherFixtureTest, WeatherLOCFTemperaturePrecipitationOnly) {
             EXPECT_FALSE(LogInfo.stopRun);
             EXPECT_DOUBLE_EQ(allHist[0].ppt[firstGap], 0.);
             EXPECT_DOUBLE_EQ(allHist[0].ppt[firstGap + 1], ppt);
-            EXPECT_FALSE(SW_WTH_is_day_missing(&allHist[0], firstGap));
+            EXPECT_FALSE(
+                SW_WTH_is_day_missing(&allHist[0], firstGap, swFALSE)
+            );
         } else {
             EXPECT_TRUE(LogInfo.stopRun);
             EXPECT_THAT(

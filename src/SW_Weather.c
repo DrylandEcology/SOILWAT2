@@ -2410,20 +2410,29 @@ void checkYearlyWeather(
 
 SOILWAT2 simulations require non-missing values of forcing variables.
 Exceptions: shortwave radiation can be missing if cloud cover is not missing
-(and vice versa); relative humidity can be missing (actual vapor pressure is
+(and vice versa); both can be missing if mean monthly shortwave radiation
+is used; relative humidity can be missing (actual vapor pressure is
 the humidity variable used by the simulation).
 
 @param[in] yearWeather Daily weather of one year
 @param[in] doy0 Day of year (base0)
+@param[in] use_shortWaveRadMonthly Flag indicating that mean monthly
+    shortwave radiation is used instead of daily shortwave radiation
+    and cloud cover, see #SW_WEATHER_INPUTS.use_shortWaveRadMonthly
 
 @return swTRUE if a required value is missing
 */
-Bool SW_WTH_is_day_missing(const SW_WEATHER_HIST *yearWeather, TimeInt doy0) {
+Bool SW_WTH_is_day_missing(
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt doy0,
+    Bool use_shortWaveRadMonthly
+) {
     return (Bool) (missing(yearWeather->temp_avg[doy0]) ||
                    missing(yearWeather->ppt[doy0]) ||
                    missing(yearWeather->windspeed_daily[doy0]) ||
                    missing(yearWeather->actualVaporPressure[doy0]) ||
-                   (missing(yearWeather->shortWaveRad[doy0]) &&
+                   (!use_shortWaveRadMonthly &&
+                    missing(yearWeather->shortWaveRad[doy0]) &&
                     missing(yearWeather->cloudcov_daily[doy0])));
 }
 
@@ -2433,18 +2442,26 @@ Bool SW_WTH_is_day_missing(const SW_WEATHER_HIST *yearWeather, TimeInt doy0) {
 @param[in] yearWeather Daily weather of one year
 @param[in] firstDoy First day of the period (base1)
 @param[in] lastDoy Last day of the period (base1)
+@param[in] use_shortWaveRadMonthly Flag indicating that mean monthly
+    shortwave radiation is used instead of daily shortwave radiation
+    and cloud cover, see #SW_WEATHER_INPUTS.use_shortWaveRadMonthly
 
 @return swTRUE if a required value is missing on any day,
     see SW_WTH_is_day_missing()
 */
 Bool SW_WTH_any_day_missing(
-    const SW_WEATHER_HIST *yearWeather, TimeInt firstDoy, TimeInt lastDoy
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt firstDoy,
+    TimeInt lastDoy,
+    Bool use_shortWaveRadMonthly
 ) {
     TimeInt doy;
     Bool anyMissing = swFALSE;
 
     for (doy = firstDoy; doy <= lastDoy && !anyMissing; doy++) {
-        anyMissing = SW_WTH_is_day_missing(yearWeather, doy - 1);
+        anyMissing = SW_WTH_is_day_missing(
+            yearWeather, doy - 1, use_shortWaveRadMonthly
+        );
     }
 
     return anyMissing;
@@ -2815,8 +2832,13 @@ void SW_WTH_new_day(
          2. cloud cover can be missing if shortwave radiation is not missing
          3. relative humidity can be missing (actual vapor pressure is the
             humidity variable used by the simulation)
+         4. daily shortwave radiation and cloud cover can be missing if
+            mean monthly shortwave radiation is used (as daily clearness
+            index, see SW_SKY_new_year())
     */
-    if (SW_WTH_is_day_missing(&allHist[inYrIndex], doy0)) {
+    if (SW_WTH_is_day_missing(
+            &allHist[inYrIndex], doy0, SW_WeatherIn->use_shortWaveRadMonthly
+        )) {
         LogError(
             LogInfo,
             LOGERROR,
@@ -2900,7 +2922,7 @@ void SW_WTH_setup(
     LOG_INFO *LogInfo
 ) {
     /* =================================================== */
-    const int nitems1 = 27;
+    const int nitems1 = 28; // One value per line of the first nitems1 lines
     const int nitems = nitems1 + MAX_MONTHS;
     FILE *f;
     int lineno = 0;
@@ -2937,6 +2959,24 @@ void SW_WTH_setup(
 
     while (GetALine(f, inbuf, MAX_FILENAMESIZE, LogInfo)) {
         if (lineno < nitems1) {
+            // Each of these lines should contain only one value
+            x = sscanf(
+                inbuf, "%19s %19s", weathInputStrs[0], weathInputStrs[1]
+            );
+            if (x > 1) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s : Input line %d (not counting comment lines) "
+                    "is expected to contain one value but "
+                    "more than one value was found "
+                    "(check if this input file is outdated).",
+                    MyFileName,
+                    lineno + 1
+                );
+                goto closeFile;
+            }
+
             if (lineno == 1 || lineno == 2) {
                 inBufdoubleRes = sw_strtod(inbuf, MyFileName, LogInfo);
             } else {
@@ -3026,66 +3066,81 @@ void SW_WTH_setup(
             break;
 
         case 11:
-            SW_WeatherIn->dailyInputFlags[TEMP_MAX] = itob(inBufintRes);
+            SW_WeatherIn->use_shortWaveRadMonthly = itob(inBufintRes);
             break;
 
         case 12:
-            SW_WeatherIn->dailyInputFlags[TEMP_MIN] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[TEMP_MAX] = itob(inBufintRes);
             break;
 
         case 13:
-            SW_WeatherIn->dailyInputFlags[PPT] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[TEMP_MIN] = itob(inBufintRes);
             break;
 
         case 14:
-            SW_WeatherIn->dailyInputFlags[CLOUD_COV] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[PPT] = itob(inBufintRes);
             break;
 
         case 15:
-            SW_WeatherIn->dailyInputFlags[WIND_SPEED] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[CLOUD_COV] = itob(inBufintRes);
             break;
 
         case 16:
-            SW_WeatherIn->dailyInputFlags[WIND_EAST] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_SPEED] = itob(inBufintRes);
             break;
 
         case 17:
-            SW_WeatherIn->dailyInputFlags[WIND_NORTH] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_EAST] = itob(inBufintRes);
             break;
 
         case 18:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_NORTH] = itob(inBufintRes);
             break;
 
         case 19:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID_MAX] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID] = itob(inBufintRes);
             break;
 
         case 20:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID_MIN] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID_MAX] = itob(inBufintRes);
             break;
 
         case 21:
-            SW_WeatherIn->dailyInputFlags[SPEC_HUMID] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID_MIN] = itob(inBufintRes);
             break;
 
         case 22:
-            SW_WeatherIn->dailyInputFlags[TEMP_DEWPOINT] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[SPEC_HUMID] = itob(inBufintRes);
             break;
 
         case 23:
-            SW_WeatherIn->dailyInputFlags[ACTUAL_VP] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[TEMP_DEWPOINT] = itob(inBufintRes);
             break;
 
         case 24:
-            SW_WeatherIn->dailyInputFlags[SHORT_WR] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[ACTUAL_VP] = itob(inBufintRes);
             break;
 
         case 25:
-            SW_WeatherIn->desc_rsds = (unsigned int) inBufintRes;
+            SW_WeatherIn->dailyInputFlags[SHORT_WR] = itob(inBufintRes);
             break;
 
         case 26:
+            if (inBufintRes < 0 || inBufintRes >= N_DESC_RSDS) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s : Description of shortwave radiation inputs is '%d' "
+                    "(expected 0, 1, or 2).",
+                    MyFileName,
+                    inBufintRes
+                );
+                goto closeFile;
+            }
+            SW_WeatherIn->desc_rsds = (unsigned int) inBufintRes;
+            break;
+
+        case 27:
             if (inBufintRes != 0 && inBufintRes != 1) {
                 LogError(
                     LogInfo,
@@ -3210,9 +3265,18 @@ void SW_WTH_setup(
         SW_WeatherIn->use_cloudCoverMonthly,
         SW_WeatherIn->use_humidityMonthly,
         SW_WeatherIn->use_windSpeedMonthly,
+        SW_WeatherIn->use_shortWaveRadMonthly,
         dailyInputFlags,
         LogInfo
     );
+
+#if !defined(SWNETCDF)
+    // nc-based runs: checked after daily input flags are finalized,
+    // see SW_NCIN_precalc_lookups()
+    if (!LogInfo->stopRun) {
+        SW_WTH_check_cloudCover_shortWaveRadMonthly(SW_WeatherIn, LogInfo);
+    }
+#endif
 
 closeFile: { CloseFile(&f, LogInfo); }
 }
@@ -3269,6 +3333,7 @@ void check_and_update_dailyInputFlags(
     Bool use_cloudCoverMonthly,
     Bool use_humidityMonthly,
     Bool use_windSpeedMonthly,
+    Bool use_shortWaveRadMonthly,
     Bool *dailyInputFlags,
     LOG_INFO *LogInfo
 ) {
@@ -3332,6 +3397,11 @@ void check_and_update_dailyInputFlags(
         monthlyFlagPrioritized = swTRUE;
     }
 
+    if (use_shortWaveRadMonthly && dailyInputFlags[SHORT_WR]) {
+        dailyInputFlags[SHORT_WR] = swFALSE;
+        monthlyFlagPrioritized = swTRUE;
+    }
+
     // Check if max/min relative humidity flags are set unevenly (1/0) or
     // (0/1)
     if ((dailyInputFlags[REL_HUMID_MAX] && !dailyInputFlags[REL_HUMID_MIN]) ||
@@ -3375,6 +3445,39 @@ void check_and_update_dailyInputFlags(
             "input flag which overrides daily flags. Please see "
             "`weathsetup.in` "
             "to change this if it was not the desired action."
+        );
+    }
+}
+
+/**
+@brief Warn if cloud cover inputs are used together with mean monthly
+shortwave radiation
+
+Shortwave radiation is then based on mean monthly shortwave radiation
+whereas net longwave radiation (of potential evapotranspiration) is based on
+cloud cover inputs (mean monthly or daily); the two inputs may be
+inconsistent. Without cloud cover inputs, cloud cover is estimated from
+shortwave radiation, see solar_radiation().
+
+@param[in] SW_WeatherIn Struct of type SW_WEATHER_INPUTS holding
+    meteorological input settings (with final daily input flags,
+    see check_and_update_dailyInputFlags())
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_WTH_check_cloudCover_shortWaveRadMonthly(
+    const SW_WEATHER_INPUTS *SW_WeatherIn, LOG_INFO *LogInfo
+) {
+    if (SW_WeatherIn->use_shortWaveRadMonthly &&
+        (SW_WeatherIn->use_cloudCoverMonthly ||
+         SW_WeatherIn->dailyInputFlags[CLOUD_COV])) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Mean monthly shortwave radiation is used with %s cloud cover "
+            "inputs: shortwave radiation may be inconsistent with "
+            "longwave radiation (based on cloud cover); turn off cloud cover "
+            "inputs to estimate cloud cover from shortwave radiation.",
+            SW_WeatherIn->use_cloudCoverMonthly ? "mean monthly" : "daily"
         );
     }
 }

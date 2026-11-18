@@ -183,6 +183,35 @@ listTestRuns <- utils::read.csv(
 
 listTestRuns <- listTestRuns[order(listTestRuns[["testrun"]]), , drop = FALSE]
 
+#--- * Test runs for full equality to their reference ------
+# Single-site run whose tag corresponds to the name of its reference,
+# e.g., "dom-s-1-geog_in-s-geog-1" to "referenceRuns/example" and
+# "dom-s-1-geog_in-s-geog-1-wGen" to "referenceRuns/example-wGen"
+tagFullEqualityRun <- function(reference) {
+  sub("^example", "dom-s-1-geog_in-s-geog-1", reference)
+}
+
+# Each reference requires exactly one such test run that is expected to
+# succeed (checked across all test runs, i.e., before subsetting)
+for (ref in unique(listTestRuns[["reference"]])) {
+  ids <- which(
+    listTestRuns[["tag"]] == tagFullEqualityRun(ref) &
+      listTestRuns[["reference"]] == ref
+  )
+
+  if (
+    length(ids) != 1L ||
+      !identical(tolower(listTestRuns[ids, "expectation"]), "success")
+  ) {
+    stop(
+      "Reference '", ref, "' requires exactly one test run ",
+      "with tag '", tagFullEqualityRun(ref), "' that is expected to succeed ",
+      "(found ", length(ids), ") for the full-equality check.",
+      call. = FALSE
+    )
+  }
+}
+
 if (reqTestRuns > 0L) {
   stopifnot(reqTestRuns <= nrow(listTestRuns))
   ids <- which(listTestRuns[["testrun"]] %in% reqTestRuns)
@@ -610,18 +639,15 @@ for (k0 in seq_len(nTestRuns)) {
         }
 
         #--- ....**** Compare select runs for equality to references ------
-        # Each reference run has a corresponding single-site testRun whose
-        # outputs are compared in full; they are matched by name:
-        # the testRun tag is "dom-s-1-geog_in-s-geog-1" followed by the
-        # name of the reference run without the leading "example",
-        # e.g., the testRun with the tag ending in "-wGen" corresponds to the
-        # reference run "example-wGen"
-        isRefTestRun <- identical(
+        # (see `tagFullEqualityRun()`; independent of test run number)
+        doFullEquality <- identical(
           listTestRuns[k0, "tag"],
-          paste0("dom-s-1-geog_in-s-geog-1", sub("^example", "", refName))
+          tagFullEqualityRun(refName)
         )
 
-        if (isRefTestRun) {
+        if (doFullEquality) {
+          checkMethod <- paste0(checkMethod, "+equal")
+
           msg <- compareEqualityNCs(
             dir1 = dir_refOutput[[refName]],
             dir2 = dir_testRunOutput,

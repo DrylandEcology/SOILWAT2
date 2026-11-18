@@ -10,6 +10,7 @@
 #include "include/SW_SoilWater.h"        // for SW_SWC_init_run
 #include "include/SW_VegProd.h"          // for SW_VPD_init_run
 #include "include/SW_Weather.h"          // for SW_WTH_finalize_yearly_weather
+#include "include/Times.h"               // for Time_get_lastdoy_y
 #include "tests/gtests/sw_testhelpers.h" // for WaterBalanceFixtureTest
 #include "gtest/gtest.h"                 // for Message, EXPECT_EQ, TEST_F
 #include <stdio.h>                       // for snprintf
@@ -1626,6 +1627,98 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDynamicAlbedo) {
     sw_fail_on_error(
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
+
+    // Collect and output from daily checks
+    for (i = 0; i < N_WBCHECKS; i++) {
+        EXPECT_EQ(0, SW_Run.SoilWatSim.wbError[i])
+            << "Water balance error in test " << i << ": "
+            << SW_Run.SoilWatSim.wbErrorNames[i];
+    }
+
+    SW_VPD_deconstruct(&SW_Run.VegProdSim);
+}
+
+TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMonthlyShortwaveRadiation) {
+    int i;
+    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+
+    SW_VPD_init_run_mem(
+        SW_Run.VegProdIn->veg_method,
+        SW_Run.SiteIn->methodMaxDepthSoilTemperature,
+        n_years,
+        SW_Run.ModelIn->SW_SpinUp.duration,
+        &SW_Run.VegProdSim,
+        &LogInfo
+    );
+    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
+
+    // Use mean monthly shortwave radiation (example climate.in);
+    // turn off cloud cover, which is then derived from radiation
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    SW_Run.WeatherIn->use_cloudCoverMonthly = swFALSE;
+    SW_Run.WeatherIn->dailyInputFlags[CLOUD_COV] = swFALSE;
+    SW_Run.WeatherIn->dailyInputFlags[SHORT_WR] = swFALSE;
+
+    // Prepare weather data (without cloud cover)
+    SW_WTH_read(
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.weathRunAllHist,
+        &SW_Run.RunIn.SkyRunIn,
+        SW_Run.ModelIn,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        swTRUE,
+        SW_Domain.SW_ConstInfo.ModelSim.cum_monthdays,
+        SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
+        &LogInfo
+    );
+    sw_fail_on_error(
+        ROOT_PROC, &LogInfo
+    ); // exit test program if unexpected error
+
+    SW_WTH_finalize_yearly_weather(
+        &SW_Run.MarkovIn,
+        SW_Run.WeatherIn,
+        SW_Run.RunIn.weathRunAllHist,
+        &SW_Run.WeatherSim,
+        SW_Domain.SW_ConstInfo.ModelSim.cum_monthdays,
+        SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
+        SW_Run.ModelIn->startyr,
+        n_years,
+        template_SW_Domain.startstart,
+        SW_Domain.endend,
+        SW_Domain.startyr,
+        SW_Domain.endyr,
+        SW_Run.WeatherSim.trivialScaling,
+        &LogInfo
+    );
+    sw_fail_on_error(
+        ROOT_PROC, &LogInfo
+    ); // exit test program if unexpected error
+
+    // Run the simulation
+    SW_CTL_run_single_site(
+        SW_Run.ModelIn->startyr,
+        SW_Run.ModelIn->endyr,
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        &LogInfo
+    );
+    sw_fail_on_error(
+        ROOT_PROC, &LogInfo
+    ); // exit test program if unexpected error
+
+    // Global horizontal irradiation of the last simulated day is the product
+    // of daily clearness index and extraterrestrial irradiation
+    EXPECT_GT(SW_Run.SoilWatSim.H_oh, 0.);
+    EXPECT_NEAR(
+        SW_Run.SoilWatSim.H_gh,
+        SW_Run.RunIn.SkyRunIn
+                .clearnessIndex_daily[Time_get_lastdoy_y(SW_Run.ModelIn->endyr
+                )] *
+            SW_Run.SoilWatSim.H_oh,
+        tol9
+    );
 
     // Collect and output from daily checks
     for (i = 0; i < N_WBCHECKS; i++) {

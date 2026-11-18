@@ -213,6 +213,10 @@
 #include "include/SW_Times.h"        // for Today, Yesterday
 #include "include/SW_VegProd.h"      // for WUE_INDEX
 
+#ifdef SWDEBUG
+#include "include/filefuncs.h" // for LogError
+#endif
+
 /* =================================================== */
 /*             Global Function Definitions             */
 /* --------------------------------------------------- */
@@ -299,6 +303,8 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
     double UpNeigh_lyrDrain[MAX_LAYERS] = {0.};
     double UpNeigh_drainout;
     double UpNeigh_standingWater;
+    double rsds;
+    unsigned int desc_rsds;
 
     doy = sw->ModelSim->doy;     /* base1 */
     month = sw->ModelSim->month; /* base0 */
@@ -347,6 +353,30 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
 
 
     /* Solar radiation and PET */
+    /* Shortwave radiation from mean monthly inputs is represented by
+       the daily clearness index; otherwise, by daily inputs (if any) */
+    if (sw->WeatherIn->use_shortWaveRadMonthly) {
+        rsds = sw->RunIn.SkyRunIn.clearnessIndex_daily[doy];
+        desc_rsds = DESC_RSDS_CLEARNESSINDEX;
+
+#ifdef SWDEBUG
+        // Guard against call-order errors: SW_SKY_new_year() fills all days
+        if (missing(rsds)) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Daily clearness index (from mean monthly shortwave "
+                "radiation) is missing on day %u.",
+                doy
+            );
+            return; // Exit function prematurely due to error
+        }
+#endif
+    } else {
+        rsds = sw->WeatherSim.shortWaveRad;
+        desc_rsds = sw->WeatherIn->desc_rsds;
+    }
+
     sw->SoilWatSim.surfaceAlbedo =
         surface_albedo(sw, doy, sw->SiteIn->methodAlbedo);
 
@@ -360,8 +390,8 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
         sw->SoilWatSim.surfaceAlbedo,
         &sw->WeatherSim.cloudCover,
         sw->WeatherSim.actualVaporPressure,
-        sw->WeatherSim.shortWaveRad,
-        sw->WeatherIn->desc_rsds,
+        rsds,
+        desc_rsds,
         sw->WeatherIn->fixWeatherData[idFixMAXRSDS],
         &sw->SoilWatSim.H_oh,
         &sw->SoilWatSim.H_ot,

@@ -1245,6 +1245,11 @@ typedef struct {
 
     Bool use_cloudCoverMonthly, use_windSpeedMonthly, use_humidityMonthly;
 
+    /** Flag: use mean monthly downward surface shortwave radiation
+        (#SW_SKY_INPUTS.shortWaveRad) instead of daily inputs;
+        User input via `weathsetup.in`, see SW_WTH_setup(). */
+    Bool use_shortWaveRadMonthly;
+
     /** Flag: daily relative humidity inputs (daily mean and daily max/min)
         are relative to saturation over ice at air temperatures
         at or below 0 C (if true) or relative to saturation over liquid water
@@ -1260,10 +1265,15 @@ typedef struct {
 
     Bool dailyInputFlags[MAX_INPUT_COLUMNS];
 
-    unsigned int dailyInputIndices[MAX_INPUT_COLUMNS],
-        n_input_forcings, // Number of input columns found in weath.YYYY
-        desc_rsds; /**< Description of units and definition of daily inputs of
-                      observed shortwave radiation, see `solar_radiation()` */
+    unsigned int dailyInputIndices[MAX_INPUT_COLUMNS];
+
+    /** Number of input columns found in weath.YYYY */
+    unsigned int n_input_forcings;
+
+    /** Description of units and definition of daily and
+        mean monthly inputs of observed shortwave radiation
+        (values 0 to #N_DESC_RSDS - 1), see solar_radiation() */
+    unsigned int desc_rsds;
 
     unsigned int n_years;   /**< Length of `allHist`, i.e., number of years of
                                daily weather */
@@ -1582,10 +1592,23 @@ typedef struct {
     /** Across-year mean monthly count of precipitation events */
     /* currently used in interception functions */
     double n_rain_per_day[MAX_MONTHS];
+    /** Across-year mean monthly mean downward surface shortwave radiation
+        (units and definition as described by #SW_WEATHER_INPUTS.desc_rsds);
+        validated and used only if
+        #SW_WEATHER_INPUTS.use_shortWaveRadMonthly */
+    double shortWaveRad[MAX_MONTHS];
 
     /** Across-year mean daily snow density [kg m-3],
         interpolated from monthly values */
     double snow_density_daily[MAX_DAYS + 1];
+
+    /** Daily clearness index, i.e., ratio of global horizontal to
+        extraterrestrial horizontal irradiation [0-1],
+        interpolated from mean monthly values derived from
+        #SW_SKY_INPUTS.shortWaveRad
+        scaled by #SW_WEATHER_INPUTS.scale_shortWaveRad
+        (only if #SW_WEATHER_INPUTS.use_shortWaveRadMonthly) */
+    double clearnessIndex_daily[MAX_DAYS + 1];
 } SW_SKY_INPUTS;
 
 /* =================================================== */
