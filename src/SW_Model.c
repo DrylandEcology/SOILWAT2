@@ -382,6 +382,10 @@ void SW_MDL_new_day(SW_MODEL_SIM *SW_ModelSim) {
     SW_ModelSim->month = doy2month(SW_ModelSim->doy, cum_monthdays);
     SW_ModelSim->week = doy2week(SW_ModelSim->doy);
 
+    // For seasons we assume the start day of year for the first year is
+    // day 1. Any start day after that is not currently supported and may result
+    // in bugs.
+
     if (endPrevSeason ||
         (SW_ModelSim->season == eSW_Winter && SW_ModelSim->yearIdx == 0 &&
          SW_ModelSim->doy == cum_monthdays[Feb] + 1)) {
