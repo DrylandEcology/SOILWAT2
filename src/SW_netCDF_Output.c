@@ -4377,11 +4377,11 @@ void SW_NCOUT_read_atts(
         "enableExpandedSimulationTime"
     };
     static const Bool requiredKeys[NUM_ATT_IN_KEYS] = {
-        swTRUE,  swTRUE,  swTRUE,  swFALSE, swFALSE, swTRUE,  swTRUE,  swTRUE,
+        swTRUE,  swTRUE,  swTRUE,  swFALSE, swTRUE,  swTRUE,  swFALSE, swTRUE,
         swTRUE,  swTRUE,  swTRUE,  swTRUE,  swTRUE,  swTRUE,  swFALSE, swFALSE,
         swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE,
-        swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swTRUE,  swTRUE,  swTRUE,
-        swTRUE,  swTRUE,  swFALSE, swFALSE, swTRUE,  swTRUE
+        swFALSE, swFALSE, swFALSE, swTRUE,  swFALSE, swTRUE,  swTRUE,  swTRUE,
+        swTRUE,  swFALSE, swFALSE, swFALSE, swFALSE, swFALSE
     };
     Bool hasKeys[NUM_ATT_IN_KEYS] = {swFALSE};
 
