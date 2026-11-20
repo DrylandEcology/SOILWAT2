@@ -1556,7 +1556,7 @@ size_t SW_DOM_calc_dyn_mem(SW_DOMAIN *SW_Domain) {
     // SW_PATH_INPUTS memory
     for (file = 0; file < SW_NFILES; file++) {
         totDomSize +=
-            (strlen(SW_PathInputs->txtInFiles[file] + 1) * sizeof(char));
+            (strlen(SW_PathInputs->txtInFiles[file]) + 1) * sizeof(char);
     }
 
     totDomSize +=
