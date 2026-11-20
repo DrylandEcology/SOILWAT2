@@ -261,6 +261,7 @@ void SW_MPI_get_end_info(
 
     size_t totWarnErr = 0;
     size_t nWarningsTot = 0;
+    size_t nProgLevelError = LogInfo->stopRun ? 1 : 0;
 
     size_t *warnErrSrc[] = {
         &LogInfo->numDomainErrors, &LogInfo->numDomainWarnings
@@ -353,6 +354,16 @@ void SW_MPI_get_end_info(
     SW_MPI_Reduce(
         &LogInfo->numSimWarnings,
         &nWarningsTot,
+        1,
+        SW_MPI_SIZE_T,
+        MPI_SUM,
+        ROOT_PROC,
+        MPI_COMM_WORLD
+    );
+
+    SW_MPI_Reduce(
+        &nProgLevelError,
+        &LogInfo->numProgLevelErrors,
         1,
         SW_MPI_SIZE_T,
         MPI_SUM,

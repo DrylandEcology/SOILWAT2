@@ -1429,6 +1429,8 @@ typedef struct {
         numDomainErrors;      /**< Number of suids with an error */
     size_t numSimWarnings; /**< Number of warnings thrown across all simulation
                               units */
+    size_t numProgLevelErrors; /**< Number of program-stopping (fatal) errors
+                                  that occurred across all SOILWAT2 instances */
 
     Bool stopRun; // Specifies if an error has occurred and
                   // the program needs to stop early (backtrack)

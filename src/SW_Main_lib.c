@@ -383,6 +383,7 @@ void sw_init_logs(FILE *logInitPtr, LOG_INFO *LogInfo) {
     LogInfo->numDomainErrors = 0;
     LogInfo->numSimWarnings = 0;
     LogInfo->prevNumWarns = 0;
+    LogInfo->numProgLevelErrors = 0;
     LogInfo->avgWarnsPerSite = 0.0;
 
     LogInfo->logStage[0] = '\0';
@@ -504,7 +505,8 @@ void sw_wrapup_logs(int rank, LOG_INFO *LogInfo) {
         // Notify the user that there are messages in the logfile (unless
         // QuietMode)
         if ((LogInfo->numDomainErrors > 0 || LogInfo->numDomainWarnings > 0 ||
-             LogInfo->stopRun || LogInfo->numWarnings > 0) &&
+             LogInfo->stopRun || LogInfo->numWarnings > 0 ||
+             LogInfo->numProgLevelErrors > 0) &&
             !QuietMode && logfp != stdout && logfp != stderr) {
             (void) fprintf(
                 stderr,
@@ -528,6 +530,12 @@ void sw_wrapup_logs(int rank, LOG_INFO *LogInfo) {
                 stderr,
                 "    * Simulation units with an error: n = %zu\n",
                 LogInfo->numDomainErrors
+            );
+
+            (void) fprintf(
+                stderr,
+                "    * Total program-level (fatal) errors: n = %zu\n",
+                LogInfo->numProgLevelErrors
             );
         }
     }
@@ -565,6 +573,7 @@ void sw_finalize_program(
             rank, worldSize, nActiveSites, nActiveSitesTot, SW_WallTime, LogInfo
         );
 #else
+        LogInfo->numProgLevelErrors = LogInfo->stopRun ? 1 : 0;
         LogInfo->avgWarnsPerSite = (nActiveSitesTot > 0) ?
                                        ((double) LogInfo->numSimWarnings) /
                                            ((double) nActiveSitesTot) :
