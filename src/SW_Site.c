@@ -2346,7 +2346,7 @@ void checkSiteParameters(SW_SITE_INPUTS *SW_SiteIn, LOG_INFO *LogInfo) {
     // make sure stDeltaX and stMaxDepth are non-negative
     // and stMaxDepth is greater than or equal to stDeltaX
     if (!isfinite(SW_SiteIn->stDeltaX) || !isfinite(SW_SiteIn->stMaxDepth) ||
-        LT(SW_SiteIn->stDeltaX, 0.) || LT(SW_SiteIn->stMaxDepth, 0.) ||
+        LE(SW_SiteIn->stDeltaX, 0.) || LT(SW_SiteIn->stMaxDepth, 0.) ||
         LT(SW_SiteIn->stMaxDepth, SW_SiteIn->stDeltaX)) {
         LogError(
             LogInfo,
