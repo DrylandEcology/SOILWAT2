@@ -2407,7 +2407,6 @@ void checkSiteRunParameters(
 @param[in,out] SW_SoilRunIn Struct of type SW_SOIL_RUN_INPUTS describing
     the simulated site's input values
 @param[in,out] n_layers Number of layers of soil within the simulation run
-@param[in] stMaxDepth Maximum depth of soil temperature profile [cm]
 @param[in] txtInFiles Array of program in/output files
 @param[out] LogInfo Holds information on warnings and errors
 
@@ -2416,7 +2415,6 @@ void checkSiteRunParameters(
 void SW_LYR_read(
     SW_SOIL_RUN_INPUTS *SW_SoilRunIn,
     LyrIndex *n_layers,
-    double stMaxDepth,
     char *txtInFiles[],
     LOG_INFO *LogInfo
 ) {
@@ -2555,17 +2553,6 @@ void SW_LYR_read(
     }
     if (LogInfo->stopRun) {
         goto closeFile;
-    }
-
-    if (stMaxDepth == SW_SoilRunIn->depths[*n_layers - 1]) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "The maximum soil profile depth (%f cm) must be greater than the "
-            "soil temperature depth (%f cm).",
-            stMaxDepth,
-            SW_SoilRunIn->depths[*n_layers - 1]
-        );
     }
 
 closeFile: { CloseFile(&f, LogInfo); }
@@ -3063,6 +3050,16 @@ void SW_SIT_init_run(
             "The soil profile has too many layers (n = %d > max = %d).",
             n_layers,
             MAX_LAYERS
+        );
+    } else if (n_layers == 1 &&
+               EQ(SW_SiteIn->stMaxDepth, SW_SoilRunIn->depths[n_layers - 1])) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The maximum soil profile depth (%f cm) must be greater than the "
+            "soil temperature depth (%f cm).",
+            SW_SoilRunIn->depths[n_layers - 1],
+            SW_SiteIn->stMaxDepth
         );
     }
     if (LogInfo->stopRun) {

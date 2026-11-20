@@ -64,6 +64,8 @@
 */
 static FILE *create_logfile(int rank, const char *fileName, LOG_INFO *LogInfo) {
 
+    Bool failed = swFALSE;
+
 #if defined(SWMPI)
     char *fileNamePtr = NULL;
 
@@ -71,18 +73,25 @@ static FILE *create_logfile(int rank, const char *fileName, LOG_INFO *LogInfo) {
     char dir[MAX_FILENAMESIZE] = "\0";
     const char *baseName = BaseName(fileName);
 
-    DirName(fileName, dir);
+    failed = swTRUE;
+
+    DirName(fileName, dir, LogInfo);
+    checkJumpToLabel(LogInfo->stopRun, returnFunc);
+
+    failed = swFALSE;
 
     snprintf(logBuffer, sizeof logBuffer, "%srank_%d_%s", dir, rank, baseName);
 
     fileNamePtr = logBuffer;
+
+returnFunc:
 #else
     const char *fileNamePtr = fileName;
     (void) rank;
     (void) fileName;
 #endif
 
-    return OpenFile(fileNamePtr, "w", LogInfo);
+    return failed ? NULL : OpenFile(fileNamePtr, "w", LogInfo);
 }
 #endif
 
@@ -235,14 +244,13 @@ void SW_F_read(int rank, SW_PATH_INPUTS *SW_PathInputs, LOG_INFO *LogInfo) {
     } else if (0 == strcmp(SW_PathInputs->txtInFiles[eLog], "stderr")) {
         LogInfo->logfp = stderr;
     } else {
-        DirName(SW_PathInputs->txtInFiles[eLog], logDir);
+        DirName(SW_PathInputs->txtInFiles[eLog], logDir, LogInfo);
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
 
         if (!DirExists(logDir) && rank == ROOT_PROC) {
             MkDir(logDir, LogInfo);
-            if (LogInfo->stopRun) {
-                goto closeFile;
-            }
         }
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
 
 #if defined(SWMPI)
         // Make sure the directory is created before we attempt
