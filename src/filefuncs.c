@@ -686,7 +686,7 @@ Bool GetALine(FILE *f, char buf[], int numChars, LOG_INFO *LogInfo) {
         p = strchr(buf, '\n');
         if (!isnull(p)) {
             *p = '\0';
-        } else {
+        } else if (strlen(buf) >= (size_t) numChars) {
             LogError(
                 LogInfo,
                 LOGERROR,
