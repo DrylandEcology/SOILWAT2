@@ -9629,7 +9629,10 @@ void SW_NCIN_create_progress(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
             nc_open(progStatusFileName, NC_WRITE, progStatusFileID);
             nc_redef(*progStatusFileID);
         } else {
-            DirName(progStatusFileName, progDir);
+            DirName(progStatusFileName, progDir, LogInfo);
+            if (LogInfo->stopRun) {
+                return;
+            }
 
             if (!DirExists(progDir)) {
                 MkDir(progDir, LogInfo);
@@ -9910,7 +9913,10 @@ void SW_NCIN_create_domain_template(
     }
 #endif
 
-    DirName(fileName, domDir);
+    DirName(fileName, domDir, LogInfo);
+    if (LogInfo->stopRun) {
+        return;
+    }
 
     if (!DirExists(domDir)) {
         MkDir(domDir, LogInfo);
@@ -12161,7 +12167,10 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     domXSize = SW_netCDFIn->domXCoordProjSize;
                 }
 
-                DirName(fileName, indexDir);
+                DirName(fileName, indexDir, LogInfo);
+                if (LogInfo->stopRun) {
+                    return;
+                }
 
                 if (!DirExists(indexDir)) {
                     MkDir(indexDir, LogInfo);
@@ -12565,7 +12574,10 @@ void SW_NCIN_create_cache_file(
     varChunks[0] = SW_Domain->spaceChunk[0];
     varChunks[1] = simDomDiscrete ? 0 : SW_Domain->spaceChunk[1];
 
-    DirName(cacheName, cacheDir);
+    DirName(cacheName, cacheDir, main_LogInfo);
+    if (main_LogInfo->stopRun) {
+        return;
+    }
 
     if (!DirExists(cacheDir)) {
         MkDir(cacheDir, main_LogInfo);

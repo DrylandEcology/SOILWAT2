@@ -80,7 +80,11 @@ static Bool RemoveFilesHelper(
     DIR *dir;
     struct dirent *ent;
 
-    DirName(fspec, dname); // Copy `fspec` into `dname`
+    DirName(fspec, dname, LogInfo); // Copy `fspec` into `dname`
+    if (LogInfo->stopRun) {
+        return swFALSE;
+    }
+
     dlen = strlen(dname);
     dir = opendir(dname);
     if (depth == maxDepth || isnull(dir)) {
@@ -707,7 +711,7 @@ Bool GetALine(FILE *f, char buf[], int numChars, LOG_INFO *LogInfo) {
 }
 
 /**************************************************************/
-void DirName(const char *p, char *outString) {
+void DirName(const char *p, char *outString, LOG_INFO *LogInfo) {
     /* copy path (if any) to a static buffer.
      * Be sure to copy the return value to a more stable buffer
      * before moving on.
@@ -716,6 +720,15 @@ void DirName(const char *p, char *outString) {
     size_t l;
     char sep1 = '/';
     char sep2 = '\\';
+
+    if (isnull(p)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "String does not exist, could not get directory name."
+        );
+        return;
+    }
 
     *outString = '\0';
     c = strrchr(p, (int) sep1);

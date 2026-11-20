@@ -413,7 +413,10 @@ TEST(AtmDemSimTest, SolarPosHourAnglesByLatAndDoy) {
                 fname, length_strnum + 1, slope, aspect
             );
             outputPath = (char *) malloc(length_strnum + 1);
-            DirName(fname, outputPath);
+            DirName(fname, outputPath, &LogInfo);
+            sw_fail_on_error(
+                ROOT_PROC, &LogInfo
+            ); // exit test program if unexpected error
 
             dirExists = (bool) DirExists(outputPath);
 

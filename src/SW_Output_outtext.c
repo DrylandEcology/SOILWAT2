@@ -370,8 +370,8 @@ static void create_csv_file_ST(
     char regDirName[FILENAME_MAX];
     char soilDirName[FILENAME_MAX];
 
-    DirName(txtInFiles[eOutputDaily + pd], regDirName);
-    DirName(txtInFiles[eOutputDaily_soil + pd], soilDirName);
+    DirName(txtInFiles[eOutputDaily + pd], regDirName, LogInfo);
+    DirName(txtInFiles[eOutputDaily_soil + pd], soilDirName, LogInfo);
 
     if (!DirExists(regDirName) && SW_PathOutputs->make_regular[pd]) {
         MkDir(regDirName, LogInfo);
