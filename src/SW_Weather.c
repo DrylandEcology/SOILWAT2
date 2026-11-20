@@ -1789,6 +1789,10 @@ any historical weather data files from disk
 (i.e., the weather generator is used);
 this requires that appropriate structures are initialized.
 
+@note The weather generator does not individually pick to overwrite
+any of the Tmax, Tmin, or ppt values. If any one of them is missing,
+the non-missing values, by design, will be overwritten as well.
+
 @param[in,out] allHist 1D array holding all weather data
 @param[in,out] SW_MarkovIn Struct of type SW_MARKOV_INPUTS which holds
 values related to temperature and weather generator
