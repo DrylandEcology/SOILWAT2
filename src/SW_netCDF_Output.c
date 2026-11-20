@@ -1808,7 +1808,7 @@ static void add_new_temp_to_unlimited(
         SW_NC_get_dimlen_from_dimname(ncFileID, "time", timeDimSize, LogInfo);
         checkReturn(LogInfo->stopRun);
 
-        if (pd == eSW_Day && *timeDimSize > timeSize) {
+        if (*timeDimSize > timeSize) {
             LogError(
                 LogInfo,
                 LOGERROR,

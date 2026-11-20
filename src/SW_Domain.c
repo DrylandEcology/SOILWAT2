@@ -1246,7 +1246,7 @@ void SW_DOM_SimSet(
     TimeInt prevEndYr = SW_Domain->endyr;
     TimeInt prevStartDoy = SW_Domain->startstart;
     TimeInt prevEndDoy = SW_Domain->endend;
-    Bool validEndDoy;
+    Bool validEnd;
 
     char *cacheFileName = SW_Domain->SW_PathInputs.txtInFiles[eNCCache];
 
@@ -1276,18 +1276,14 @@ void SW_DOM_SimSet(
         SW_Domain->endend
     );
 
-    validEndDoy =
-        (Bool) ((prevEndDoy <= SW_Domain->endend ||
-                 prevEndYr <= SW_Domain->endyr) ||
-                (prevEndDoy == MAX_DAYS - 1 && !isleapyear(prevEndYr) &&
-                 SW_Domain->endend == MAX_DAYS && isleapyear(SW_Domain->endyr))
-        );
+    validEnd = (Bool) (SW_Domain->endyr >= prevEndYr &&
+                       (SW_Domain->endend >= prevEndDoy ||
+                        SW_Domain->endyr > prevEndYr));
 
     if (SW_Domain->startSimDay > endDay) {
         LogError(LogInfo, LOGERROR, "All simulation days completed.");
-    } else if (prevStartYr != SW_Domain->startyr ||
-               prevEndYr > SW_Domain->endyr ||
-               prevStartDoy != SW_Domain->startstart || !validEndDoy) {
+    } else if (!validEnd || prevStartYr != SW_Domain->startyr ||
+               prevStartDoy != SW_Domain->startstart) {
 
         LogError(
             LogInfo,
