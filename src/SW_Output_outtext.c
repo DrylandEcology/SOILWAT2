@@ -429,11 +429,15 @@ static void create_csv_file_ST(
         // STEPWAT2: storing values for every iteration
         if (iteration > 1) {
             // close files from previous iteration
-            if (SW_PathOutputs->make_regular[pd]) {
+            if (!isnull(SW_PathOutputs->fp_reg[pd]) &&
+                SW_PathOutputs->make_regular[pd]) {
                 CloseFile(&SW_PathOutputs->fp_reg[pd], LogInfo);
+                SW_PathOutputs->fp_reg[pd] = NULL;
             }
-            if (SW_PathOutputs->make_soil[pd]) {
+            if (!isnull(SW_PathOutputs->fp_soil[pd]) &&
+                SW_PathOutputs->make_soil[pd]) {
                 CloseFile(&SW_PathOutputs->fp_soil[pd], LogInfo);
+                SW_PathOutputs->fp_soil[pd] = NULL;
             }
         }
 
@@ -827,20 +831,26 @@ void SW_OUT_close_textfiles(
 #endif
 
         if (OutDom->use_OutPeriod[p]) {
-            if (close_regular) {
+            if (!isnull(SW_PathOutputs->fp_reg[p]) && close_regular) {
                 CloseFile(&SW_PathOutputs->fp_reg[p], LogInfo);
+                SW_PathOutputs->fp_reg[p] = NULL;
             }
 
-            if (close_layers) {
+            if (!isnull(SW_PathOutputs->fp_soil[p]) && close_layers) {
                 CloseFile(&SW_PathOutputs->fp_soil[p], LogInfo);
+                SW_PathOutputs->fp_soil[p] = NULL;
             }
 
             if (close_aggs) {
 #ifdef STEPWAT
-                CloseFile(&SW_PathOutputs->fp_reg_agg[p], LogInfo);
+                if (!isnull(SW_PathOutputs->fp_reg_agg[p])) {
+                    CloseFile(&SW_PathOutputs->fp_reg_agg[p], LogInfo);
+                    SW_PathOutputs->fp_reg_agg[p] = NULL;
+                }
 
-                if (close_layers) {
+                if (!isnull(SW_PathOutputs->fp_soil_agg[p]) && close_layers) {
                     CloseFile(&SW_PathOutputs->fp_soil_agg[p], LogInfo);
+                    SW_PathOutputs->fp_soil_agg[p] = NULL;
                 }
 #endif
             }

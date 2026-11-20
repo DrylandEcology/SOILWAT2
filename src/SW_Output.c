@@ -1442,10 +1442,21 @@ void SW_OUT_set_SXWrequests(SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
     holds basic information about output files and values
 */
 void SW_OUT_init_ptrs(SW_OUT_RUN *OutRun, SW_PATH_OUTPUTS *SW_PathOutputs) {
+    int pd;
+
+    ForEachOutPeriod(pd) {
+#if defined(SW_OUTTEXT)
+        SW_PathOutputs->fp_reg[pd] = NULL;
+        SW_PathOutputs->fp_soil[pd] = NULL;
+#elif defined(STEPWAT)
+        SW_PathOutputs->fp_reg_agg[pd] = NULL;
+        SW_PathOutputs->fp_soil_agg[pd] = NULL;
+#endif
+    }
 
 #if defined(SW_OUTARRAY)
     int key;
-    int pd;
+
     ForEachOutKey(key) {
         for (pd = eSW_Day; pd <= eSW_Year; pd++) {
             if (!isnull(OutRun)) {
@@ -1470,7 +1481,6 @@ void SW_OUT_init_ptrs(SW_OUT_RUN *OutRun, SW_PATH_OUTPUTS *SW_PathOutputs) {
         }
     }
 #else
-    (void) SW_PathOutputs;
     (void) OutRun;
 #endif
 }
