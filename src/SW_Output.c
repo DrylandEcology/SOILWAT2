@@ -1446,11 +1446,17 @@ void SW_OUT_init_ptrs(SW_OUT_RUN *OutRun, SW_PATH_OUTPUTS *SW_PathOutputs) {
 
     ForEachOutPeriod(pd) {
 #if defined(SW_OUTTEXT)
-        SW_PathOutputs->fp_reg[pd] = NULL;
-        SW_PathOutputs->fp_soil[pd] = NULL;
-#elif defined(STEPWAT)
-        SW_PathOutputs->fp_reg_agg[pd] = NULL;
-        SW_PathOutputs->fp_soil_agg[pd] = NULL;
+        if (!isnull(SW_PathOutputs)) {
+            SW_PathOutputs->fp_reg[pd] = NULL;
+            SW_PathOutputs->fp_soil[pd] = NULL;
+        }
+#endif
+
+#if defined(STEPWAT)
+        if (!isnull(SW_PathOutputs)) {
+            SW_PathOutputs->fp_reg_agg[pd] = NULL;
+            SW_PathOutputs->fp_soil_agg[pd] = NULL;
+        }
 #endif
     }
 
