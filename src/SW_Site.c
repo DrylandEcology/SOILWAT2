@@ -2669,6 +2669,8 @@ void set_soillayers(
         return;
     }
 
+    SW_SiteIn->type_soilDensityInput = SW_BULK;
+
     // Create new soil
     for (i = 0; i < nlyrs; i++) {
         // Increment the number of soil layers
@@ -2678,7 +2680,6 @@ void set_soillayers(
         SW_SoilRunIn->depths[lyrno] = dmax[i];
         dmin = dmax[i];
         SW_SoilRunIn->soilDensityInput[lyrno] = bd[i];
-        SW_SiteIn->type_soilDensityInput = SW_BULK;
         SW_SoilRunIn->fractionVolBulk_gravel[lyrno] = f_gravel[i];
         SW_SoilRunIn->evap_coeff[lyrno] = evco[i];
 
