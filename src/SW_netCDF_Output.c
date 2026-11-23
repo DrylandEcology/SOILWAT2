@@ -2167,14 +2167,17 @@ unsigned int SW_NCOUT_calc_timeSize(
         // A delayed start is only accounted for if one year is simulated;
         // the last year is trimmed to the simulated days if requested
         // (or if one year is simulated)
-        lastYr = (singleYr || (trimTime && rangeEnd - 1 > endYr)) ?
+        lastYr = (trimTime && (singleYr || rangeEnd - 1 > endYr)) ?
                      endYr :
                      rangeEnd - 1;
         lastDoy = (lastYr == endYr && trimTime) ? SW_Domain->endend :
                                                   Time_get_lastdoy_y(lastYr);
 
         timeSize = Time_years_to_days(
-            rangeStart, lastYr, singleYr ? SW_Domain->startstart : 1, lastDoy
+            rangeStart,
+            lastYr,
+            (trimTime && singleYr) ? SW_Domain->startstart : 1,
+            lastDoy
         );
     } else if (rangeEnd - 1 == endYr && trimTime) {
         if (pd == eSW_Season) {
@@ -3869,8 +3872,8 @@ void SW_NCOUT_create_units_converters(SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
 @brief Write values to output variables in previously-created
 output netCDF files
 
-@param[in] OutDom Struct of type SW_OUT_DOM that holds output
-    information that do not change throughout simulation runs
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
 @param[in] p_OUT Array of accumulated output values throughout
     simulation years
 @param[in] numFilesPerKey Number of output netCDFs each output key will
@@ -3908,7 +3911,7 @@ period is ready to be written out
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_NCOUT_write_output(
-    SW_OUT_DOM *OutDom,
+    SW_DOMAIN *SW_Domain,
     double *p_OUT[][SW_OUTNPERIODS],
     unsigned int numFilesPerKey,
     size_t nSites,
@@ -3927,7 +3930,11 @@ void SW_NCOUT_write_output(
     size_t *timeSizes[],
     LOG_INFO *LogInfo
 ) {
+    SW_OUT_DOM *OutDom = &SW_Domain->OutDom;
+
     const size_t startSiteIndex = 0;
+    const Bool trimOutTime = OutDom->netCDFOutput.trimOutToSimTime;
+    const Bool singleYrRun = (Bool) (SW_Domain->endyr == SW_Domain->startyr);
 
     int key;
     OutPeriod pd;
@@ -4167,6 +4174,14 @@ void SW_NCOUT_write_output(
                             } else {
                                 writePtr = (void *) tempIntVals;
                             }
+                        }
+                    }
+
+                    if (!trimOutTime && singleYrRun) {
+                        start[0] = SW_Domain->startstart - 1;
+
+                        if (count[0] + start[0] > timeSizes[pd][fileNum]) {
+                            count[0] = timeSizes[pd][fileNum] - start[0] + 1;
                         }
                     }
 

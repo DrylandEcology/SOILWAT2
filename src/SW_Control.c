@@ -1019,7 +1019,7 @@ static void finalize_sites_day(
 
         set_walltime(&tsr, &ok_tsr);
         SW_NCOUT_write_output(
-            &SW_Domain->OutDom,
+            SW_Domain,
             sw_template->OutRun->p_OUT,
             sw_template->SW_PathOutputs->numOutFiles,
             SW_Domain->nSitesInSubDom,
