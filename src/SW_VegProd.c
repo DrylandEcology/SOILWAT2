@@ -1313,7 +1313,7 @@ void SW_VPD_read(
         "CO2 Biomass Coefficient 2",
         "CO2 WUE Coefficient 1",
         "CO2 WUE Coefficient 2",
-        "Spatial reference of biomass inputs (are inputs as if 100%% cover)",
+        "Spatial reference of biomass inputs (are inputs as if 100% cover)",
         "year of vegetation inputs"
     };
 
