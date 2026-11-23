@@ -1331,7 +1331,10 @@ double solar_radiation(
         if (missing(*cloud_cover)) {
             // Estimate cloud cover from calculated cloud-less H_gh and observed
             // H_gh
-            k_c = fmax(0., fmin(1., *H_gh / (H_bh_calc + H_dh_calc)));
+            k_c = 1.;
+            if (!EQ(H_bh_calc + H_dh_calc, 0.)) {
+                k_c = fmax(0., fmin(1., *H_gh / (H_bh_calc + H_dh_calc)));
+            }
 
             // Inverse of `overcast_attenuation_Angstrom1924(1. - cloud_cover /
             // 100.)`
