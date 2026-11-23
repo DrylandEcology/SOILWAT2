@@ -3149,61 +3149,46 @@ void SW_OUT_read(
             keyname, outputFileKeys, nOutFileKeys, &outFileIndex
         );
         if (isOutFileKey) {
-            if (!isnull(outDir)) {
-                resSNP = snprintf(
-                    relOutFileName,
-                    sizeof relOutFileName,
-                    "%s%s",
-                    outDir,
-                    tempBuff
-                );
-                if (resSNP < 0 || (unsigned) resSNP >= sizeof relOutFileName) {
-                    LogError(
-                        LogInfo,
-                        LOGERROR,
-                        "Output filename is too long: <output dir> + '%s'. "
-                        "The output directory is automatically prepended "
-                        "to the filename so the file is relative to it.",
-                        tempBuff
-                    );
-                }
-                if (LogInfo->stopRun) {
-                    goto closeFile;
-                }
-
-                if (seenOutFile[outFileIndex]) {
-                    LogError(
-                        LogInfo,
-                        LOGWARN,
-                        "Output filename '%s' has already been specified in "
-                        "the output input file. This will be skipped.",
-                        tempBuff
-                    );
-                } else if (nFoundOutFiles >= SW_NOUTFILES) {
-                    LogError(
-                        LogInfo,
-                        LOGERROR,
-                        "Too many output files specified in the output "
-                        "input file (max %d).",
-                        SW_NOUTFILES
-                    );
-                    goto closeFile;
-                } else {
-                    outTxtIndex = SW_NINFILES + outFileIndex;
-                    txtInFiles[outTxtIndex] = Str_Dup(relOutFileName, LogInfo);
-
-                    nFoundOutFiles++;
-                    seenOutFile[outFileIndex] = swTRUE;
-                }
-
-            } else {
+            resSNP = snprintf(
+                relOutFileName, sizeof relOutFileName, "%s%s", outDir, tempBuff
+            );
+            if (resSNP < 0 || (unsigned) resSNP >= sizeof relOutFileName) {
                 LogError(
                     LogInfo,
                     LOGERROR,
-                    "Output directory must be specified before output "
-                    "filenames in the output input file."
+                    "Output filename is too long: <output dir> + '%s'. "
+                    "The output directory is automatically prepended "
+                    "to the filename so the file is relative to it.",
+                    tempBuff
+                );
+            }
+            if (LogInfo->stopRun) {
+                goto closeFile;
+            }
+
+            if (seenOutFile[outFileIndex]) {
+                LogError(
+                    LogInfo,
+                    LOGWARN,
+                    "Output filename '%s' has already been specified in "
+                    "the output input file. This will be skipped.",
+                    tempBuff
+                );
+            } else if (nFoundOutFiles >= SW_NOUTFILES) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Too many output files specified in the output "
+                    "input file (max %d).",
+                    SW_NOUTFILES
                 );
                 goto closeFile;
+            } else {
+                outTxtIndex = SW_NINFILES + outFileIndex;
+                txtInFiles[outTxtIndex] = Str_Dup(relOutFileName, LogInfo);
+
+                nFoundOutFiles++;
+                seenOutFile[outFileIndex] = swTRUE;
             }
 
         } else if (Str_CompareI(keyname, (char *) "TIMESTEP") == 0) {
