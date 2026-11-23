@@ -2657,6 +2657,18 @@ void set_soillayers(
     // De-allocate and delete previous soil layers and reset counters
     SW_SIT_init_counts(SW_SiteSim, n_layers);
 
+    if (nlyrs > MAX_LAYERS) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Number of layers in `set_soillayers()` is greather than %u (%u).",
+            MAX_LAYERS,
+            nlyrs
+        );
+
+        return;
+    }
+
     // Create new soil
     for (i = 0; i < nlyrs; i++) {
         // Increment the number of soil layers
