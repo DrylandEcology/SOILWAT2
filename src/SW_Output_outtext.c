@@ -279,15 +279,21 @@ static void create_filename_ST(
     size_t sizeof_filename,
     LOG_INFO *LogInfo
 ) {
+    const char dirSep = '/';
+
     int resSNP = 0;
 
     char *basename;
     char *ext;
     char *lastDim;
+    char *lastDirSep;
     char *fileDup = Str_Dup(str, LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
     }
+
+    // Get last position of a directory separator
+    lastDirSep = strrchr(fileDup, dirSep);
 
     // Determine basename and file extension
     lastDim = strrchr(fileDup, '.');
@@ -300,6 +306,17 @@ static void create_filename_ST(
             "Could not find delimiter '.' in file name '%s'.",
             str
         );
+        goto freeMem;
+    }
+
+    if (lastDirSep > lastDim) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not find file extension for file in path %s.",
+            str
+        );
+
         goto freeMem;
     }
 
