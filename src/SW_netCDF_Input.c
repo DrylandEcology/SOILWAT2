@@ -4997,7 +4997,7 @@ static void read_domain_coordinates(
     const size_t *nullCount = NULL;
     Bool allocArrays[] = {swFALSE, swFALSE, swFALSE, swFALSE};
     Bool validY;
-    int numDimsInVar = 0;
+    int numDimsInVar[] = {0, 0};
     int dimIDs[] = {-1, -1};
     int numIter;
     int varIDs[] = {-1, -1};
@@ -5048,33 +5048,42 @@ static void read_domain_coordinates(
         }
     }
 
-    if (nc_inq_varndims(domFileID, varIDs[0], &numDimsInVar) != NC_NOERR) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Could not get the number of dimensions from the variable '%s' in "
-            "domain file.",
-            domCoordNames[0]
-        );
-    } else if (numDimsInVar > 2) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Domain file contains domain variables with more than two "
-            "dimensions."
-        );
-    } else if (primCRSIsGeo && numDimsInVar > 1) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Geographical dimensions can only have one dimension."
-        );
-    }
-    if (LogInfo->stopRun) {
-        return;
+    for (index = 0; index < numDims; index++) {
+        if (nc_inq_varndims(domFileID, varIDs[index], &numDimsInVar[index]) !=
+            NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Could not get the number of dimensions from the variable '%s' "
+                "in "
+                "domain file.",
+                domCoordNames[index]
+            );
+        } else if (numDimsInVar[index] > 2) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Domain file contains a coordinate variable (%s) with more "
+                "than two "
+                "dimensions.",
+                domCoordNames[index]
+            );
+        } else if (primCRSIsGeo && numDimsInVar[index] > 1) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Geographical dimensions can only have one dimension (%s has "
+                "%d).",
+                domCoordNames[index],
+                numDimsInVar[index]
+            );
+        }
+        if (LogInfo->stopRun) {
+            return;
+        }
     }
 
-    numIter = (numDimsInVar == 1) ? numDims : 1;
+    numIter = (numDimsInVar[0] == 1) ? numDims : 1;
     for (index = 0; index < numIter; index++) {
         result = nc_inq_vardimid(
             domFileID, varIDs[index], (numIter == 1) ? dimIDs : &dimIDs[index]
@@ -5090,7 +5099,7 @@ static void read_domain_coordinates(
             return;
         }
 
-        for (dimIter = 0; dimIter < numDimsInVar; dimIter++) {
+        for (dimIter = 0; dimIter < numDimsInVar[0]; dimIter++) {
             SW_NC_get_dimlen_from_dimid(
                 domFileID,
                 dimIDs[dimIter + index],
@@ -5105,7 +5114,7 @@ static void read_domain_coordinates(
         return;
     }
 
-    if (numDimsInVar == 2 && firstDimID == dimIDs[1]) {
+    if (numDimsInVar[0] == 2 && firstDimID == dimIDs[1]) {
         temp = *(domCoordSizes[0]);
         *(domCoordSizes[0]) = *(domCoordSizes[1]);
         *(domCoordSizes[1]) = temp;
