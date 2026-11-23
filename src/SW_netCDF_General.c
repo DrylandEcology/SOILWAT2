@@ -2049,19 +2049,24 @@ void SW_NC_get_str_att_val(
         return;
     }
 
-    if (!isnull(strAtts) && attLen > 0) {
-        strLen = strlen(strAtts[firstStr]) + 1;
+    if (!isnull(strAtts)) {
+        strLen = (attLen > 0) ? strlen(strAtts[firstStr]) + 1 : 1;
 
         *strVal = (char *) Mem_Malloc(
             sizeof(char) * strLen, "SW_NC_get_str_att_val", LogInfo
         );
 
-        for (strIndex = 0; strIndex < strLen; strIndex++) {
-            (*strVal)[strIndex] = strAtts[firstStr][strIndex];
+        if (strLen == 1) {
+            (*strVal)[0] = '\0';
+        } else {
+            for (strIndex = 0; strIndex < strLen; strIndex++) {
+                (*strVal)[strIndex] = strAtts[firstStr][strIndex];
+            }
         }
+    }
 
+    if (!isnull(strAtts)) {
         nc_free_string(attLen, strAtts);
-
         free((void *) strAtts);
     }
 }
