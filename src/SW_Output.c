@@ -3088,6 +3088,7 @@ void SW_OUT_read(
     /* except for the uppercase space. */
     // timeStep: matrix to capture all the periods entered in outsetup.in
     char timeStep[SW_OUTNPERIODS][10];
+    char tempOverflowBuff[10] = "\0"; // Detect if more time steps are provided
     char keyname[50];
     char ext[10];
     char tempBuff[FILENAME_MAX] = "\0"; // Just to read key
@@ -3215,13 +3216,14 @@ void SW_OUT_read(
             // maximum number of possible timeStep is SW_OUTNPERIODS
             *used_OUTNPERIODS = (IntUS) sscanf(
                 inbuf,
-                "%9s %9s %9s %9s %9s %9s",
+                "%9s %9s %9s %9s %9s %9s %9s",
                 keyname,
                 timeStep[0],
                 timeStep[1],
                 timeStep[2],
                 timeStep[3],
-                timeStep[4]
+                timeStep[4],
+                tempOverflowBuff
             );
 
             // decrement the count to make sure to not count keyname in the
@@ -3237,7 +3239,7 @@ void SW_OUT_read(
                     LogError(
                         LogInfo,
                         LOGERROR,
-                        "SW_OUT_read: used_OUTNPERIODS = %d > "
+                        "SW_OUT_read: used_OUTNPERIODS = %d (at least) > "
                         "SW_OUTNPERIODS = %d which is illegal.\n",
                         *used_OUTNPERIODS,
                         SW_OUTNPERIODS
