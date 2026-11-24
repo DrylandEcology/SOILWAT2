@@ -4266,9 +4266,11 @@ void SW_OUTDOM_deepCopy(
         }
 
 #if defined(RSOILWAT)
-        dest->outfile[k] = Str_Dup(source->outfile[k], LogInfo);
-        if (LogInfo->stopRun) {
-            return;
+        if (!isnull(source->outfile[k])) {
+            dest->outfile[k] = Str_Dup(source->outfile[k], LogInfo);
+            if (LogInfo->stopRun) {
+                return;
+            }
         }
 #endif
 
