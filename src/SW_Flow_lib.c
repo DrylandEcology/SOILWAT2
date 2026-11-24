@@ -1593,6 +1593,10 @@ void lyrTemp_to_lyrSoil_temperature(
     unsigned int n;
     double acc;
 
+    double newUpperLyrTempR;
+    double newLowerLyrTempR;
+    double exponent;
+
     // interpolate soil temperature values for depth of soil profile layers
     for (j = 0; j < nlyrSoil; j++) {
         avgLyrTemp[j] = 0.0;
@@ -1620,19 +1624,22 @@ void lyrTemp_to_lyrSoil_temperature(
                         depth_Soil[j]
                     );
 
-                    // TODO: linear interpolation is not the most appropriate
-                    // here because it leads easily to negative values which are
-                    // impossible for a range
-                    temperatureRange[j] += fmax(
-                        0.,
-                        interpolation(
-                            (i > 0) ? depth_Temp[i - 1] : 0.0,
-                            depth_Temp[i],
-                            temperatureRangeR[i],
-                            temperatureRangeR[i + 1],
-                            depth_Soil[j]
-                        )
+                    newUpperLyrTempR = log(temperatureRangeR[i]);
+                    newLowerLyrTempR = log(temperatureRangeR[i + 1]);
+
+                    exponent = interpolation(
+                        (i > 0) ? depth_Temp[i - 1] : 0.0,
+                        depth_Temp[i],
+                        newUpperLyrTempR,
+                        newLowerLyrTempR,
+                        depth_Soil[j]
                     );
+
+                    if (GT(temperatureRangeR[i], 0.) &&
+                        GT(temperatureRangeR[i + 1], 0.)) {
+
+                        temperatureRange[j] += exp(exponent);
+                    }
 
                     n++; // add weighting by layer width
                 }
