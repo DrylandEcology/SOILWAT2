@@ -833,7 +833,6 @@ void SW_OUT_close_textfiles(
 
     Bool close_regular = swFALSE;
     Bool close_layers = swFALSE;
-    Bool close_aggs = swFALSE;
     OutPeriod p;
 
 
@@ -841,36 +840,28 @@ void SW_OUT_close_textfiles(
         close_regular = SW_PathOutputs->make_regular[p];
         close_layers = SW_PathOutputs->make_soil[p];
 
-#if defined(STEPWAT)
-        close_aggs = (Bool) (SW_PathOutputs->make_regular[p] ||
-                             SW_PathOutputs->make_soil[p]);
-
-#endif
-
         if (OutDom->use_OutPeriod[p]) {
-            if (!isnull(SW_PathOutputs->fp_reg[p]) && close_regular) {
+            if (close_regular && !isnull(SW_PathOutputs->fp_reg[p])) {
                 CloseFile(&SW_PathOutputs->fp_reg[p], LogInfo);
                 SW_PathOutputs->fp_reg[p] = NULL;
             }
 
-            if (!isnull(SW_PathOutputs->fp_soil[p]) && close_layers) {
+            if (close_layers && !isnull(SW_PathOutputs->fp_soil[p])) {
                 CloseFile(&SW_PathOutputs->fp_soil[p], LogInfo);
                 SW_PathOutputs->fp_soil[p] = NULL;
             }
 
-            if (close_aggs) {
 #ifdef STEPWAT
-                if (!isnull(SW_PathOutputs->fp_reg_agg[p])) {
-                    CloseFile(&SW_PathOutputs->fp_reg_agg[p], LogInfo);
-                    SW_PathOutputs->fp_reg_agg[p] = NULL;
-                }
-
-                if (!isnull(SW_PathOutputs->fp_soil_agg[p]) && close_layers) {
-                    CloseFile(&SW_PathOutputs->fp_soil_agg[p], LogInfo);
-                    SW_PathOutputs->fp_soil_agg[p] = NULL;
-                }
-#endif
+            if (close_regular && !isnull(SW_PathOutputs->fp_reg_agg[p])) {
+                CloseFile(&SW_PathOutputs->fp_reg_agg[p], LogInfo);
+                SW_PathOutputs->fp_reg_agg[p] = NULL;
             }
+
+            if (close_layers && !isnull(SW_PathOutputs->fp_soil_agg[p])) {
+                CloseFile(&SW_PathOutputs->fp_soil_agg[p], LogInfo);
+                SW_PathOutputs->fp_soil_agg[p] = NULL;
+            }
+#endif
         }
     }
 }
