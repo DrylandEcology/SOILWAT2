@@ -277,9 +277,101 @@ static double calcDistance(
 // NOLINTEND(misc-no-recursion)
 
 /**
+@brief Determine the X and Y offsets for `calcMaxNodeDist()` to use when
+calculating the distance between two gridcells
+
+@param[in] numY Number of y coordinates
+@parma[in] numX Number of x coordinates
+@param[in] location Location gathered from `getCoordLocInGrid`
+@param[in] firstCalc Specifies if this function is being used for the first time
+to get the first offset for the next grid to calculate the distance to
+@param[out] yOffset Y offset to use when calculating the distance between two
+gridcells
+@param[out] xOffset X offset to use when calculating the distance between two
+gridcells
+*/
+static void getXYOffsets(
+    size_t numY,
+    size_t numX,
+    int location,
+    Bool firstCalc,
+    long *yOffset,
+    long *xOffset
+) {
+
+    if (numY == 1) {
+        // TOP_LEFT or TOP_RIGHT with x = 0 or x = numX - 1, respectively
+        // not LEFT or RIGHT
+
+        *yOffset = 0;
+
+        if (location == TOP_LEFT) {
+            *xOffset = 1;
+        } else if (location == TOP_RIGHT) {
+            *xOffset = -1;
+        } else { /* location == TOP */
+            // TOP if x > 0 and x < numX - 1
+            *xOffset = firstCalc ? 1 : -1;
+        }
+    } else if (numX == 1) {
+        // TOP_LEFT or BOTTOM_LEFT when y = 0 or y = numY - 1, respectively
+        // not TOP or BOTTOM
+
+        *xOffset = 0;
+
+        if (location == TOP_LEFT) {
+            *yOffset = 1;
+        } else if (location == BOTTOM_LEFT) {
+            *yOffset = -1;
+        } else { /* location == LEFT */
+            *yOffset = firstCalc ? 1 : -1;
+        }
+    } else {
+        if (location >= TOP_LEFT) {
+            switch (location) {
+            case TOP_LEFT:
+                *yOffset = 1;
+                *xOffset = 1;
+                break;
+            case TOP_RIGHT:
+                *yOffset = 1;
+                *xOffset = -1;
+                break;
+            case BOTTOM_LEFT:
+                *yOffset = -1;
+                *xOffset = 1;
+                break;
+            default: /* BOTTOM_RIGHT */
+                *yOffset = -1;
+                *xOffset = -1;
+                break;
+            }
+        } else {
+            if (firstCalc) {
+                if (location == LEFT || location == RIGHT) {
+                    *xOffset = (location == LEFT) ? 1 : -1;
+                    *yOffset = 1;
+                } else { /* Location is TOP or BOTTOM */
+                    *xOffset = 1;
+                    *yOffset = (location == TOP) ? 1 : -1;
+                }
+            } else {
+                if (location == LEFT || location == RIGHT) {
+                    *yOffset = -1;
+                } else { /* Location is TOP or BOTTOM */
+                    *xOffset = -1;
+                }
+            }
+        }
+    }
+}
+
+/**
 @brief Calculate the maximum allowed distance outside of the grid
 given edge node coordinates
 
+@param[in] numY Number of y coordinates
+@parma[in] numX Number of x coordinates
 @param[in] yCoords Individual latitude/y coordiantes
 @param[in] xCoords Individual longitude/x coordiantes
 @param[in] location Location gathered from `getCoordLocInGrid`
@@ -292,12 +384,17 @@ that has a primary CRS of geographical
 "within" in
 */
 static double calcMaxNodeDist(
+    size_t numY,
+    size_t numX,
     const double *yCoords,
     const double *xCoords,
     int location,
     const unsigned int indices[],
     Bool inPrimCRSIsGeo
 ) {
+    const Bool firstCalc = swTRUE;
+    const Bool secCalc = swFALSE;
+
     double maxDist = -1.0;
     double tempDist = 0.0;
     long yIndexOffset = 0UL;
@@ -310,48 +407,18 @@ static double calcMaxNodeDist(
     double K1;
     double K2;
 
-    if (location >= TOP_LEFT) {
-        switch (location) {
-        case TOP_LEFT:
-            yIndexOffset = 1;
-            xIndexOffset = 1;
-            break;
-        case TOP_RIGHT:
-            yIndexOffset = 1;
-            xIndexOffset = -1;
-            break;
-        case BOTTOM_LEFT:
-            yIndexOffset = -1;
-            xIndexOffset = 1;
-            break;
-        default: /* BOTTOM_RIGHT */
-            yIndexOffset = -1;
-            xIndexOffset = -1;
-            break;
-        }
+    getXYOffsets(numY, numX, location, firstCalc, &yIndexOffset, &xIndexOffset);
 
-        neighborCoord[0] = yCoords[indices[0] + yIndexOffset];
-        neighborCoord[1] = xCoords[indices[1] + xIndexOffset];
-    } else {
-        if (location == LEFT || location == RIGHT) {
-            xIndexOffset = (location == LEFT) ? 1 : -1;
-            yIndexOffset = 1;
-        } else { /* Location is TOP or BOTTOM */
-            xIndexOffset = 1;
-            yIndexOffset = (location == TOP) ? 1 : -1;
-        }
+    neighborCoord[0] = yCoords[indices[0] + yIndexOffset];
+    neighborCoord[1] = xCoords[indices[1] + xIndexOffset];
 
-        neighborCoord[0] = yCoords[indices[0] + yIndexOffset];
-        neighborCoord[1] = xCoords[indices[1] + xIndexOffset];
-
+    if (location < TOP_LEFT) {
         tempDist =
             calcDistance(neighborCoord, calcCoords, inPrimCRSIsGeo, &K1, &K2);
 
-        if (location == LEFT || location == RIGHT) {
-            yIndexOffset = -1;
-        } else { /* Location is TOP or BOTTOM */
-            xIndexOffset = -1;
-        }
+        getXYOffsets(
+            numY, numX, location, secCalc, &yIndexOffset, &xIndexOffset
+        );
 
         neighborCoord[0] = yCoords[indices[0] + yIndexOffset];
         neighborCoord[1] = xCoords[indices[1] + xIndexOffset];
@@ -465,14 +532,23 @@ static SW_KD_NODE *constructTree(
             indices[middle][0], indices[middle][1], numY, numX, &posLocation
         );
 
-        if (posLocation != WITHIN_GRID) {
+        if (posLocation != WITHIN_GRID && numY * numX > 1) {
             maxDist = calcMaxNodeDist(
-                yCoords, xCoords, posLocation, indices[middle], inPrimCRSIsGeo
+                numY,
+                numX,
+                yCoords,
+                xCoords,
+                posLocation,
+                indices[middle],
+                inPrimCRSIsGeo
             );
         }
     }
 
     newNode = createNode(yxCoords[middle], indices[middle], maxDist, LogInfo);
+    if (LogInfo->stopRun) {
+        goto returnNode;
+    }
 
     newNode->left = constructTree(
         yxCoords,
@@ -488,6 +564,9 @@ static SW_KD_NODE *constructTree(
         indices,
         LogInfo
     );
+    if (LogInfo->stopRun) {
+        goto returnNode;
+    }
 
     newNode->right = constructTree(
         yxCoords,
@@ -504,6 +583,7 @@ static SW_KD_NODE *constructTree(
         LogInfo
     );
 
+returnNode:
     return newNode;
 }
 

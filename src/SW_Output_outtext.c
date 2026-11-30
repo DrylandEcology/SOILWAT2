@@ -279,20 +279,58 @@ static void create_filename_ST(
     size_t sizeof_filename,
     LOG_INFO *LogInfo
 ) {
-    size_t startIndex = 0;
-    size_t strLen = 0; // For `sw_strtok()`
-    int resSNP;
+    const char dirSep = '/';
+
+    int resSNP = 0;
 
     char *basename;
     char *ext;
+    char *lastDim;
+    char *lastDirSep;
     char *fileDup = Str_Dup(str, LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
     }
 
+    // Get last position of a directory separator
+    lastDirSep = strrchr(fileDup, dirSep);
+
     // Determine basename and file extension
-    basename = sw_strtok(fileDup, &startIndex, &strLen, ".");
-    ext = sw_strtok(fileDup, &startIndex, &strLen, ".");
+    lastDim = strrchr(fileDup, '.');
+    if (!isnull(lastDim)) {
+        *lastDim = '\0';
+    } else {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not find delimiter '.' in file name '%s'.",
+            str
+        );
+        goto freeMem;
+    }
+
+    if (lastDirSep > lastDim) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not find file extension for file in path %s.",
+            str
+        );
+
+        goto freeMem;
+    }
+
+    basename = fileDup;
+    ext = lastDim + 1;
+    if (basename == (ext - 1)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "File name and extension are the same in '%s'.",
+            str
+        );
+        goto freeMem;
+    }
 
     // Put new file together
     if (iteration > 0) {
@@ -311,6 +349,7 @@ static void create_filename_ST(
         );
     }
 
+freeMem:
     free(fileDup);
 
     if (resSNP < 0 || (unsigned) resSNP >= sizeof_filename) {
@@ -348,8 +387,8 @@ static void create_csv_file_ST(
     char regDirName[FILENAME_MAX];
     char soilDirName[FILENAME_MAX];
 
-    DirName(txtInFiles[eOutputDaily + pd], regDirName);
-    DirName(txtInFiles[eOutputDaily_soil + pd], soilDirName);
+    DirName(txtInFiles[eOutputDaily + pd], regDirName, LogInfo);
+    DirName(txtInFiles[eOutputDaily_soil + pd], soilDirName, LogInfo);
 
     if (!DirExists(regDirName) && SW_PathOutputs->make_regular[pd]) {
         MkDir(regDirName, LogInfo);
@@ -407,11 +446,15 @@ static void create_csv_file_ST(
         // STEPWAT2: storing values for every iteration
         if (iteration > 1) {
             // close files from previous iteration
-            if (SW_PathOutputs->make_regular[pd]) {
+            if (!isnull(SW_PathOutputs->fp_reg[pd]) &&
+                SW_PathOutputs->make_regular[pd]) {
                 CloseFile(&SW_PathOutputs->fp_reg[pd], LogInfo);
+                SW_PathOutputs->fp_reg[pd] = NULL;
             }
-            if (SW_PathOutputs->make_soil[pd]) {
+            if (!isnull(SW_PathOutputs->fp_soil[pd]) &&
+                SW_PathOutputs->make_soil[pd]) {
                 CloseFile(&SW_PathOutputs->fp_soil[pd], LogInfo);
+                SW_PathOutputs->fp_soil[pd] = NULL;
             }
         }
 
@@ -679,7 +722,7 @@ void write_headers_to_csv(
 
     // 26500 characters required for 25 soil layers and does_agg = TRUE
     size_t size_hs = (size_t) (n_layers) *OUTSTRLEN;
-    char *header_soil;
+    char *header_soil = NULL;
     int fprintRes = 0;
 
     header_soil = (char *) Mem_Malloc(
@@ -696,8 +739,7 @@ void write_headers_to_csv(
         OutDom, pd, header_reg, header_soil, does_agg, n_layers, LogInfo
     );
     if (LogInfo->stopRun) {
-        free(header_soil);
-        return; // Exit function prematurely due to error
+        goto freeMem; // Exit function prematurely due to error
     }
 
     // Write headers to files
@@ -710,7 +752,7 @@ void write_headers_to_csv(
                 LOGERROR,
                 "Could not write headers to \"regular\" CSVs."
             );
-            return; /* Exit prematurely due to error */
+            goto freeMem; /* Exit prematurely due to error */
         }
 
         if (fflush(fp_reg) == EOF) {
@@ -719,7 +761,7 @@ void write_headers_to_csv(
                 LOGERROR,
                 "Could note write headers to \"regular\" CSVs."
             );
-            return; /* Exit prematurely due to error */
+            goto freeMem; /* Exit prematurely due to error */
         }
     }
 
@@ -730,17 +772,18 @@ void write_headers_to_csv(
             LogError(
                 LogInfo, LOGERROR, "Could not write headers to \"soil\" CSVs."
             );
-            return; /* Exit prematurely due to error */
+            goto freeMem; /* Exit prematurely due to error */
         }
 
         if (fflush(fp_soil) == EOF) {
             LogError(
                 LogInfo, LOGERROR, "Could note flush headers to \"soil\" CSVs."
             );
-            return; /* Exit prematurely due to error */
+            goto freeMem; /* Exit prematurely due to error */
         }
     }
 
+freeMem:
     free(header_soil);
 }
 
@@ -790,45 +833,35 @@ void SW_OUT_close_textfiles(
 
     Bool close_regular = swFALSE;
     Bool close_layers = swFALSE;
-    Bool close_aggs = swFALSE;
     OutPeriod p;
 
 
     ForEachOutPeriod(p) {
-#if defined(SOILWAT)
         close_regular = SW_PathOutputs->make_regular[p];
         close_layers = SW_PathOutputs->make_soil[p];
-        close_aggs = swFALSE;
-
-#elif defined(STEPWAT)
-        close_regular = (Bool) (SW_PathOutputs->make_regular[p] &&
-                                OutDom->storeAllIterations);
-        close_layers =
-            (Bool) (SW_PathOutputs->make_soil[p] && OutDom->storeAllIterations);
-        close_aggs = (Bool) ((SW_PathOutputs->make_regular[p] ||
-                              SW_PathOutputs->make_soil[p]) &&
-                             OutDom->prepare_IterationSummary);
-
-#endif
 
         if (OutDom->use_OutPeriod[p]) {
-            if (close_regular) {
+            if (close_regular && !isnull(SW_PathOutputs->fp_reg[p])) {
                 CloseFile(&SW_PathOutputs->fp_reg[p], LogInfo);
+                SW_PathOutputs->fp_reg[p] = NULL;
             }
 
-            if (close_layers) {
+            if (close_layers && !isnull(SW_PathOutputs->fp_soil[p])) {
                 CloseFile(&SW_PathOutputs->fp_soil[p], LogInfo);
+                SW_PathOutputs->fp_soil[p] = NULL;
             }
 
-            if (close_aggs) {
 #ifdef STEPWAT
+            if (close_regular && !isnull(SW_PathOutputs->fp_reg_agg[p])) {
                 CloseFile(&SW_PathOutputs->fp_reg_agg[p], LogInfo);
-
-                if (close_layers) {
-                    CloseFile(&SW_PathOutputs->fp_soil_agg[p], LogInfo);
-                }
-#endif
+                SW_PathOutputs->fp_reg_agg[p] = NULL;
             }
+
+            if (close_layers && !isnull(SW_PathOutputs->fp_soil_agg[p])) {
+                CloseFile(&SW_PathOutputs->fp_soil_agg[p], LogInfo);
+                SW_PathOutputs->fp_soil_agg[p] = NULL;
+            }
+#endif
         }
     }
 }
