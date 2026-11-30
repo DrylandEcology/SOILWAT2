@@ -1863,16 +1863,6 @@ void SW_SIT_read(
             break;
         case 4:
             SW_SiteIn->deepdrain = itob(intRes);
-
-            if (!SW_SiteIn->deepdrain) {
-                LogError(
-                    LogInfo,
-                    LOGERROR,
-                    "Disallow deep drainage currently not implemented."
-                );
-
-                goto closeFile;
-            }
             break;
         case 5:
             SW_SiteIn->percentRunoff = doubleRes;
@@ -3054,7 +3044,13 @@ void SW_SIT_init_run(
 
 
     /* Check that we have a suitable number of soil layers */
-    if (n_layers == 0) {
+    if (!SW_SiteIn->deepdrain) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Disallow deep drainage currently not implemented."
+        );
+    } else if (n_layers == 0) {
         LogError(LogInfo, LOGERROR, "The soil profile has 0 layers.");
     } else if (n_layers > MAX_LAYERS) {
         LogError(
