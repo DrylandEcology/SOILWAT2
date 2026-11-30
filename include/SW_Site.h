@@ -383,9 +383,7 @@ void SW_SWRC_read(
     LOG_INFO *LogInfo
 );
 
-void add_deepdrain_layer(
-    SW_SITE_SIM *SW_SiteSim, LyrIndex n_layers, Bool deepdrain
-);
+void add_deepdrain_layer(SW_SITE_SIM *SW_SiteSim, LyrIndex n_layers);
 
 void set_soillayers(
     SW_VEGPROD_INPUTS *SW_VegProdIn,
