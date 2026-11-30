@@ -1596,6 +1596,7 @@ void lyrTemp_to_lyrSoil_temperature(
     double newUpperLyrTempR;
     double newLowerLyrTempR;
     double exponent;
+    double interpAdd;
 
     // interpolate soil temperature values for depth of soil profile layers
     for (j = 0; j < nlyrSoil; j++) {
@@ -1624,22 +1625,48 @@ void lyrTemp_to_lyrSoil_temperature(
                         depth_Soil[j]
                     );
 
-                    newUpperLyrTempR = log(temperatureRangeR[i]);
-                    newLowerLyrTempR = log(temperatureRangeR[i + 1]);
-
-                    exponent = interpolation(
-                        (i > 0) ? depth_Temp[i - 1] : 0.0,
-                        depth_Temp[i],
-                        newUpperLyrTempR,
-                        newLowerLyrTempR,
-                        depth_Soil[j]
-                    );
-
+                    interpAdd = 0.;
                     if (GT(temperatureRangeR[i], 0.) &&
                         GT(temperatureRangeR[i + 1], 0.)) {
 
-                        temperatureRange[j] += exp(exponent);
+                        newUpperLyrTempR = log(temperatureRangeR[i]);
+                        newLowerLyrTempR = log(temperatureRangeR[i + 1]);
+
+                        exponent = interpolation(
+                            (i > 0) ? depth_Temp[i - 1] : 0.0,
+                            depth_Temp[i],
+                            newUpperLyrTempR,
+                            newLowerLyrTempR,
+                            depth_Soil[j]
+                        );
+
+                        interpAdd = exp(exponent);
+                    } else if ((GT(temperatureRangeR[i], 0.) &&
+                                !GT(temperatureRangeR[i + 1], 0.)) ||
+                               (!GT(temperatureRangeR[i], 0.) &&
+                                GT(temperatureRangeR[i + 1], 0.))) {
+
+                        // We can still use linear interpolation if one of the
+                        // two `temperatureRangeR` values is not greater than 0
+                        // to get a good enough estimate since we can't use
+                        // exponential interpolation in that scenario
+
+                        // We do not do any interpolation if both values
+                        // are not greater than 0
+
+                        interpAdd = fmax(
+                            0.,
+                            interpolation(
+                                (i > 0) ? depth_Temp[i - 1] : 0.0,
+                                depth_Temp[i],
+                                temperatureRangeR[i],
+                                temperatureRangeR[i + 1],
+                                depth_Soil[j]
+                            )
+                        );
                     }
+
+                    temperatureRange[j] += interpAdd;
 
                     n++; // add weighting by layer width
                 }
