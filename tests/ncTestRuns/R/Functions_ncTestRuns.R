@@ -1583,6 +1583,41 @@ findExampleSiteIndex <- function(id, domain) {
 }
 
 
+#' Read a netCDF variable with its dimension names and units
+#'
+#' @param fn File name of a netCDF.
+#' @param var Name of a variable in `fn`.
+#'
+#' @return A list with elements `x` (values as array; a 1-D variable is
+#'   returned as 1-D array), `dims` (dimension names in order of the R array),
+#'   and `units` (value of the units attribute, or "1" if absent).
+readVarNC <- function(fn, var) {
+  stopifnot(requireNamespace("RNetCDF"))
+
+  nc <- RNetCDF::open.nc(fn)
+  on.exit(RNetCDF::close.nc(nc), add = TRUE)
+
+  x <- RNetCDF::var.get.nc(nc, variable = var, collapse = FALSE)
+  if (is.null(dim(x))) {
+    dim(x) <- length(x)
+  }
+
+  list(
+    x = x,
+    # Dimension names in order of the R array
+    dims = vapply(
+      RNetCDF::var.inq.nc(nc, var)[["dimids"]],
+      function(id) RNetCDF::dim.inq.nc(nc, id)[["name"]],
+      FUN.VALUE = NA_character_
+    ),
+    units = tryCatch(
+      RNetCDF::att.get.nc(nc, var, "units"),
+      error = function(e) "1"
+    )
+  )
+}
+
+
 readUnitsAttributeNC <- function(fname, var) {
   stopifnot(requireNamespace("RNetCDF"))
 
@@ -2398,29 +2433,18 @@ getDimInfoNC <- function(nc, vars, dimName) {
 compareDomainMask <- function(path) {
   stopifnot(requireNamespace("RNetCDF"))
 
-  readVar <- function(fn, var) {
-    nc <- RNetCDF::open.nc(fn)
-    on.exit(RNetCDF::close.nc(nc), add = TRUE)
-    list(
-      x = RNetCDF::var.get.nc(nc, variable = var, collapse = FALSE),
-      # Dimension names in order of the R array
-      dims = vapply(
-        RNetCDF::var.inq.nc(nc, var)[["dimids"]],
-        function(id) RNetCDF::dim.inq.nc(nc, id)[["name"]],
-        FUN.VALUE = NA_character_
-      )
-    )
-  }
-
   formatRuns <- function(x) toString(which(as.vector(x)))
 
-  dom <- readVar(file.path(path, "Input_nc", "domain.nc"), "domain")
+  dom <- readVarNC(file.path(path, "Input_nc", "domain.nc"), "domain")
   isActive <- !is.na(dom[["x"]])
 
   resMsg <- NULL
 
   #--- Compare progress status against domain
-  prog <- readVar(file.path(path, "Input_nc", "progress.nc"), "progress_status")
+  prog <- readVarNC(
+    file.path(path, "Input_nc", "progress.nc"),
+    "progress_status"
+  )
   isDone <- !is.na(prog[["x"]]) & prog[["x"]] == 1L
 
   if (!identical(as.vector(isDone), as.vector(isActive))) {
@@ -2441,7 +2465,7 @@ compareDomainMask <- function(path) {
   )
 
   if (length(fname_out) > 0L) {
-    out <- readVar(fname_out[[1L]], "tasmax")
+    out <- readVarNC(fname_out[[1L]], "tasmax")
     ids <- match(dom[["dims"]], out[["dims"]])
     stopifnot(!anyNA(ids))
     hasOutput <- apply(!is.na(out[["x"]]), ids, any)
@@ -2860,6 +2884,306 @@ compareNCWeather <- function(
 
   resMsg
 }
+
+#' Check index lookup values independently of SOILWAT2
+#'
+#' For each input group that uses an index file created by SOILWAT2,
+#' compute the expected input site or cell of every domain site or cell
+#' from coordinates alone and compare it with the written index values.
+#'
+#' Expected matches:
+#'   * site-based input: an input site with the same coordinates as the
+#'     domain point (within `spatialTol`)
+#'   * gridded input with 1-D coordinates: on each axis, the nearest cell
+#'     center (ties accepted); the domain point must lie within the grid,
+#'     i.e., within half a cell spacing of the nearest center (or within
+#'     `spatialTol` for a 1x1 grid)
+#'   * gridded input with 2-D coordinates: the nearest cell center
+#'     (no check of the grid extent)
+#'
+#' @param path Path to a test run.
+#' @param spatialTol Tolerance for matching coordinates, i.e., the value of
+#'   `SpatialTolerance` in `Input/domain.in` of the test run.
+#' @param geoVars Names of the geographic coordinate variables
+#'   (longitude, latitude) in the domain file.
+#' @param maxReport Maximal number of mismatches reported per input group.
+#'
+#' @return A character string: empty if all index values are as expected,
+#'   otherwise a description of the mismatches.
+checkIndexLookups <- function(
+  path,
+  spatialTol,
+  geoVars = c("lon", "lat"),
+  maxReport = 3L
+) {
+  stopifnot(requireNamespace("RNetCDF"))
+
+  #--- Helpers
+  normLon <- function(x) ((x + 180) %% 360) - 180
+
+  # Values of `v` for every element of the domain array (column-major)
+  expandToDomain <- function(v, ddims, dsizes) {
+    stopifnot(all(v[["dims"]] %in% ddims))
+    idx <- as.matrix(expand.grid(lapply(dsizes, seq_len)))
+    colnames(idx) <- ddims
+    v[["x"]][idx[, v[["dims"]], drop = FALSE]]
+  }
+
+  fmt <- function(y, x) sprintf("(%.6g, %.6g)", y, x)
+
+  #--- Inputs and domain
+  tsv <- utils::read.delim(
+    file.path(path, "Input_nc", "SW2_netCDF_input_variables.tsv"),
+    check.names = FALSE
+  )
+  doNC <- as.character(tsv[["Do nc-input?"]]) == "1"
+
+  stopifnot(is.numeric(spatialTol), length(spatialTol) == 1L, spatialTol >= 0)
+  tiny <- max(spatialTol, 1e-9)
+
+  idDom <- which(
+    tsv[["SW2 input group"]] == "inDomain" & tsv[["SW2 variable"]] == "domain"
+  )
+  fnDom <- file.path(path, tsv[idDom, "ncFileName"])
+  dom <- readVarNC(fnDom, tsv[idDom, "ncVarName"])
+  ddims <- dom[["dims"]]
+  dsizes <- dim(dom[["x"]])
+  domXYNames <- c(tsv[idDom, "ncXAxisName"], tsv[idDom, "ncYAxisName"])
+
+  resMsg <- NULL
+
+  for (grp in setdiff(unique(tsv[["SW2 input group"]]), "inDomain")) {
+    ids <- which(tsv[["SW2 input group"]] == grp & doNC)
+    idIdx <- ids[tsv[ids, "SW2 variable"] == "indexSpatial"]
+    if (length(idIdx) != 1L || length(ids) < 2L) {
+      next
+    }
+
+    fnIdx <- file.path(path, tsv[idIdx, "ncFileName"])
+    if (!file.exists(fnIdx)) {
+      next
+    }
+
+    #--- Input file and its coordinates
+    idIn <- setdiff(ids, idIdx)[[1L]]
+    fnIn <- tsv[idIn, "ncFileName"]
+    fnIn <- if (grepl("%", fnIn, fixed = TRUE)) {
+      list.files(
+        path = file.path(path, dirname(fnIn)),
+        pattern = paste0(
+          "^",
+          strsplit(basename(fnIn), split = "%", fixed = TRUE)[[1L]][[1L]]
+        ),
+        full.names = TRUE
+      )[[1L]]
+    } else {
+      file.path(path, fnIn)
+    }
+
+    isInSite <- identical(tsv[idIn, "ncDomainType"], "s")
+    isInGeo <- identical(
+      tsv[idIn, "ncCRSGridMappingName"],
+      "latitude_longitude"
+    )
+
+    inX <- readVarNC(fnIn, tsv[idIn, "ncXAxisName"])
+    inY <- readVarNC(fnIn, tsv[idIn, "ncYAxisName"])
+
+    #--- Domain coordinates in the CRS (and units) of the input
+    dvX <- readVarNC(fnDom, if (isInGeo) geoVars[[1L]] else domXYNames[[1L]])
+    dvY <- readVarNC(fnDom, if (isInGeo) geoVars[[2L]] else domXYNames[[2L]])
+    qx <- expandToDomain(dvX, ddims, dsizes)
+    qy <- expandToDomain(dvY, ddims, dsizes)
+
+    if (isInGeo) {
+      qx <- normLon(qx)
+      inX[["x"]][] <- normLon(inX[["x"]])
+    } else {
+      inX[["x"]][] <- convertUnits(
+        as.vector(inX[["x"]]),
+        inX[["units"]],
+        dvX[["units"]]
+      )
+      inY[["x"]][] <- convertUnits(
+        as.vector(inY[["x"]]),
+        inY[["units"]],
+        dvY[["units"]]
+      )
+    }
+
+    # Signed difference in x (longitude wrapped for geographic inputs)
+    dX <- function(a, b) if (isInGeo) normLon(a - b) else a - b
+
+    #--- Compare written with expected index values
+    bad <- NULL
+
+    if (isInSite) {
+      wS <- expandToDomain(
+        readVarNC(fnIdx, "site_index"),
+        ddims,
+        dsizes
+      )
+      nIn <- length(inX[["x"]])
+
+      for (i in seq_along(qx)) {
+        isMatch <- abs(dX(inX[["x"]], qx[[i]])) <= tiny &
+          abs(inY[["x"]] - qy[[i]]) <= tiny
+        w <- wS[[i]]
+        okW <- !is.na(w) && w >= 0 && w < nIn && isMatch[[w + 1L]]
+
+        if (!okW) {
+          bad <- c(
+            bad,
+            paste0(
+              "simulation site/gridcell ",
+              fmt(qy[[i]], qx[[i]]),
+              " has site_index ",
+              w,
+              if (!is.na(w) && w >= 0 && w < nIn) {
+                paste0(
+                  " at ",
+                  fmt(inY[["x"]][[w + 1L]], inX[["x"]][[w + 1L]])
+                )
+              },
+              if (any(isMatch)) {
+                paste0("; expected ", toString(which(isMatch) - 1L))
+              } else {
+                "; no input site matches (run should have failed)"
+              }
+            )
+          )
+        }
+      }
+    } else {
+      wY <- expandToDomain(readVarNC(fnIdx, "y_index"), ddims, dsizes)
+      wX <- expandToDomain(readVarNC(fnIdx, "x_index"), ddims, dsizes)
+
+      if (length(inX[["dims"]]) == 1L) {
+        #--- Gridded input with 1-D coordinates
+        cy <- as.vector(inY[["x"]])
+        cx <- as.vector(inX[["x"]])
+        ny <- length(cy)
+        nx <- length(cx)
+
+        # Half cell spacing (1x1: spatialTol; one-row/column: other axis)
+        hy <- if (ny > 1L) min(abs(diff(cy))) / 2 else NA_real_
+        hx <- if (nx > 1L) min(abs(dX(cx[-1L], cx[-nx]))) / 2 else NA_real_
+        if (is.na(hy) && is.na(hx)) {
+          hy <- hx <- spatialTol
+        } else if (is.na(hy)) {
+          hy <- hx
+        } else if (is.na(hx)) {
+          hx <- hy
+        }
+
+        for (i in seq_along(qx)) {
+          dy <- abs(cy - qy[[i]])
+          dx <- abs(dX(cx, qx[[i]]))
+          isInside <- min(dy) <= hy + tiny && min(dx) <= hx + tiny
+          wy <- wY[[i]]
+          wx <- wX[[i]]
+          hasW <- !is.na(wy) &&
+            !is.na(wx) &&
+            wy >= 0 &&
+            wy < ny &&
+            wx >= 0 &&
+            wx < nx
+          okW <- isInside &&
+            hasW &&
+            dy[[wy + 1L]] <= min(dy) + tiny &&
+            dx[[wx + 1L]] <= min(dx) + tiny
+
+          if (!okW) {
+            bad <- c(
+              bad,
+              paste0(
+                "simulation site/gridcell ",
+                fmt(qy[[i]], qx[[i]]),
+                " has [y_index, x_index] [",
+                wy,
+                ", ",
+                wx,
+                "]",
+                if (hasW) paste0(" at ", fmt(cy[[wy + 1L]], cx[[wx + 1L]])),
+                if (isInside) {
+                  paste0(
+                    "; expected [",
+                    toString(which(dy <= min(dy) + tiny) - 1L),
+                    ", ",
+                    toString(which(dx <= min(dx) + tiny) - 1L),
+                    "]"
+                  )
+                } else {
+                  "; point lies outside the input grid (run should have failed)"
+                }
+              )
+            )
+          }
+        }
+      } else {
+        #--- Gridded input with 2-D coordinates: nearest cell center
+        yDim <- tsv[idIn, "ncYDimName"]
+        xDim <- tsv[idIn, "ncXDimName"]
+        stopifnot(c(yDim, xDim) %in% inX[["dims"]])
+        cy <- as.vector(inY[["x"]])
+        cx <- as.vector(inX[["x"]])
+        posInX <- as.matrix(expand.grid(lapply(dim(inX[["x"]]), seq_len)))
+        colnames(posInX) <- inX[["dims"]]
+
+        for (i in seq_along(qx)) {
+          dxs <- dX(cx, qx[[i]]) * if (isInGeo) cos(qy[[i]] * pi / 180) else 1
+          dist <- sqrt((cy - qy[[i]])^2 + dxs^2)
+          wy <- wY[[i]]
+          wx <- wX[[i]]
+          k <- which(posInX[, yDim] == wy + 1L & posInX[, xDim] == wx + 1L)
+          okW <- length(k) == 1L && dist[[k]] <= min(dist) + tiny
+
+          if (!okW) {
+            kb <- which(dist <= min(dist) + tiny)
+            bad <- c(
+              bad,
+              paste0(
+                "simulation site/gridcell ",
+                fmt(qy[[i]], qx[[i]]),
+                " has [y_index, x_index] [",
+                wy,
+                ", ",
+                wx,
+                "]",
+                "; expected [",
+                toString(posInX[kb, yDim] - 1L),
+                ", ",
+                toString(posInX[kb, xDim] - 1L),
+                "]"
+              )
+            )
+          }
+        }
+      }
+    }
+
+    if (length(bad) > 0L) {
+      resMsg <- c(
+        resMsg,
+        paste0(
+          basename(fnIdx),
+          " (",
+          grp,
+          "): ",
+          length(bad),
+          " of ",
+          length(qx),
+          " simulation sites/gridcells with unexpected index: ",
+          paste(utils::head(bad, maxReport), collapse = " | "),
+          if (length(bad) > maxReport) " | ..."
+        )
+      )
+    }
+  }
+
+  paste(resMsg, collapse = " ")
+}
+
 
 compareEqualityNCs <- function(
   dir1,

@@ -150,6 +150,8 @@ appendToMessage <- NULL
 compareEqualityNCs <- NULL
 convertFloatInputsToDouble <- NULL
 compareDomainMask <- NULL
+checkIndexLookups <- NULL
+readValueAfterTag <- NULL
 compareNC <- NULL
 compareNCWeather <- NULL
 listInputWeather <- NULL
@@ -363,6 +365,11 @@ for (k0 in seq_len(nTestRuns)) {
   nDomain <- file.path(dir_testRun, "Input", "domain.in") |>
     getSitesFromTxt()
 
+  spatialTol <- file.path(dir_testRun, "Input", "domain.in") |>
+    readLines() |>
+    readValueAfterTag(tag = "SpatialTolerance") |>
+    as.numeric()
+
   #--- * Execute testRun ------
   hasFloatInputs <- identical(
     tolower(listTestRuns[k0, "inputVarType"]),
@@ -496,6 +503,23 @@ for (k0 in seq_len(nTestRuns)) {
           "."
         )
       )
+    }
+
+    #--- ....*** Check index lookup values ------
+    # Compare index lookup against values computed independently
+    if (identical(resTestRuns[k0, "CheckRun"], "ok") && length(ilnc) > 0L) {
+      msg <- try(
+        checkIndexLookups(dir_testRun, spatialTol = spatialTol),
+        silent = TRUE
+      )
+
+      if (inherits(msg, "try-error") || nzchar(msg)) {
+        resTestRuns[k0, "CheckRun"] <- "failed"
+        resTestRuns[k0, "MessageRun"] <- appendToMessage(
+          hasMsg = resTestRuns[k0, "MessageRun"],
+          newMsg = paste("Index lookup check:", as.character(msg))
+        )
+      }
     }
 
     #--- ....*** Check that domain is applied to correct runs ------
