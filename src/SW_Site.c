@@ -1715,18 +1715,10 @@ void nlayers_vegroots(
 @param[in,out] SW_SiteSim Struct of type SW_SITE_SIM describing the simulated
 site's simulation values
 @param[in] n_layers Number of layers of soil within the simulation run
-@param[in] deepdrain A flag specifying if we allow drainage into deepest layer
 */
-void add_deepdrain_layer(
-    SW_SITE_SIM *SW_SiteSim, LyrIndex n_layers, Bool deepdrain
-) {
-
-    if (deepdrain) {
-        /* total percolation from last layer == deep drainage */
-        SW_SiteSim->deep_lyr = n_layers - 1; /* deep_lyr is base0 */
-    } else {
-        SW_SiteSim->deep_lyr = 0;
-    }
+void add_deepdrain_layer(SW_SITE_SIM *SW_SiteSim, LyrIndex n_layers) {
+    /* total percolation from last layer == deep drainage */
+    SW_SiteSim->deep_lyr = n_layers - 1; /* deep_lyr is base0 */
 }
 
 /*static void _clear_layer(LyrIndex n) {
@@ -1863,16 +1855,6 @@ void SW_SIT_read(
             break;
         case 4:
             SW_SiteIn->deepdrain = itob(intRes);
-
-            if (!SW_SiteIn->deepdrain) {
-                LogError(
-                    LogInfo,
-                    LOGERROR,
-                    "Disallow deep drainage currently not implemented."
-                );
-
-                goto closeFile;
-            }
             break;
         case 5:
             SW_SiteIn->percentRunoff = doubleRes;
@@ -3054,7 +3036,13 @@ void SW_SIT_init_run(
 
 
     /* Check that we have a suitable number of soil layers */
-    if (n_layers == 0) {
+    if (!SW_SiteIn->deepdrain) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Disallow deep drainage currently not implemented."
+        );
+    } else if (n_layers == 0) {
         LogError(LogInfo, LOGERROR, "The soil profile has 0 layers.");
     } else if (n_layers > MAX_LAYERS) {
         LogError(
@@ -3135,7 +3123,7 @@ void SW_SIT_init_run(
 
 
     /* Manage deep drainage */
-    add_deepdrain_layer(SW_SiteSim, n_layers, SW_SiteIn->deepdrain);
+    add_deepdrain_layer(SW_SiteSim, n_layers);
 
 
     /* Check compatibility between selected SWRC and PTF */
