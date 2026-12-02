@@ -384,18 +384,35 @@ static void create_csv_file_ST(
     LOG_INFO *LogInfo
 ) {
     char filename[FILENAME_MAX];
-    char regDirName[FILENAME_MAX];
-    char soilDirName[FILENAME_MAX];
+    char dirName[FILENAME_MAX];
 
-    DirName(txtInFiles[eOutputDaily + pd], regDirName, LogInfo);
-    DirName(txtInFiles[eOutputDaily_soil + pd], soilDirName, LogInfo);
+    // Create output directories if needed
+    if (SW_PathOutputs->make_regular[pd]) {
+        DirName(txtInFiles[eOutputDaily + pd], dirName, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
 
-    if (!DirExists(regDirName) && SW_PathOutputs->make_regular[pd]) {
-        MkDir(regDirName, LogInfo);
+        if (!DirExists(dirName)) {
+            MkDir(dirName, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
     }
 
-    if (!DirExists(soilDirName) && SW_PathOutputs->make_soil[pd]) {
-        MkDir(soilDirName, LogInfo);
+    if (SW_PathOutputs->make_soil[pd]) {
+        DirName(txtInFiles[eOutputDaily_soil + pd], dirName, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        if (!DirExists(dirName)) {
+            MkDir(dirName, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
     }
 
     if (iteration <= 0) {
