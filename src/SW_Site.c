@@ -3051,16 +3051,6 @@ void SW_SIT_init_run(
             n_layers,
             MAX_LAYERS
         );
-    } else if (n_layers == 1 &&
-               EQ(SW_SiteIn->stMaxDepth, SW_SoilRunIn->depths[n_layers - 1])) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "The maximum soil profile depth (%f cm) must be greater than the "
-            "soil temperature depth (%f cm).",
-            SW_SoilRunIn->depths[n_layers - 1],
-            SW_SiteIn->stMaxDepth
-        );
     }
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
@@ -3824,6 +3814,23 @@ void SW_SIT_init_run(
         SW_SiteIn->stMaxDepth = default_stMaxDepth;
         SW_SiteIn->stDeltaX = default_stDeltaX;
         SW_SiteSim->stNRGR = default_stNRGR;
+    }
+
+    // Soil temperature of a one-layer soil is interpolated between the depth of
+    // the layer and the depth of the soil temperature profile (see
+    // lyrSoil_to_lyrTemp_temperature()); equal depths would lead to a division
+    // by zero. Profiles that are too shallow for soils with any number of
+    // layers are rejected by soil_temperature_setup().
+    if (SW_SiteIn->use_soil_temp && n_layers == 1 &&
+        EQ(SW_SiteIn->stMaxDepth, SW_SoilRunIn->depths[0])) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The soil temperature profile (stMaxDepth = %f cm) must be deeper "
+            "than a one-layer soil profile (%f cm).",
+            SW_SiteIn->stMaxDepth,
+            SW_SoilRunIn->depths[0]
+        );
     }
 }
 

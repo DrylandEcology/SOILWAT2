@@ -159,6 +159,7 @@ void setup_SW_Site_for_tests(
 
     SW_SiteIn->stMaxDepth = 990;
     SW_SiteIn->stDeltaX = 15;
+    SW_SiteIn->use_soil_temp = swTRUE;
 
     SW_SiteIn->slow_drain_coeff = 0.02;
 

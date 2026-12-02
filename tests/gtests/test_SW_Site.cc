@@ -1420,6 +1420,73 @@ TEST_F(SiteFixtureTest, SiteSoilTemperatureNumberOfLayers) {
     }
 }
 
+// Test that a one-layer soil requires a soil temperature profile that is
+// deeper than the soil layer if soil temperature is simulated
+TEST_F(SiteFixtureTest, SiteSoilTemperatureProfileOneLayerDeathTest) {
+    struct OneLayerCase {
+        LyrIndex nLayers;
+        double soilDepth; // depth of soil profile [cm]
+        double stMaxDepth;
+        Bool useSoilTemp;
+        Bool expectError;
+    };
+
+    const OneLayerCase cases[] = {
+        // one layer as deep as the soil temperature profile
+        {1, 60., 60., swTRUE, swTRUE},
+        {1, 60., 60., swFALSE, swFALSE}, // soil temperature is turned off
+        // soil temperature profile is deeper
+        {1, 60., 75., swTRUE, swFALSE},
+        // soil temperature profile is reset to its default depth of 990 cm
+        {1, 100., 100., swTRUE, swFALSE},
+        {1, 990., 1000., swTRUE, swTRUE},
+        // several layers
+        {2, 60., 60., swTRUE, swFALSE}
+    };
+
+    for (const auto &c : cases) {
+        LyrIndex s;
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+
+        SW_Run.SiteIn->use_soil_temp = c.useSoilTemp;
+        SW_Run.SiteIn->stMaxDepth = c.stMaxDepth;
+        SW_Run.SiteIn->stDeltaX = 15.;
+
+        SW_Run.RunIn.SiteRunIn.n_layers = c.nLayers;
+        ForEachSoilLayer(s, c.nLayers) {
+            // `SW_SIT_init_run()` calculates depths from widths
+            SW_Run.RunIn.SoilRunIn.width[s] = c.soilDepth / c.nLayers;
+            SW_Run.RunIn.SoilRunIn.depths[s] =
+                (s + 1) * c.soilDepth / c.nLayers;
+        }
+
+        SW_SIT_init_run(
+            SW_Run.VegProdIn,
+            &SW_Run.VegProdSim,
+            SW_Run.SiteIn,
+            &SW_Run.RunIn.SiteRunIn,
+            &SW_Run.SiteSim,
+            &SW_Run.RunIn.SoilRunIn,
+            c.nLayers,
+            &local_LogInfo
+        );
+
+        EXPECT_EQ(local_LogInfo.stopRun, c.expectError)
+            << "n_layers = " << c.nLayers << "; soil depth = " << c.soilDepth
+            << "; stMaxDepth = " << c.stMaxDepth
+            << "; use_soil_temp = " << c.useSoilTemp << "; "
+            << local_LogInfo.errorMsg;
+
+        if (c.expectError != swFALSE) {
+            EXPECT_THAT(
+                local_LogInfo.errorMsg,
+                HasSubstr("must be deeper than a one-layer soil profile")
+            );
+        }
+    }
+}
+
 // Test fraction of a soil layer within a depth range
 TEST(SiteTest, SoilLayerWeightRange) {
     // Layer fully within range
