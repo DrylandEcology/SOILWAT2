@@ -1258,6 +1258,11 @@ typedef struct {
                                daily weather */
     unsigned int startYear; /**< Calendar year corresponding to first year of
                                `allHist` */
+
+    Bool
+        estWeathGenCoeff; /**< Estimate the weather generator coefficients
+                               from available weather, instead of from
+                               using values from mkv_prob.in and mkv_covar.in */
 } SW_WEATHER_INPUTS;
 
 /* =================================================== */
