@@ -670,14 +670,28 @@ double sw_strtod(const char *str, const char *errMsg, LOG_INFO *LogInfo) {
     return resd;
 }
 
-/**************************************************************/
+/**
+@brief Read the next line of possibly commented input from a file
+
+Blank lines and comment lines are skipped. Comments within a line and trailing
+whitespace are removed.
+
+A line, including comments, can have at most \p numChars - 1 characters (not
+counting the line ending); a longer line is an error.
+The last line of a file does not need to end with a newline.
+
+@param[in,out] f Pointer to an open file
+@param[out] buf Array of size \p numChars that holds the line
+@param[in] numChars Size of \p buf
+@param[out] LogInfo Holds information on warnings and errors
+
+@return swTRUE if a line with content was read;
+    swFALSE at the end of the file or if a line is too long (error).
+*/
 Bool GetALine(FILE *f, char buf[], int numChars, LOG_INFO *LogInfo) {
-    /* Read a line of possibly commented input from the file *f.
-     * Skip blank lines and comment lines.  Comments within the
-     * line are removed and trailing whitespace is removed.
-     */
     const int dispNChars = 100;
 
+    int nextChar;
     char *p;
     Bool notEOF = swFALSE;
     Bool validLineLen = swTRUE;
@@ -686,18 +700,28 @@ Bool GetALine(FILE *f, char buf[], int numChars, LOG_INFO *LogInfo) {
         p = strchr(buf, '\n');
         if (!isnull(p)) {
             *p = '\0';
-        } else if (strlen(buf) >= (size_t) numChars) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Line too long, first %d characters: '%.*s'.",
-                dispNChars,
-                dispNChars,
-                buf
-            );
-            validLineLen = swFALSE;
 
-            break;
+        } else if (strlen(buf) + 1 == (size_t) numChars) {
+            // `buf` is full: the line is complete only if it is followed by
+            // a line ending (LF or CRLF, consumed here) or by the end of file
+            nextChar = fgetc(f);
+            if (nextChar == '\r') {
+                nextChar = fgetc(f);
+            }
+
+            if (nextChar != '\n' && nextChar != EOF) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Line too long, first %d characters: '%.*s'.",
+                    dispNChars,
+                    dispNChars,
+                    buf
+                );
+                validLineLen = swFALSE;
+
+                break;
+            }
         }
 
         UnComment(buf);
