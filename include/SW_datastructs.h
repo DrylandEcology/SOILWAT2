@@ -1440,8 +1440,9 @@ typedef struct {
         numDomainErrors;      /**< Number of suids with an error */
     size_t numSimWarnings; /**< Number of warnings thrown across all simulation
                               units */
-    size_t numProgLevelErrors; /**< Number of program-stopping (fatal) errors
-                                  that occurred across all SOILWAT2 instances */
+
+    /** Number of processes that stopped due to a program-level (fatal) error */
+    size_t numProgLevelErrors;
 
     Bool stopRun; // Specifies if an error has occurred and
                   // the program needs to stop early (backtrack)
@@ -2208,14 +2209,16 @@ typedef struct {
     double spatialTol; /**< Tolerence when comparing domain coordinates
                              between nc input files and the nc domain file */
 
-    double maxPercSimErrors; /**< Threshold for the ratio of failed sites to
-                               active sites controlled by a process before
-                               shutting the program down (active in netCDF-
-                               enabled modes); if the number of failed sites
-                               this allows is not an integer, the number of
-                               sites will be floored to determine the number
-                               of sites that are allowed to fail, e.g.,
-                               floor(151 * .5) = 75 */
+    /** Failed sites as percentage of all active sites (across all processes)
+     * at which the program shuts down [0-100 %]
+     * (active in netCDF-enabled modes).
+     *
+     * The program shuts down once the number of failed sites reaches
+     * #SW_DOMAIN.nErrBeforeFail, i.e., the percentage of active sites rounded
+     * up to a whole number but at least one. For example, 50% of 151 sites
+     * shuts down at 76 failed sites, 50% of 150 sites at 75 failed sites, and
+     * 0% at the first failed site. */
+    double maxPercSimErrors;
 
     // Information on input files
     SW_PATH_INPUTS SW_PathInputs;
@@ -2229,9 +2232,10 @@ typedef struct {
     // Information that is constant through simulation runs
     SW_OUT_DOM OutDom;
 
-    size_t nErrBeforeFail;  /**< Number of sites that have to fail before the
-                         program  shuts down (active in netCDF-enabled modes, see
-                         "maxPercSimErrors") */
+    /** Number of sites that have to fail before the program shuts down
+     * (at least one; active in netCDF-enabled modes, see "maxPercSimErrors") */
+    size_t nErrBeforeFail;
+
     size_t nActiveSuidsTot; /**< Number of active sites that will be simulated
                               (root process only) */
 

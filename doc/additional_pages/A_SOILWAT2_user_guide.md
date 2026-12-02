@@ -228,8 +228,20 @@ on your side.
   * Warning and error messages, if any, are written to a
     logfile `logs/logfile.log`
     (the file name and path is controlled by input from `"files.in"`) or,
-    if in mpi-mode, to a separate logfile for each I/O and compute process
-    `logs/<rank>_IO_logfile.log` and `logs/<rank>_COMP_logfile.log`.
+    if in mpi-mode, to a separate logfile for each process
+    `logs/rank_<rank>_logfile.log`.
+
+  * The exit status is non-zero if the program stops because of an error,
+    e.g., invalid inputs or too many failed simulation units.
+        * In text-mode, the program stops if the simulation fails.
+        * In nc-mode and mpi-mode, the program stops if the number of failed
+          simulation units reaches the limit set by `MaxPercSimErrors` in
+          \ref domainin. The exit status is zero if some simulation units fail
+          but fewer than this limit; the number of failed simulation units
+          is printed at the end of the run (unless run quietly) and
+          failed simulation units are marked in the progress netCDF file.
+        * In mpi-mode, the error message of the first (lowest rank) process
+          with an error is printed to the console (unless run quietly).
 
   * Simulation outputs are written to `Output/`.
         * In text-mode, the output files are in `.csv` format

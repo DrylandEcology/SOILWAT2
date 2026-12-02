@@ -486,7 +486,7 @@ int setup_testGlobalSoilwatTemplate() {
         - error messages go directly to stderr (which DeathTests use to match
        against)
     */
-    sw_wrapup_logs(0, &LogInfo);
+    sw_wrapup_logs(0, 1, &LogInfo);
     sw_init_logs(NULL, &LogInfo);
 
     n_years = template_SW_Domain.endyr - template_SW_Domain.startyr + 1;

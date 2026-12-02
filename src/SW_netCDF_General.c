@@ -431,6 +431,12 @@ static void find_active_sites(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         (double) SW_Domain->nActiveSuidsTot *
         (SW_Domain->maxPercSimErrors / 100.)
     );
+
+    // At least one site has to fail before the program stops
+    // (even if no site is allowed to fail, i.e., `maxPercSimErrors` is 0%)
+    if (SW_Domain->nErrBeforeFail == 0) {
+        SW_Domain->nErrBeforeFail = 1;
+    }
 }
 
 /* =================================================== */

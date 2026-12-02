@@ -76,6 +76,7 @@ void SW_MPI_get_end_info(
     size_t nActiveSites,
     size_t nActiveSitesTot,
     SW_WALLTIME *SW_WallTime,
+    int *errorRank,
     LOG_INFO *LogInfo
 );
 

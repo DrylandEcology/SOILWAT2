@@ -881,11 +881,7 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         swTRUE,
         swTRUE,
         swTRUE,
-#if defined(SWMPI)
-        swTRUE
-#else
         swFALSE
-#endif
     };
     Bool hasKeys[NUM_DOM_IN_KEYS] = {swFALSE};
 
@@ -1147,6 +1143,12 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
             "Domain.in: Missing End Day - using %d\n",
             SW_Domain->endend
         );
+    }
+
+    // Set default for the limit of failed sites
+    keyID = key_to_id("MaxPercSimErrors", possibleKeys, NUM_DOM_IN_KEYS);
+    if (!hasKeys[keyID]) {
+        SW_Domain->maxPercSimErrors = 50.;
     }
 
     // Check bounding box coordinates

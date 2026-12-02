@@ -596,8 +596,8 @@ void SW_F_check_fatal_log(SW_DOMAIN *SW_Domain, LOG_INFO *main_LogInfo) {
         LogError(
             main_LogInfo,
             LOGERROR,
-            "Limit for allowed simulation errors reached "
-            "(%zu sites failed out of %zu allowed).",
+            "Limit for simulation errors reached "
+            "(%zu sites failed; program stops if %zu or more sites fail).",
             totFailedSites,
             SW_Domain->nErrBeforeFail
         );
