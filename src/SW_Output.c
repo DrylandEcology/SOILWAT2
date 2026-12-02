@@ -39,6 +39,7 @@ History:
 #include "include/SW_Defines.h"     // for eSWC, OutPeriod, NVEGTYPES
 #include "include/SW_DerivedMetrics.h" // for metric_cwd, metric_swa39bar000...
 #include "include/SW_Files.h"          // for eOutput, eSite
+#include "include/SW_Model.h"          // for SW_MDL_is_output_period
 #include "include/SW_Site.h"           // for echo_inputs
 #include "include/SW_Times.h"          // for Today, Yesterday
 #include "include/SW_VegEstab.h"       // for echo_VegEstab
@@ -3467,7 +3468,6 @@ void SW_OUT_sum_today(
     SW_RUN *sw, SW_OUT_DOM *OutDom, ObjType otyp, LOG_INFO *LogInfo
 ) {
     OutPeriod pd;
-    Bool resetSeasonStart;
 
     ForEachOutPeriod(pd) {
         collect_sums(sw, OutDom, otyp, pd, LogInfo);
@@ -3475,12 +3475,10 @@ void SW_OUT_sum_today(
             return; // Exit function prematurely due to error
         }
 
-        resetSeasonStart =
-            (Bool) (pd == eSW_Season &&
-                    sw->ModelSim->doy == sw->ModelSim->cum_monthdays[Feb]);
-
+        // Average and reset at every period end, including the end of
+        // a period that is not output (it started before the first output day)
         // `endperiod[eSW_Day]` is always TRUE
-        if (sw->ModelSim->endperiod[pd] || resetSeasonStart) {
+        if (sw->ModelSim->endperiod[pd]) {
             if (pd > eSW_Day) {
                 average_for(sw, OutDom, otyp, pd, LogInfo);
                 if (LogInfo->stopRun) {
@@ -4338,33 +4336,53 @@ void SW_OUTDOM_deepCopy(
 /**
 @brief Update daily output information for the new day
 
+Output is written for today (daily output) if today is on or after the first
+output day, and for a week, month, season, or year if today ends the period
+and the period started on or after the first output day
+(only complete periods are output, see SW_MDL_is_output_period()).
+
 @param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic
 intermediate time information about the simulation run
 @param[out] OutRun Struct of type SW_OUT_RUN that holds output
 information that may change throughout simulation runs
+@param[in] firstOutYr Calendar year of the first output day
+    (first year of the simulation)
+@param[in] firstOutDoy Day of year of the first output day (StartDoy)
 */
-void SW_OUT_new_day(SW_MODEL_SIM *SW_ModelSim, SW_OUT_RUN *OutRun) {
-    /*
-       - The doy value tests whether the current model time is
-         outside the output time range requested by the user
-
-      - Determine which output periods should get formatted and output
-        (if they are active)
-
-      - `csv`-files assume anyhow that first/last are identical for
-        every output type/key
-     */
+void SW_OUT_new_day(
+    const SW_MODEL_SIM *SW_ModelSim,
+    SW_OUT_RUN *OutRun,
+    TimeInt firstOutYr,
+    TimeInt firstOutDoy
+) {
+    /* `csv`-files assume anyhow that first/last are identical for
+        every output type/key */
 
     Bool *writeit = OutRun->writeit;
+    Bool isOutPeriod;
+    OutPeriod pd;
 
-    writeit[eSW_Day] = swTRUE;
-    writeit[eSW_Week] =
-        (Bool) (writeit[eSW_Day] && SW_ModelSim->endperiod[eSW_Week]);
-    writeit[eSW_Month] =
-        (Bool) (writeit[eSW_Day] && SW_ModelSim->endperiod[eSW_Month]);
-    writeit[eSW_Season] =
-        (Bool) (writeit[eSW_Day] && SW_ModelSim->endperiod[eSW_Season]);
-    writeit[eSW_Year] = SW_ModelSim->endperiod[eSW_Year];
+#if defined(SW_OUTARRAY) && !defined(SWNETCDF)
+    size_t row;
+    int key;
+#endif
+
+    ForEachOutPeriod(pd) {
+        isOutPeriod =
+            SW_MDL_is_output_period(SW_ModelSim, pd, firstOutYr, firstOutDoy);
+        writeit[pd] = (Bool) ((pd == eSW_Day || SW_ModelSim->endperiod[pd]) &&
+                              isOutPeriod);
+
+#if defined(SW_OUTARRAY) && !defined(SWNETCDF)
+        // Array-based output: rows are aligned to the calendar
+        if (writeit[pd]) {
+            row = SW_OUT_calendar_row(
+                pd, firstOutYr, SW_ModelSim->year, SW_ModelSim->doy
+            );
+            ForEachOutKey(key) { OutRun->irow_OUT[key][pd] = row; }
+        }
+#endif
+    }
 }
 
 /*==================================================================*/

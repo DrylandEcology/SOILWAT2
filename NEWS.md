@@ -87,6 +87,14 @@
 * Actual vapor pressure is now the only humidity variable used by the
   simulation (#541; @dschlaep).
 
+* A simulation can now start on any day of the first year
+  (and end on any day of the last year, as before); outputs contain only
+  complete weeks, months, seasons, and years. Spinup continues through the
+  days before `"StartDoy"` of the first year (without output). Missing weather
+  of days before `"StartDoy"` that the simulation needs
+  (spinup, annual climate predictors) is filled with the same calendar dates of
+  a complete year (with a warning) (@dschlaep).
+
 
 ## Bugfixes
 * Removed user-provided constant N_SUID_ASSIGN (#469; @N1ckP3rsl3y).
@@ -120,6 +128,18 @@
 * Estimated potential evaporation coefficients are now correct also
   if a soils is shallower than 15 cm or if the top soil layer is
   impermeable (@N1ckP3rsl3y, @dschlaep).
+* A partial last simulation year (`"EndDoy"` before December 31) no longer
+  corrupts annual climate predictors where they are used, i.e., vegetation
+  estimated from long-term climate and, in a single-year simulation, dynamic
+  vegetation and the soil temperature boundary from annual air temperature.
+  The predictors are now based on a full calendar year; missing weather after
+  the last day is an error (@dschlaep).
+* Imputation by `"LOCF"` no longer produces a mean air temperature of about
+  500 C if the preceding day lacks maximum or minimum air temperature (e.g.,
+  on the first day of weather inputs); such a day remains missing and stops
+  the simulation with an error when it is simulated or needed by annual
+  climate predictors after `"EndDoy"` (days before `"StartDoy"` may be
+  filled instead, see above) (@dschlaep).
 
 
 ## Changes to inputs
@@ -156,6 +176,9 @@
   actual vapor pressure, scaling of maximum/minimum air temperature now
   affects actual vapor pressure and vapor pressure scaling is applied
   to the temperature-adjusted vapor pressure (see `"SOILWAT2_Inputs.md"`).
+* `"SpinupScope"` of `"domain.in"` now counts complete simulation years.
+  It is an error if spinup is requested and the scope exceeds the number of
+  complete years (e.g., single-year simulation with `"StartDoy"` > 1).
 
 ## Changes to outputs
 * nc-output file names for unstrided expandable output (for which the time
@@ -170,6 +193,14 @@
   `"ddd5C0SWE30bar000to100cm"`, `"wdd5C0SWE15bar000to100cm"`, and
   `"wet15bar000to100cm"`; new in output group `"DERIVEDAVG"`:
   `"swa30bar000to020cm"`, `"swa30bar020to060cm"`, and `"swa30bar060toMAXcm"`.
+* Weeks, months, seasons, and years that start before `"StartDoy"` of the
+  first year are not output; daily output starts on `"StartDoy"`.
+  The time axis of nc-output files starts on January 1 also if `"StartDoy"` > 1
+  (time steps before the first output contain fill values).
+* Rows of array-based output (e.g., rSOILWAT2) are now aligned to the calendar:
+  one row for every day, week, month, season (except December-February of
+  the last year), and year of the simulated calendar years, also if
+  `"StartDoy"` > 1 or `"EndDoy"` < 365.
 
 
 # SOILWAT2 v8.4.0

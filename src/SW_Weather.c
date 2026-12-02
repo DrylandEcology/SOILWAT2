@@ -1419,9 +1419,10 @@ values that are used during simulations
 @param[in] cum_monthdays Monthly cumulative number of days for "current"
 year
 @param[in] days_in_month Number of days per month for "current" year
-@param[in] currYear Current year being simulated
+@param[in] currYear Calendar year of `allHist[0]`
 @param[in] n_years Number of years of weather the function will finalize
-@param[in] startDoyFirstYear First day of simulation year
+@param[in] startDoyFirstYear First output day of the first simulation year
+(same as "startstart" in SW_DOMAIN)
 @param[in] endDoyLastYr Last day of last simulation year (same as "endend"
 in SW_DOMAIN)
 @param[in] startYr Start year of the simulation
@@ -1433,6 +1434,9 @@ place
 Finalize weather values after they have been read in via
 `readAllWeather()` or `SW_WTH_read()`
 (the latter also handles (re-)allocation).
+Sets `finalized` of each year; scaling is not idempotent, so callers must not
+finalize a year again unless its raw values were read again
+(which resets `finalized`, see clear_hist_weather()).
 */
 void SW_WTH_finalize_yearly_weather(
     SW_MARKOV_INPUTS *SW_MarkovIn,
@@ -1467,6 +1471,10 @@ void SW_WTH_finalize_yearly_weather(
             w->isRelHumidInputOverIce,
             w->generateWeatherMethod,
             3, // optLOCF_nMax (TODO: make this user input)
+            startYr,
+            endYr,
+            startDoyFirstYear,
+            endDoyLastYr,
             LogInfo
         );
         if (LogInfo->stopRun) {
@@ -1491,7 +1499,7 @@ void SW_WTH_finalize_yearly_weather(
     if (!trivialScaling) {
         scaleYearlyWeather(
             allHist,
-            w->startYear,
+            currYear,
             n_years,
             w->scale_temp_max,
             w->scale_temp_min,
@@ -1518,6 +1526,13 @@ void SW_WTH_finalize_yearly_weather(
         n_years,
         LogInfo
     );
+    if (LogInfo->stopRun) {
+        return; // Prematurely exit function
+    }
+
+    for (yearIndex = 0; yearIndex < n_years; yearIndex++) {
+        allHist[yearIndex].finalized = swTRUE;
+    }
 }
 
 /**
@@ -1808,6 +1823,14 @@ values
     missing values (see details).
 @param[in] optLOCF_nMax Maximum number of missing days per year (e.g., 5)
     before imputation by `LOCF` throws an error.
+    Days outside the output period (before `firstOutDoy` of `simStartYr`,
+    after `lastOutDoy` of `simEndYr`) are counted separately; if they exceed
+    the limit, they remain missing instead
+    (see fill_weather_blocks() of SW_Control.c).
+@param[in] simStartYr First year of the simulation
+@param[in] simEndYr Last year of the simulation
+@param[in] firstOutDoy First output day of `simStartYr` (StartDoy)
+@param[in] lastOutDoy Last output day of `simEndYr` (EndDoy)
 @param[out] LogInfo Holds information on warnings and errors
 */
 void generateMissingWeather(
@@ -1820,6 +1843,10 @@ void generateMissingWeather(
     Bool isRelHumidInputOverIce,
     unsigned int method,
     unsigned int optLOCF_nMax,
+    TimeInt simStartYr,
+    TimeInt simEndYr,
+    TimeInt firstOutDoy,
+    TimeInt lastOutDoy,
     LOG_INFO *LogInfo
 ) {
 #if !defined(RSOILWAT) && !defined(STEPWAT)
@@ -1832,6 +1859,10 @@ void generateMissingWeather(
     unsigned int numDaysYear;
     unsigned int day;
     unsigned int nFilledLOCF;
+    unsigned int nFilledLOCFOutside;
+    TimeInt firstOutDoyYr;
+    TimeInt lastOutDoyYr;
+    Bool isOutsideDay;
 
 #if !defined(STEPWAT)
     double yesterdayPPT = SW_WeathSim->eoy_ppt;
@@ -1886,10 +1917,22 @@ void generateMissingWeather(
         year = yearIndex + startYear;
         numDaysYear = Time_get_lastdoy_y(year);
         nFilledLOCF = 0;
+        nFilledLOCFOutside = 0;
+        Time_get_sim_doys(
+            year,
+            simStartYr,
+            simEndYr,
+            firstOutDoy,
+            lastOutDoy,
+            &firstOutDoyYr,
+            &lastOutDoyYr
+        );
 
         for (day = 0; day < numDaysYear; day++) {
 
             updateLogDate(LogInfo, year, day + 1);
+            isOutsideDay =
+                (Bool) (day + 1 < firstOutDoyYr || day + 1 > lastOutDoyYr);
 
             /* Determine variables with missing values */
             missing_Tmax = (Bool) missing(allHist[yearIndex].temp_max[day]);
@@ -1945,10 +1988,17 @@ void generateMissingWeather(
                     missing_Tmin ? yesterdayTempMin :
                                    allHist[yearIndex].temp_min[day];
 
+                // Yesterday's value may be missing (e.g., first day of
+                // input or a day reset to missing outside the output
+                // period): keep the average missing (instead of averaging
+                // the missing-value flag) so that the day is not used
                 allHist[yearIndex].temp_avg[day] =
-                    (allHist[yearIndex].temp_max[day] +
-                     allHist[yearIndex].temp_min[day]) /
-                    2.;
+                    (missing(allHist[yearIndex].temp_max[day]) ||
+                     missing(allHist[yearIndex].temp_min[day])) ?
+                        SW_MISSING :
+                        (allHist[yearIndex].temp_max[day] +
+                         allHist[yearIndex].temp_min[day]) /
+                            2.;
             }
 
             if (use_humidityMonthly) {
@@ -2062,10 +2112,23 @@ void generateMissingWeather(
                     (missing_RelHum && !missing(yesterdayRelHum)) ||
                     (missing_ShortWR && !missing(yesterdayShortWR)) ||
                     (missing_ActVP && !missing(yesterdayActVP))) {
-                    nFilledLOCF++;
+                    if (isOutsideDay) {
+                        nFilledLOCFOutside++;
+                    } else {
+                        nFilledLOCF++;
+                    }
                 }
 
-                if (nFilledLOCF > optLOCF_nMax) {
+                if (isOutsideDay && nFilledLOCFOutside > optLOCF_nMax) {
+                    // Too many missing days outside the output period:
+                    // keep the day missing (filled from a complete year
+                    // if needed, see fill_weather_blocks() of SW_Control.c);
+                    // temperature extremes are reset as well so that
+                    // scaling does not re-calculate a non-missing average
+                    allHist[yearIndex].temp_max[day] = SW_MISSING;
+                    allHist[yearIndex].temp_min[day] = SW_MISSING;
+                    allHist[yearIndex].temp_avg[day] = SW_MISSING;
+                } else if (nFilledLOCF > optLOCF_nMax) {
                     LogError(
                         LogInfo,
                         LOGERROR,
@@ -2335,6 +2398,165 @@ void checkYearlyWeather(
 }
 
 /**
+@brief Is daily weather missing that a simulation requires?
+
+SOILWAT2 simulations require non-missing values of forcing variables.
+Exceptions: shortwave radiation can be missing if cloud cover is not missing
+(and vice versa); relative humidity can be missing (actual vapor pressure is
+the humidity variable used by the simulation).
+
+@param[in] yearWeather Daily weather of one year
+@param[in] doy0 Day of year (base0)
+
+@return swTRUE if a required value is missing
+*/
+Bool SW_WTH_is_day_missing(const SW_WEATHER_HIST *yearWeather, TimeInt doy0) {
+    return (Bool) (missing(yearWeather->temp_avg[doy0]) ||
+                   missing(yearWeather->ppt[doy0]) ||
+                   missing(yearWeather->windspeed_daily[doy0]) ||
+                   missing(yearWeather->actualVaporPressure[doy0]) ||
+                   (missing(yearWeather->shortWaveRad[doy0]) &&
+                    missing(yearWeather->cloudcov_daily[doy0])));
+}
+
+/**
+@brief Is daily weather missing on any day of a period?
+
+@param[in] yearWeather Daily weather of one year
+@param[in] firstDoy First day of the period (base1)
+@param[in] lastDoy Last day of the period (base1)
+
+@return swTRUE if a required value is missing on any day,
+    see SW_WTH_is_day_missing()
+*/
+Bool SW_WTH_any_day_missing(
+    const SW_WEATHER_HIST *yearWeather, TimeInt firstDoy, TimeInt lastDoy
+) {
+    TimeInt doy;
+    Bool anyMissing = swFALSE;
+
+    for (doy = firstDoy; doy <= lastDoy && !anyMissing; doy++) {
+        anyMissing = SW_WTH_is_day_missing(yearWeather, doy - 1);
+    }
+
+    return anyMissing;
+}
+
+/**
+@brief Copy daily weather of a period from another year by calendar date
+
+Days are matched by calendar date, not by day of year: February 29 of a
+leap target year receives February 28 of a non-leap source year; February 29
+of a leap source year is not used by a non-leap target year.
+
+@param[in,out] target Daily weather of the target year
+@param[in] targetYr Calendar year of `target`
+@param[in] source Daily weather of the source year
+@param[in] sourceYr Calendar year of `source`
+@param[in] firstDoy First day of the period in the target year (base1)
+@param[in] lastDoy Last day of the period in the target year (base1)
+*/
+void SW_WTH_copy_days_by_date(
+    SW_WEATHER_HIST *target,
+    TimeInt targetYr,
+    const SW_WEATHER_HIST *source,
+    TimeInt sourceYr,
+    TimeInt firstDoy,
+    TimeInt lastDoy
+) {
+    const TimeInt doyFeb28 = 59;
+    const Bool targetLeap = isleapyear(targetYr);
+    const Bool sourceLeap = isleapyear(sourceYr);
+
+    TimeInt doy;
+    TimeInt sDoy;
+
+    for (doy = firstDoy; doy <= lastDoy; doy++) {
+        sDoy = doy;
+        if (targetLeap && !sourceLeap && doy > doyFeb28) {
+            sDoy = (doy == doyFeb28 + 1) ? doyFeb28 : doy - 1;
+        } else if (!targetLeap && sourceLeap && doy > doyFeb28) {
+            sDoy = doy + 1;
+        }
+
+        target->temp_max[doy - 1] = source->temp_max[sDoy - 1];
+        target->temp_min[doy - 1] = source->temp_min[sDoy - 1];
+        target->temp_avg[doy - 1] = source->temp_avg[sDoy - 1];
+        target->ppt[doy - 1] = source->ppt[sDoy - 1];
+        target->cloudcov_daily[doy - 1] = source->cloudcov_daily[sDoy - 1];
+        target->windspeed_daily[doy - 1] = source->windspeed_daily[sDoy - 1];
+        target->r_humidity_daily[doy - 1] = source->r_humidity_daily[sDoy - 1];
+        target->shortWaveRad[doy - 1] = source->shortWaveRad[sDoy - 1];
+        target->actualVaporPressure[doy - 1] =
+            source->actualVaporPressure[sDoy - 1];
+    }
+}
+
+/**
+@brief Finalize the weather of a year out of order
+
+Used for the source year of weather that fills days outside the output
+period (see fill_weather_blocks() of SW_Control.c); the state of the weather
+generator and of LOCF imputation is restored afterwards, so that the
+sequence of imputation of the simulated years is unchanged.
+
+@param[in,out] SW_MarkovIn Struct of type SW_MARKOV_INPUTS which holds
+    values related to temperature and weather generator
+@param[in] SW_WeatherIn Struct of type SW_WEATHER_INPUTS holding all
+    relevant information pretaining to meteorological input data
+@param[in,out] yearWeather Daily weather of `year` (as read)
+@param[in,out] SW_WeatherSim Struct of type SW_WEATHER_SIM holding all
+    relevant information pretaining to weather simulation
+@param[in] year Calendar year of `yearWeather`
+@param[in] startDoyFirstYear First output day in the first year (StartDoy)
+@param[in] endDoyLastYr Last day of the simulation in the last year
+@param[in] startYr First calendar year of the simulation
+@param[in] endYr Last calendar year of the simulation
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_WTH_finalize_weather_out_of_order(
+    SW_MARKOV_INPUTS *SW_MarkovIn,
+    SW_WEATHER_INPUTS *SW_WeatherIn,
+    SW_WEATHER_HIST *yearWeather,
+    SW_WEATHER_SIM *SW_WeatherSim,
+    TimeInt year,
+    TimeInt startDoyFirstYear,
+    TimeInt endDoyLastYr,
+    TimeInt startYr,
+    TimeInt endYr,
+    LOG_INFO *LogInfo
+) {
+    const TimeInt nYears = 1;
+    SW_MARKOV_INPUTS savedMarkov = *SW_MarkovIn;
+    SW_WEATHER_SIM savedWeatherSim = *SW_WeatherSim;
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+
+    Time_init_model(days_in_month);
+    Time_new_year(year, days_in_month, cum_monthdays);
+
+    SW_WTH_finalize_yearly_weather(
+        SW_MarkovIn,
+        SW_WeatherIn,
+        yearWeather,
+        SW_WeatherSim,
+        cum_monthdays,
+        days_in_month,
+        year,
+        nYears,
+        startDoyFirstYear,
+        endDoyLastYr,
+        startYr,
+        endYr,
+        SW_WeatherSim->trivialScaling,
+        LogInfo
+    );
+
+    *SW_MarkovIn = savedMarkov;
+    *SW_WeatherSim = savedWeatherSim;
+}
+
+/**
 @brief Clears weather history.
 @note Used by rSOILWAT2
 */
@@ -2344,6 +2566,10 @@ void clear_hist_weather(
     /* --------------------------------------------------- */
     TimeInt d;
     int weathVar;
+
+    if (!isnull(yearWeather)) {
+        yearWeather->finalized = swFALSE;
+    }
 
     for (d = 0; d < (TimeInt) (MAX_DAYS * extraStorMult); d++) {
         if (!isnull(yearWeather)) {
@@ -2582,12 +2808,7 @@ void SW_WTH_new_day(
          3. relative humidity can be missing (actual vapor pressure is the
             humidity variable used by the simulation)
     */
-    if (missing(allHist[inYrIndex].temp_avg[doy0]) ||
-        missing(allHist[inYrIndex].ppt[doy0]) ||
-        missing(allHist[inYrIndex].windspeed_daily[doy0]) ||
-        missing(allHist[inYrIndex].actualVaporPressure[doy0]) ||
-        (missing(allHist[inYrIndex].shortWaveRad[doy0]) &&
-         missing(allHist[inYrIndex].cloudcov_daily[doy0]))) {
+    if (SW_WTH_is_day_missing(&allHist[inYrIndex], doy0)) {
         LogError(
             LogInfo,
             LOGERROR,

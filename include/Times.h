@@ -146,6 +146,23 @@ TimeInt Time_years_to_days(
 
 TimeInt Time_sim_day_to_year(TimeInt year, TimeInt *numDays);
 
+TimeInt Time_get_complete_years(
+    TimeInt startYr,
+    TimeInt endYr,
+    TimeInt startstart,
+    TimeInt endend,
+    TimeInt *firstYr,
+    TimeInt *lastYr
+);
+
+void Time_sim_day_to_date(
+    TimeInt startYr,
+    TimeInt firstSimDoy,
+    TimeInt simDay,
+    TimeInt *year,
+    TimeInt *doy
+);
+
 TimeInt Time_get_days_in_season(TimeInt season, TimeInt year);
 
 #ifdef __cplusplus

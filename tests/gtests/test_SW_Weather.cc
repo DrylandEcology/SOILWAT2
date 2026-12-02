@@ -1031,6 +1031,118 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyInputPrioritization) {
     );
 }
 
+// Weather of days outside the output period is copied from another year
+// by calendar date (leap and non-leap combinations); missing-day test
+TEST(WeatherTest, WeatherCopyDaysByCalendarDate) {
+    SW_WEATHER_HIST target{};
+    SW_WEATHER_HIST source{};
+    TimeInt doy;
+
+    // source and target values identify the source day of year
+    for (doy = 1; doy <= MAX_DAYS; doy++) {
+        source.temp_max[doy - 1] = doy;
+        source.actualVaporPressure[doy - 1] = doy;
+        target.temp_max[doy - 1] = -1.;
+    }
+
+    // Leap target, non-leap source: Feb 29 gets Feb 28, Mar 1 gets Mar 1
+    SW_WTH_copy_days_by_date(&target, 1980, &source, 1981, 1, 100);
+    EXPECT_DOUBLE_EQ(target.temp_max[58], 59.);
+    EXPECT_DOUBLE_EQ(target.temp_max[59], 59.);
+    EXPECT_DOUBLE_EQ(target.temp_max[60], 60.);
+    EXPECT_DOUBLE_EQ(target.actualVaporPressure[99], 99.);
+    EXPECT_DOUBLE_EQ(target.temp_max[100], -1.); // not in period
+
+    // Non-leap target, leap source: Mar 1 gets Mar 1 (Feb 29 not used)
+    SW_WTH_copy_days_by_date(&target, 1981, &source, 1980, 300, 365);
+    EXPECT_DOUBLE_EQ(target.temp_max[299], 301.);
+    EXPECT_DOUBLE_EQ(target.temp_max[364], 366.);
+
+    // Same leap status: same day of year
+    SW_WTH_copy_days_by_date(&target, 1981, &source, 1982, 1, 365);
+    EXPECT_DOUBLE_EQ(target.temp_max[59], 60.);
+    SW_WTH_copy_days_by_date(&target, 1980, &source, 1984, 1, 366);
+    EXPECT_DOUBLE_EQ(target.temp_max[365], 366.);
+
+    // Missing-day test (required variables)
+    clear_hist_weather(1, &target, NULL);
+    for (doy = 1; doy <= MAX_DAYS; doy++) {
+        target.temp_avg[doy - 1] = 10.;
+        target.ppt[doy - 1] = 0.;
+        target.windspeed_daily[doy - 1] = 1.;
+        target.actualVaporPressure[doy - 1] = 1.;
+        target.cloudcov_daily[doy - 1] = 50.;
+    }
+    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 1, 366));
+
+    target.windspeed_daily[49] = SW_MISSING;
+    EXPECT_TRUE(SW_WTH_any_day_missing(&target, 1, 99));
+    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 51, 366));
+}
+
+// Finalizing one year scales by the calendar of that year (here, non-leap
+// 1981 after the leap start year 1980) and marks the year as finalized
+TEST_F(WeatherFixtureTest, WeatherFinalizeYearUsesItsCalendar) {
+    SW_WEATHER_INPUTS testWeather;
+    SW_WEATHER_HIST oneYear;
+
+    const TimeInt testYear = 1981;
+    const TimeInt yearIdx = testYear - SW_Run.WeatherIn->startYear;
+    const unsigned int nYears = 1;
+    const double scaleMar = 5.;
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    TimeInt month;
+
+    ASSERT_FALSE(isleapyear(testYear));
+    ASSERT_TRUE(isleapyear(SW_Run.WeatherIn->startYear));
+
+    memcpy(&oneYear, &SW_Run.RunIn.weathRunAllHist[yearIdx], sizeof(oneYear));
+    oneYear.finalized = swFALSE;
+
+    memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
+    for (month = 0; month < MAX_MONTHS; month++) {
+        testWeather.scale_temp_max[month] = 0.;
+    }
+    testWeather.scale_temp_max[Mar] = scaleMar;
+
+    Time_init_model(days_in_month);
+    Time_new_year(testYear, days_in_month, cum_monthdays);
+
+    SW_WTH_finalize_yearly_weather(
+        &SW_Run.MarkovIn,
+        &testWeather,
+        &oneYear,
+        &SW_Run.WeatherSim,
+        cum_monthdays,
+        days_in_month,
+        testYear,
+        nYears,
+        1,
+        365,
+        testYear,
+        testYear,
+        swFALSE,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    EXPECT_TRUE(oneYear.finalized);
+
+    // Feb 28 (doy 59) is not scaled, Mar 1 (doy 60) is
+    EXPECT_DOUBLE_EQ(
+        oneYear.temp_max[58], SW_Run.RunIn.weathRunAllHist[yearIdx].temp_max[58]
+    );
+    EXPECT_DOUBLE_EQ(
+        oneYear.temp_max[59],
+        SW_Run.RunIn.weathRunAllHist[yearIdx].temp_max[59] + scaleMar
+    );
+
+    // Reading (clearing) a year resets the flag
+    clear_hist_weather(1, &oneYear, NULL);
+    EXPECT_FALSE(oneYear.finalized);
+}
+
 TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     sw_init_logs(NULL, &LogInfo);
 
@@ -1954,6 +2066,10 @@ TEST_F(WeatherFixtureTest, WeatherHumidityImputationLOCF) {
         swFALSE,
         wgLOCF,
         3,
+        1980,
+        1980,
+        1,
+        366,
         &LogInfo
     );
     if (LogInfo.stopRun != 0u) {
@@ -2015,6 +2131,105 @@ TEST_F(WeatherFixtureTest, WeatherHumidityImputationLOCF) {
         expRH,
         tol6
     );
+
+    deallocateAllWeather(&allHist);
+}
+
+TEST_F(WeatherFixtureTest, WeatherLOCFKeepsMissingAfterOutsideReset) {
+    // Too many missing days before the output period (StartDoy 100):
+    // LOCF resets them to missing (to be filled from a complete year);
+    // the first output day cannot carry forward a missing value and must
+    // remain missing (and not average the missing-value flag)
+    sw_init_logs(NULL, &LogInfo);
+
+    SW_WEATHER_HIST *allHist = NULL;
+    double ***tempWeatherHist = NULL;
+    Bool inputFlags[MAX_INPUT_COLUMNS];
+    Bool fixWeatherData[NFIXWEATHER];
+    int doy;
+    bool isGap;
+    int const firstGap = 94;  // base0
+    int const doyStart0 = 99; // base0 of StartDoy 100
+    double const tmax = 25.;
+    double const tmin = 5.;
+    unsigned int const nDays = Time_get_lastdoy_y(1980);
+
+    initHumidityTestFlags(inputFlags, fixWeatherData);
+    inputFlags[ACTUAL_VP] = swTRUE;
+    inputFlags[CLOUD_COV] = swTRUE;
+    inputFlags[WIND_SPEED] = swTRUE;
+    inputFlags[SHORT_WR] = swTRUE;
+
+    SW_WTH_allocateAllWeather(&allHist, 1, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    allocate_temp_weather(1, 1, &tempWeatherHist, &LogInfo);
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    clear_hist_weather(1, &allHist[0], tempWeatherHist[0]);
+
+    // Gap days: LOCF counts a day towards its limit only if a variable other
+    // than air temperature is missing (here, shortwave radiation)
+    for (doy = 0; doy < (int) nDays; doy++) {
+        isGap = doy >= firstGap && doy <= doyStart0;
+        tempWeatherHist[0][TEMP_MAX][doy] = isGap ? SW_MISSING : tmax;
+        tempWeatherHist[0][TEMP_MIN][doy] = tmin;
+        tempWeatherHist[0][PPT][doy] = 0.;
+        tempWeatherHist[0][CLOUD_COV][doy] = 50.;
+        tempWeatherHist[0][WIND_SPEED][doy] = 2.;
+        tempWeatherHist[0][SHORT_WR][doy] = isGap ? SW_MISSING : 200.;
+        tempWeatherHist[0][ACTUAL_VP][doy] = 1.;
+    }
+
+    SW_WTH_setWeatherValues(
+        1980,
+        1,
+        inputFlags,
+        fixWeatherData,
+        swFALSE,
+        tempWeatherHist,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        0,
+        allHist,
+        &LogInfo
+    );
+    deallocate_temp_weather(1, &tempWeatherHist);
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    generateMissingWeather(
+        &SW_Run.MarkovIn,
+        allHist,
+        &SW_Run.WeatherSim,
+        1980,
+        1,
+        swFALSE,
+        swFALSE,
+        wgLOCF,
+        3,
+        1980,
+        1980,
+        doyStart0 + 1,
+        366,
+        &LogInfo
+    );
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    // First three missing days are imputed, later ones are reset to missing
+    EXPECT_DOUBLE_EQ(allHist[0].temp_max[firstGap + 2], tmax);
+    EXPECT_TRUE(missing(allHist[0].temp_avg[firstGap + 3]));
+    EXPECT_TRUE(missing(allHist[0].temp_avg[doyStart0 - 1]));
+
+    // First output day: nothing to carry forward
+    EXPECT_TRUE(missing(allHist[0].temp_max[doyStart0]));
+    EXPECT_TRUE(missing(allHist[0].temp_avg[doyStart0]));
+    EXPECT_TRUE(SW_WTH_is_day_missing(&allHist[0], doyStart0));
 
     deallocateAllWeather(&allHist);
 }
@@ -2328,6 +2543,10 @@ TEST_F(WeatherFixtureTest, WeatherHumidityImputationRelHumidLOCF) {
             isOverIce,
             wgLOCF,
             3,
+            1980,
+            1980,
+            1,
+            366,
             &LogInfo
         );
         if (LogInfo.stopRun != 0u) {
@@ -3455,6 +3674,10 @@ TEST_F(WeatherFixtureTest, WeatherDailyLOCFInputValues) {
         SW_Run.WeatherIn->isRelHumidInputOverIce,
         SW_Run.WeatherIn->generateWeatherMethod,
         numDaysLOCFTolerance,
+        1980,
+        1980,
+        1,
+        366,
         &LogInfo
     );
     sw_fail_on_error(

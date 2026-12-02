@@ -10,7 +10,7 @@
 #include "include/SW_Defines.h"        // for MAX_FILENAMESIZE, NVEGTYPES
 #include "include/SW_Domain.h"         // for SW_DOM_calc_ncSuid
 #include "include/SW_Files.h"          // for eNCIn
-#include "include/SW_Model.h"          // for SW_MDL_validate_spatial_info
+#include "include/SW_Model.h"          // for SW_MDL_validate_spatial_info, ...
 #include "include/SW_netCDF_General.h" // for SW_NC_open, SW_NC_get_var_ide...
 #include "include/SW_netCDF_Output.h"  // for SW_NCOUT_calc_weeks
 #include "include/SW_Output.h"         // for SW_OUT_new_year
@@ -51,7 +51,7 @@
 #define SW_INSTRIDESTART 1
 
 #define CACHE_VERSION_NAME "cache_version"
-#define CACHE_VERSION 2
+#define CACHE_VERSION 3
 
 /** The tsv nc-input file must contain the following column names */
 static const char *const expectedColNames[] = {
@@ -425,7 +425,11 @@ static const int nCacheVarsInCats[] = {
 
 /** Number of settings of a previous run we will write into
     the cache file */
-static const int nSetCacheVars = 4;
+static const int nSetCacheVars = 6;
+
+/** Index of the last sampled spin-up year in cacheSetVarNames[] (known only
+    after spin-up, i.e., written again with the cached values) */
+static const int cacheSetVarSpinupLastYr = 5;
 
 static const char *const cacheVarNames[][53] = {
     /* SW_DOMAIN */
@@ -703,7 +707,12 @@ static const char *const cacheVarNames[][53] = {
 };
 
 static const char *const cacheSetVarNames[] = {
-    "prevStartYear", "prevEndYear", "prevStartDay", "prevEndDay"
+    "prevStartYear",
+    "prevEndYear",
+    "prevStartDay",
+    "prevEndDay",
+    "prevFirstSimDay",
+    "prevSpinupLastYear"
 };
 
 static const int cacheVarTypes[][53] = {
@@ -849,7 +858,9 @@ static const int cacheVarTypes[][53] = {
     {NC_UINT}
 };
 
-static const int cacheSetVarTypes[] = {NC_UINT, NC_UINT, NC_UINT, NC_UINT};
+static const int cacheSetVarTypes[] = {
+    NC_UINT, NC_UINT, NC_UINT, NC_UINT, NC_UINT, NC_UINT
+};
 
 static const char *const cacheDimNames[] = {
     "max_daysp1",
@@ -2028,7 +2039,7 @@ static void determine_next_sim_day(SW_DOMAIN *SW_Domain, TimeInt *endDay) {
         localMaxDays = Time_years_to_days(
             SW_Domain->startyr,
             SW_Domain->SW_ConstInfo.ModelSim.year,
-            SW_Domain->startstart,
+            SW_Domain->firstSimDoy,
             SW_Domain->SW_ConstInfo.ModelSim.doy
         );
 
@@ -5835,6 +5846,109 @@ static void get_startend_indices(
 }
 
 /**
+@brief Check that the weather input files of every active weather variable
+provide values until the last day of a year
+
+@param[in] SW_netCDFIn Constant netCDF input file information
+@param[in] SW_PathInputs Struct of type SW_PATH_INPUTS which
+holds basic information about input files and values
+@param[in] fileIndex Index of the weather input files that contain @p year
+@param[in] year Calendar year
+@param[in] fullYearDays Number of days in @p year (of the weather calendar)
+@param[in] system Unit system (udunits2)
+@param[out] LogInfo Holds information dealing with logfile output
+
+@return swTRUE if the time values of every active weather variable reach
+the last day of @p year; swFALSE otherwise
+*/
+static Bool weather_has_full_year(
+    SW_NETCDF_IN *SW_netCDFIn,
+    SW_PATH_INPUTS *SW_PathInputs,
+    unsigned int fileIndex,
+    TimeInt year,
+    TimeInt fullYearDays,
+    ut_system *system,
+    LOG_INFO *LogInfo
+) {
+    int weathVar;
+    int ncFileID = -1;
+    char *timeName;
+    char *timeUnit = NULL;
+    double *timeVals = NULL;
+    size_t timeSize = 0;
+    double valDoy1;
+    double valLastDoy;
+    char newCalUnit[MAX_FILENAMESIZE] = "\0";
+    Bool hasFullYear = swTRUE;
+
+    (void) snprintf(
+        newCalUnit, MAX_FILENAMESIZE, "days since %u-01-01 00:00:00", year
+    );
+
+    for (weathVar = 1; hasFullYear && weathVar < numVarsInKey[eSW_InWeather];
+         weathVar++) {
+        if (!SW_netCDFIn->readInVars[eSW_InWeather][weathVar + 1]) {
+            continue;
+        }
+
+        timeName = SW_netCDFIn->inVarInfo[eSW_InWeather][weathVar][INTAXIS];
+
+        SW_NC_open_mode(
+            SW_PathInputs->ncWeatherInFiles[weathVar][fileIndex],
+            NC_NOWRITE,
+            &ncFileID,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto freeMem;
+        }
+
+        SW_NC_get_str_att_val(ncFileID, timeName, "units", &timeUnit, LogInfo);
+        if (LogInfo->stopRun) {
+            goto freeMem;
+        }
+
+        get_temporal_vals(ncFileID, &timeVals, timeName, &timeSize, LogInfo);
+        if (LogInfo->stopRun) {
+            goto freeMem;
+        }
+
+        if (timeSize == 0) {
+            hasFullYear = swFALSE;
+        } else {
+            // NOLINTBEGIN(clang-analyzer-core.NullDereference)
+            // Same first-day convention as calc_temporal_weather_indices()
+            valDoy1 = conv_times(system, timeUnit, newCalUnit) +
+                      ((fmod(timeVals[timeSize - 1], 1.0) == 0.0) ? 0.0 : 0.5);
+            valLastDoy = valDoy1 + (double) (fullYearDays - 1);
+            hasFullYear = (Bool) GE(timeVals[timeSize - 1], valLastDoy);
+            // NOLINTEND(clang-analyzer-core.NullDereference)
+        }
+
+        free(timeVals);
+        timeVals = NULL;
+        nc_close(ncFileID);
+        ncFileID = -1;
+    }
+
+freeMem: {
+    if (!isnull(timeVals)) {
+        free(timeVals);
+    }
+
+    if (!isnull(timeUnit)) {
+        free((void *) timeUnit);
+    }
+
+    if (ncFileID > -1) {
+        nc_close(ncFileID);
+    }
+}
+
+    return (Bool) (hasFullYear && !LogInfo->stopRun);
+}
+
+/**
 @brief Similar to that of the spatial coordinates, the temporal information
 provided in weather input files will not be something that the program can
 understand, so this function will generate indices that we can understand
@@ -5867,6 +5981,8 @@ static void calc_temporal_weather_indices(
     char *fileName;
     double valDoy1 = 0.0;
     double valDoy1Add = 0.0;
+    TimeInt fullYearDays;
+    Bool hasFullYear;
 
     unsigned int numWeathFiles = SW_PathInputs->ncNumWeatherInFiles;
     char **weathInFiles = NULL;
@@ -6017,6 +6133,32 @@ static void calc_temporal_weather_indices(
         SW_PathInputs->numDaysInYear[year - startYr] = num_nc_days_in_year(
             year, lastDoy, lastYear, calIsAllLeap, calIsNoLeap
         );
+
+        /* Read the full last year if the files of all weather variables
+           provide it (days after EndDoy are needed by annual predictors,
+           see fill_weather_blocks() of SW_Control.c);
+           otherwise, read until EndDoy */
+        if (lastYear) {
+            fullYearDays = num_nc_days_in_year(
+                year, lastDoy, swFALSE, calIsAllLeap, calIsNoLeap
+            );
+            hasFullYear = weather_has_full_year(
+                SW_netCDFIn,
+                SW_PathInputs,
+                fileIndex,
+                year,
+                fullYearDays,
+                system,
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                goto freeMem;
+            }
+
+            if (hasFullYear) {
+                SW_PathInputs->numDaysInYear[year - startYr] = fullYearDays;
+            }
+        }
         get_startend_indices(
             SW_PathInputs->ncWeatherStartEndIndices[fileIndex],
             timeVals,
@@ -8949,20 +9091,15 @@ static void calc_const_cache_info(
     SW_RUN *SW_Runs
 ) {
     const TimeInt startSimYr = SW_Domain->startyr;
-    const TimeInt nOutFiles =
-        SW_Domain->SW_ConstInfo.SW_PathOutputs.numOutFiles;
 
     SW_DOMAIN_CONST *SW_ConstInfo = &SW_Domain->SW_ConstInfo;
     SW_RUN *targetRun;
-    size_t(*outTempStarts)[SW_OUTNPERIODS] =
-        SW_Domain->OutDom.netCDFOutput.outTempStart;
 
     TimeInt startDoy = SW_ConstInfo->ModelSim.doy;
     TimeInt restartYear = SW_ConstInfo->ModelSim.year;
     TimeInt startFirstDoy;
     TimeInt startLastDoy;
-    TimeInt currSeason = eSW_Winter;
-    TimeInt seasonIdx;
+    TimeInt currSeason;
     TimeInt currMonth;
 
     TimeInt calc_days_in_month[MAX_MONTHS] = {0};
@@ -8975,12 +9112,6 @@ static void calc_const_cache_info(
     TimeInt startShortIndex;
 
     size_t site;
-    size_t timeSize;
-    size_t currTSize;
-    size_t targetTimeSize;
-    TimeInt file;
-    int pd;
-    int key;
 
     Bool firstDoy;
     Bool adjLongIndex;
@@ -8990,7 +9121,7 @@ static void calc_const_cache_info(
         restartYear,
         startSimYr,
         SW_Domain->endyr,
-        SW_Domain->startstart,
+        SW_Domain->firstSimDoy,
         SW_Domain->endend,
         &startFirstDoy,
         &startLastDoy
@@ -9034,14 +9165,7 @@ static void calc_const_cache_info(
     );
 
     currMonth = doy2month(startDoy, calc_cum_monthdays);
-
-    if (currMonth >= Mar && currMonth <= May) {
-        currSeason = eSW_Spring;
-    } else if (currMonth >= Jun && currMonth <= Aug) {
-        currSeason = eSW_Summer;
-    } else if (currMonth >= Sep && currMonth <= Nov) {
-        currSeason = eSW_Fall;
-    }
+    currSeason = SW_MDL_season_of_month(currMonth);
 
     for (site = 0; site < SW_Domain->nActiveSuidsProc; site++) {
         targetRun = &SW_Runs[site];
@@ -9051,55 +9175,8 @@ static void calc_const_cache_info(
         targetRun->ModelSim->season = currSeason;
     }
 
-    /* Seasonal output starts with the March-May season of the first year;
-       the December-February season is indexed by the year of its December;
-       incomplete January-February season of the first year is not output */
-    seasonIdx = MAX_SEASONS * startYearIdx;
-    if (currSeason != eSW_Winter || currMonth == Dec) {
-        seasonIdx += currSeason;
-    } else if (startYearIdx > 0) {
-        seasonIdx--; // January-February season started in previous December
-    }
-
-    ForEachOutKey(key) {
-        outTempStarts[key][eSW_Day] = SW_Domain->startSimDay - 1;
-        outTempStarts[key][eSW_Week] =
-            SW_NCOUT_calc_weeks(startSimYr, startSimYr + startYearIdx) +
-            doy2week(startDoy);
-        outTempStarts[key][eSW_Month] = (MAX_MONTHS * startYearIdx) + currMonth;
-        outTempStarts[key][eSW_Season] = seasonIdx;
-        outTempStarts[key][eSW_Year] = startYearIdx;
-    }
-
-    // Get the starting file index and simplify the "outTempStarts" values
-    // to be local to said starting file
-    ForEachOutKey(key) {
-        if (!SW_Domain->OutDom.use[key]) {
-            continue;
-        }
-
-        ForEachOutPeriod(pd) {
-            if (SW_Domain->OutDom.netCDFOutput.outPdHasActVar[key][pd]) {
-                file = 0;
-                timeSize = currTSize = SW_Domain->SW_ConstInfo.SW_PathOutputs
-                                           .outTimeSizes[pd][file];
-                targetTimeSize = outTempStarts[key][pd];
-
-                while (file < nOutFiles - 1 && timeSize <= targetTimeSize) {
-                    file++;
-
-                    currTSize = SW_Domain->SW_ConstInfo.SW_PathOutputs
-                                    .outTimeSizes[pd][file];
-
-                    timeSize += currTSize;
-                }
-
-                SW_Domain->OutDom.netCDFOutput.runOutFileIndex[key][pd] = file;
-                outTempStarts[key][pd] =
-                    currTSize - (timeSize - targetTimeSize);
-            }
-        }
-    }
+    // Output time step and file of the first write: see
+    // SW_NCOUT_init_write_positions()
 }
 
 /**
@@ -9108,10 +9185,12 @@ static void calc_const_cache_info(
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
     temporal/spatial information for a set of simulation runs
 @param[in] cacheFileID Identifier of the open cache file
+@param[in] firstVar Index of the first setting in cacheSetVarNames[] to write
+    (all settings from there on are written)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void write_settings_to_cache(
-    SW_DOMAIN *SW_Domain, int cacheFileID, LOG_INFO *LogInfo
+    SW_DOMAIN *SW_Domain, int cacheFileID, int firstVar, LOG_INFO *LogInfo
 ) {
     const char *nullName = NULL;
 
@@ -9125,10 +9204,12 @@ static void write_settings_to_cache(
         SW_Domain->startyr,
         SW_Domain->endyr,
         SW_Domain->startstart,
-        SW_Domain->endend
+        SW_Domain->endend,
+        SW_Domain->firstSimDoy,
+        SW_Domain->SW_SpinUp.lastYear
     };
 
-    for (var = 0; var < nSetCacheVars; var++) {
+    for (var = firstVar; var < nSetCacheVars; var++) {
         SW_NC_get_var_identifier(
             cacheFileID, cacheSetVarNames[var], &varID, LogInfo
         );
@@ -9523,6 +9604,10 @@ void SW_NCIN_get_start_sim_day(
 @param[out] prevEndYr The recorded end year of the previous program run
 @param[out] prevStartDoy The recorded start doy used in the previous program run
 @param[out] prevEndDoy The recorded end doy used in the previous program run
+@param[out] prevFirstSimDoy The recorded first simulated day of the first
+    year used in the previous program run
+@param[out] prevSpinupLastYr The recorded last sampled spin-up year of the
+    previous program run (0 if none)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 void SW_NCIN_get_prev_settings(
@@ -9531,6 +9616,8 @@ void SW_NCIN_get_prev_settings(
     TimeInt *prevEndYr,
     TimeInt *prevStartDoy,
     TimeInt *prevEndDoy,
+    TimeInt *prevFirstSimDoy,
+    TimeInt *prevSpinupLastYr,
     LOG_INFO *LogInfo
 ) {
     const char *nullName = NULL;
@@ -9541,7 +9628,14 @@ void SW_NCIN_get_prev_settings(
     int cacheVarID;
     int var;
 
-    TimeInt *valsToStore[] = {prevStartYr, prevEndYr, prevStartDoy, prevEndDoy};
+    TimeInt *valsToStore[] = {
+        prevStartYr,
+        prevEndYr,
+        prevStartDoy,
+        prevEndDoy,
+        prevFirstSimDoy,
+        prevSpinupLastYr
+    };
 
     SW_NC_open_mode(cacheFileName, NC_NOWRITE, &cacheFileID, LogInfo);
     checkReturn(LogInfo->stopRun);
@@ -12513,7 +12607,7 @@ void SW_NCIN_create_cache_file(
     TimeInt days_in_month[MAX_MONTHS];
     TimeInt cum_days_in_month[MAX_MONTHS];
     TimeInt month = 0;
-    TimeInt doy = SW_Domain->startstart;
+    TimeInt doy = SW_Domain->firstSimDoy;
 
     IntU cacheVersion = CACHE_VERSION;
 
@@ -12790,7 +12884,7 @@ void SW_NCIN_create_cache_file(
         }
     }
 
-    write_settings_to_cache(SW_Domain, cacheFileID, main_LogInfo);
+    write_settings_to_cache(SW_Domain, cacheFileID, 0, main_LogInfo);
 
 closeFile:
     nc_close(cacheFileID);
@@ -12897,6 +12991,14 @@ void SW_NCIN_handle_cache_vals(
 
     SW_NC_open_mode(cacheFileName, NC_WRITE, &cacheFileID, main_LogInfo);
     checkReturn(main_LogInfo->stopRun);
+
+    if (!read) {
+        // Spin-up ran after the cache file was created
+        write_settings_to_cache(
+            SW_Domain, cacheFileID, cacheSetVarSpinupLastYr, main_LogInfo
+        );
+        checkJumpToLabel(main_LogInfo->stopRun, freeMem);
+    }
 
     SW_NC_get_dimlen_from_dimname(
         cacheFileID, cacheDimNames[timeDimIdx], &tempNYears, main_LogInfo
@@ -13276,6 +13378,7 @@ holds basic information about input files and values
 @param[in] nSites Total number of active sites within the process'
 subdomain
 @param[in] n_years Number of years in simulation
+@param[in] startDoy First output day of the first year (StartDoy)
 
 @return Calculated total dynamically-allocated storage used by
 SW_NETCDF_IN
@@ -13284,7 +13387,8 @@ size_t SW_NCIN_calc_dyn_mem(
     SW_NETCDF_IN *netCDFInputs,
     SW_PATH_INPUTS *SW_PathInputs,
     size_t nSites,
-    TimeInt n_years
+    TimeInt n_years,
+    TimeInt startDoy
 ) {
     const IntU nDomCoords = 4;
     const IntU nWeathFiles = SW_PathInputs->ncNumWeatherInFiles;
@@ -13469,6 +13573,13 @@ size_t SW_NCIN_calc_dyn_mem(
                 }
             }
         }
+    }
+
+    /* Temporary copy of one year of weather per site while weather of days
+       before StartDoy is filled from netCDF
+       (see fill_weather_blocks() of SW_Control.c) */
+    if (netCDFInputs->readInVars[eSW_InWeather][0] && startDoy > 1) {
+        totNCInSize += (nSites * sizeof(SW_WEATHER_HIST));
     }
 
     return totNCInSize;

@@ -287,7 +287,7 @@ static void find_active_sites(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     Bool resetProgVals = swFALSE;
     Bool contSimFromPrev =
         (Bool) (SW_Domain->endSimDay >= SW_Domain->startSimDay &&
-                SW_Domain->startSimDay > SW_Domain->startstart);
+                SW_Domain->startSimDay > 1);
     signed char **progVals = &SW_Domain->netCDFInput.progVals;
 
     *progVals = (signed char *) Mem_Malloc(

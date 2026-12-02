@@ -254,6 +254,38 @@ void generateMissingWeather(
     Bool isRelHumidInputOverIce,
     unsigned int method,
     unsigned int optLOCF_nMax,
+    TimeInt simStartYr,
+    TimeInt simEndYr,
+    TimeInt firstOutDoy,
+    TimeInt lastOutDoy,
+    LOG_INFO *LogInfo
+);
+
+Bool SW_WTH_is_day_missing(const SW_WEATHER_HIST *yearWeather, TimeInt doy0);
+
+Bool SW_WTH_any_day_missing(
+    const SW_WEATHER_HIST *yearWeather, TimeInt firstDoy, TimeInt lastDoy
+);
+
+void SW_WTH_copy_days_by_date(
+    SW_WEATHER_HIST *target,
+    TimeInt targetYr,
+    const SW_WEATHER_HIST *source,
+    TimeInt sourceYr,
+    TimeInt firstDoy,
+    TimeInt lastDoy
+);
+
+void SW_WTH_finalize_weather_out_of_order(
+    SW_MARKOV_INPUTS *SW_MarkovIn,
+    SW_WEATHER_INPUTS *SW_WeatherIn,
+    SW_WEATHER_HIST *yearWeather,
+    SW_WEATHER_SIM *SW_WeatherSim,
+    TimeInt year,
+    TimeInt startDoyFirstYear,
+    TimeInt endDoyLastYr,
+    TimeInt startYr,
+    TimeInt endYr,
     LOG_INFO *LogInfo
 );
 

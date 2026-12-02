@@ -591,6 +591,9 @@ for (k0 in seq_len(nTestRuns)) {
         # testRun02 corresponds to "referenceRuns/example-wGen"
         # testRun03 corresponds to "referenceRuns/example-spinup"
         # testRun04 corresponds to "referenceRuns/example-spinup-slowDyn"
+        # testRun05 corresponds to
+        #   "referenceRuns/example-spinup-slowDyn-unlimitedTime"
+        # testRun06 corresponds to "referenceRuns/example-spinup-startDoy100"
         k0rtr <- as.integer(
           sub("testRun-", "", resTestRuns[k0, "TestNameShort"])
         )
@@ -661,6 +664,7 @@ for (k0 in seq_len(nTestRuns)) {
               input = listCompToWeather[[kr]][["input"]],
               output = listCompToWeather[[kr]][["output"]],
               idExampleSite = idSimExampleSite,
+              simStartDoy = listTestRuns[k0, "simStartDoy"],
               tolerance = sqrt(.Machine[["double.eps"]])
             ),
             silent = TRUE

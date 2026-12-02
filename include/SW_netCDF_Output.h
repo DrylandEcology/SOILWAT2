@@ -37,6 +37,8 @@ void SW_NCOUT_handle_packed_arrs(
 
 TimeInt SW_NCOUT_calc_weeks(TimeInt rangeStart, TimeInt rangeEnd);
 
+void SW_NCOUT_init_write_positions(SW_DOMAIN *SW_Domain);
+
 void SW_NCOUT_calc_numTimeDays(
     size_t timeSize,
     OutPeriod pd,
@@ -135,7 +137,7 @@ void SW_NCOUT_create_output_files(
 void SW_NCOUT_create_units_converters(SW_OUT_DOM *OutDom, LOG_INFO *LogInfo);
 
 void SW_NCOUT_write_output(
-    SW_DOMAIN *SW_Domain,
+    SW_OUT_DOM *OutDom,
     double *p_OUT[][SW_OUTNPERIODS],
     unsigned int numFilesPerKey,
     size_t nSites,
@@ -149,7 +151,7 @@ void SW_NCOUT_write_output(
     int **outVarIDs[],
     Bool isSimDomDiscrete,
     Bool forceWriteOut,
-    const Bool endperiod[],
+    const Bool writeit[],
     size_t irow_OUT[][SW_OUTNPERIODS],
     size_t *timeSizes[],
     LOG_INFO *LogInfo

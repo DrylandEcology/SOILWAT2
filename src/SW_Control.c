@@ -579,9 +579,14 @@ static void begin_year_site(SW_RUN *sw, LOG_INFO *siteLog) {
     );
 }
 
-static void begin_day_const(SW_MODEL_SIM *SW_ModelSim, SW_OUT_RUN *OutRun) {
+static void begin_day_const(
+    SW_MODEL_SIM *SW_ModelSim,
+    SW_OUT_RUN *OutRun,
+    TimeInt firstOutYr,
+    TimeInt firstOutDoy
+) {
     SW_MDL_new_day(SW_ModelSim);
-    SW_OUT_new_day(SW_ModelSim, OutRun);
+    SW_OUT_new_day(SW_ModelSim, OutRun, firstOutYr, firstOutDoy);
 }
 
 static void begin_day_site(SW_RUN *sw, LOG_INFO *LogInfo) {
@@ -648,7 +653,7 @@ void SW_CTL_run_single_site(
             year,
             SW_Domain->startyr,
             SW_Domain->endyr,
-            SW_Domain->startstart,
+            SW_Domain->firstSimDoy,
             SW_Domain->endend,
             &firstdoy,
             &lastdoy
@@ -749,6 +754,422 @@ void SW_RUN_deepCopy(
         }
 
         copyMKV(&dest->MarkovIn, &source->MarkovIn);
+    }
+}
+
+/**
+@brief Fill weather of days before StartDoy from a complete year and check
+weather of days after EndDoy
+
+Two blocks of days lie outside the output period:
+  - Block A: days `1 ... StartDoy - 1` of the first year (if StartDoy > 1)
+  - Block B: days `EndDoy + 1 ... 365|366` of the last year
+    (if EndDoy is before December 31)
+
+Annual climate predictors are calculated from the full calendar year
+(see calc_yearly_hist_vals()) and used by
+  - (i) `veg_method = 1` (\ref VEG_METHOD_LONG_EST, vegetation estimated from
+    long-term climate): calcSiteClimate() uses all days of all years,
+    before the simulation starts;
+  - (ii) `veg_method = 2` (\ref VEG_METHOD_DYN_EST, dynamic vegetation) and
+  - (iii) the soil temperature boundary from annual air temperature
+    (`use_soil_temp` and `methodMaxDepthSoilTemperature = 1`):
+    a year uses the predictors of the previous year, the first simulated
+    year its own predictors (see update_veg_yearly()).
+
+A block is needed (per site) as follows:
+  - Block A: if it is simulated, i.e., spin-up continues through it into
+    StartDoy (see SW_DOM_calc_firstSimDoy()), or for (i), (ii), and (iii).
+  - Block B: for (i); for (ii) and (iii) only if the last year is also the
+    first simulated year (StartYear = EndYear; spin-up is then not possible,
+    see SW_DOM_check_time()), otherwise the predictors of the last year are
+    never used. Block B is not needed for `veg_method = 0`
+    (\ref VEG_METHOD_FILE) without (iii).
+
+If any day of a needed block A is missing after imputation
+(see SW_WTH_is_day_missing()), all days of the block are copied by calendar
+date from a complete, finalized year (warning): the last sampled spin-up
+year, otherwise the first complete simulation year. A source year that is not
+yet finalized is finalized as a copy
+(see SW_WTH_finalize_weather_out_of_order()), i.e., the simulated years are
+finalized in order. If any day of a needed block B is missing, the site stops
+with an error. Needed blocks are then checked (see checkYearlyWeather()).
+
+Block B is not filled because a fill would not change results:
+in a single-year simulation, there is no complete year to fill from; for (i),
+the vegetation is estimated from all years before the last year is prepared,
+i.e., before a fill. A possible future option is to fill block B in the same
+way as block A, from the last sampled spin-up year or the last complete
+simulation year (for (i), only if the estimate of (i) is moved after the fill).
+
+@param[in] sw_template Template SW_RUN (holds all years of weather if
+    weather is not read from netCDF in nc mode)
+@param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[in,out] SW_Runs A list of SW_RUN instances of size "nActiveSites"
+@param[in,out] siteLogs A list of LOG_INFO instances of size "nActiveSites"
+@param[in] tempVals An allocated space to store temporary input values
+@param[out] main_LogInfo Holds information on warnings and errors
+*/
+static void fill_weather_blocks(
+    SW_RUN *sw_template,
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *SW_Runs,
+    LOG_INFO *siteLogs,
+    const double *tempVals,
+    LOG_INFO *main_LogInfo
+) {
+    const size_t nActiveSites = SW_Domain->nActiveSuidsProc;
+    const TimeInt year = SW_Domain->SW_ConstInfo.ModelSim.year;
+    const TimeInt inputYearIdx = SW_Domain->SW_ConstInfo.ModelSim.inputYearIdx;
+    const TimeInt lastCalDoy = Time_get_lastdoy_y(year);
+    const Bool hasBlockA =
+        (Bool) (year == SW_Domain->startyr && SW_Domain->startstart > 1);
+    const Bool hasBlockB =
+        (Bool) (year == SW_Domain->endyr && SW_Domain->endend < lastCalDoy);
+    const Bool bridge = (Bool) (SW_Domain->firstSimDoy < SW_Domain->startstart);
+    /* The last year is the first simulated year (spin-up requires a complete
+       year, see SW_DOM_check_time()) */
+    const Bool lastIsFirstYr = (Bool) (SW_Domain->startyr == SW_Domain->endyr);
+
+#if defined(SWNETCDF)
+    const Bool readWeather =
+        SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
+    const Bool readConstInfo = swFALSE;
+    const SW_WEATHER_INPUTS *weathIn = &SW_Domain->SW_ConstInfo.WeatherIn;
+    /* Site-specific monthly climate values exist only if read from nc */
+    const Bool setSiteClimate =
+        (Bool) (SW_Domain->netCDFInput.readInVars[eSW_InClimate][0] &&
+                (weathIn->use_cloudCoverMonthly ||
+                 weathIn->use_humidityMonthly || weathIn->use_windSpeedMonthly)
+        );
+    SW_SOIL_RUN_INPUTS *nullSoils = NULL;
+    SW_WEATHER_HIST *savedTargets = NULL;
+    TimeInt savedYearIdx;
+    IntU savedWeathFileIndex;
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+#if defined(SWMPI)
+    const int numReduceElem = 1;
+#endif
+#else
+    (void) tempVals;
+    (void) sw_template;
+#endif
+
+    TimeInt blockFirst[2];
+    TimeInt blockLast[2];
+    TimeInt firstCompleteYr;
+    TimeInt lastCompleteYr;
+    TimeInt nComplete;
+    TimeInt sourceYear;
+    int block;
+    size_t site;
+    Bool climateAllYrs;
+    Bool predictors;
+    Bool missingDays;
+    Bool needs[2];
+    Bool *needed = NULL;
+    Bool *fills = NULL;
+    int anyFill = 0;
+    int anyFillAll = 0;
+    SW_WEATHER_HIST *target;
+    SW_WEATHER_HIST sourceWeather;
+    const SW_WEATHER_HIST *source;
+
+    if (!hasBlockA && !hasBlockB) {
+        return;
+    }
+
+    blockFirst[0] = 1;
+    blockLast[0] = SW_Domain->startstart - 1;
+    blockFirst[1] = SW_Domain->endend + 1;
+    blockLast[1] = lastCalDoy;
+
+    nComplete = Time_get_complete_years(
+        SW_Domain->startyr,
+        SW_Domain->endyr,
+        SW_Domain->startstart,
+        SW_Domain->endend,
+        &firstCompleteYr,
+        &lastCompleteYr
+    );
+    // Use the last spin-up year only if it is a complete simulation year
+    sourceYear =
+        (nComplete > 0 && SW_Domain->SW_SpinUp.lastYear >= firstCompleteYr &&
+         SW_Domain->SW_SpinUp.lastYear <= lastCompleteYr) ?
+            SW_Domain->SW_SpinUp.lastYear :
+            firstCompleteYr;
+
+    // Which sites need a block (two flags per site) and fill block A
+    needed = (Bool *) Mem_Malloc(
+        sizeof(Bool) * 2 * nActiveSites, "fill_weather_blocks", main_LogInfo
+    );
+    if (!main_LogInfo->stopRun) {
+        fills = (Bool *) Mem_Malloc(
+            sizeof(Bool) * nActiveSites, "fill_weather_blocks", main_LogInfo
+        );
+    }
+    // All processes stop if one failed (before any collective call)
+    checkJumpToLabel(main_LogInfo->stopRun, freeMem);
+
+    for (site = 0; site < nActiveSites; site++) {
+        target = &SW_Runs[site].RunIn.weathRunAllHist[inputYearIdx];
+        climateAllYrs =
+            (Bool) (SW_Runs[site].VegProdIn->veg_method == VEG_METHOD_LONG_EST);
+        predictors =
+            (Bool) (climateAllYrs ||
+                    SW_Runs[site].VegProdIn->veg_method == VEG_METHOD_DYN_EST ||
+                    (SW_Runs[site].SiteIn->use_soil_temp &&
+                     SW_Runs[site].SiteIn->methodMaxDepthSoilTemperature == 1));
+        needs[0] = (Bool) (hasBlockA && (bridge || predictors));
+        needs[1] = (Bool) (hasBlockB &&
+                           (climateAllYrs || (predictors && lastIsFirstYr)));
+        // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
+        fills[site] = swFALSE;
+
+        for (block = 0; block < 2; block++) {
+            needed[(2 * site) + block] =
+                (Bool) (!siteLogs[site].stopRun && needs[block]);
+            // Scan for missing days only if the block is needed
+            missingDays =
+                (Bool) (needed[(2 * site) + block] &&
+                        SW_WTH_any_day_missing(
+                            target, blockFirst[block], blockLast[block]
+                        ));
+
+            if (missingDays && block == 1) {
+                LogError(
+                    &siteLogs[site],
+                    LOGERROR,
+                    "Weather of days %u-%u of year %u (after EndDoy) is "
+                    "missing; it is needed for annual climate predictors "
+                    "and is not filled.",
+                    blockFirst[block],
+                    blockLast[block],
+                    year
+                );
+            } else if (missingDays && nComplete == 0) {
+                LogError(
+                    &siteLogs[site],
+                    LOGERROR,
+                    "Weather of days %u-%u of year %u is missing and "
+                    "there is no complete simulation year to fill them.",
+                    blockFirst[block],
+                    blockLast[block],
+                    year
+                );
+            } else if (missingDays) {
+#if defined(STEPWAT)
+                // STEPWAT2 holds weather of the current year only
+                LogError(
+                    &siteLogs[site],
+                    LOGERROR,
+                    "Weather of days %u-%u of year %u is missing "
+                    "(filling from another year is not supported).",
+                    blockFirst[block],
+                    blockLast[block],
+                    year
+                );
+#else
+                fills[site] = swTRUE;
+#endif
+            }
+        }
+
+        anyFill = (anyFill || fills[site]);
+    }
+
+#if defined(SWMPI)
+    SW_MPI_Allreduce(
+        &anyFill, &anyFillAll, numReduceElem, MPI_INT, MPI_MAX, MPI_COMM_WORLD
+    );
+#else
+    anyFillAll = anyFill;
+#endif
+
+    if (anyFillAll) {
+#if defined(SWNETCDF)
+        if (readWeather) {
+            /* Read the source year for all sites (collective read), keep the
+               current year aside */
+            savedTargets = (SW_WEATHER_HIST *) Mem_Malloc(
+                sizeof(SW_WEATHER_HIST) * nActiveSites,
+                "fill_weather_blocks",
+                main_LogInfo
+            );
+            checkJumpToLabel(main_LogInfo->stopRun, freeMem);
+
+            for (site = 0; site < nActiveSites; site++) {
+                savedTargets[site] = SW_Runs[site].RunIn.weathRunAllHist[0];
+            }
+
+            savedYearIdx = SW_Domain->SW_ConstInfo.ModelSim.yearIdx;
+            savedWeathFileIndex = SW_Domain->SW_PathInputs.weathStartFileIndex;
+            SW_Domain->SW_ConstInfo.ModelSim.year = sourceYear;
+            SW_Domain->SW_ConstInfo.ModelSim.yearIdx =
+                sourceYear - SW_Domain->startyr;
+            SW_Domain->SW_PathInputs.weathStartFileIndex = 0;
+            Time_new_year(
+                sourceYear,
+                SW_Domain->SW_ConstInfo.ModelSim.days_in_month,
+                SW_Domain->SW_ConstInfo.ModelSim.cum_monthdays
+            );
+
+            /* Weather files are re-opened only if the file index changes;
+               close them so that the files of the source year are opened
+               (and, below, again those of the current year) */
+            SW_NCIN_close_in_files(SW_Domain->SW_PathInputs.openInWeathFileID);
+
+            SW_NCIN_read_inputs(
+                SW_Runs,
+                SW_Domain,
+                readConstInfo,
+                (double *) tempVals,
+                nActiveSites,
+                nullSoils,
+                siteLogs,
+                main_LogInfo
+            );
+
+            SW_NCIN_close_in_files(SW_Domain->SW_PathInputs.openInWeathFileID);
+
+            SW_Domain->SW_ConstInfo.ModelSim.year = year;
+            SW_Domain->SW_ConstInfo.ModelSim.yearIdx = savedYearIdx;
+            SW_Domain->SW_PathInputs.weathStartFileIndex = savedWeathFileIndex;
+            Time_new_year(
+                year,
+                SW_Domain->SW_ConstInfo.ModelSim.days_in_month,
+                SW_Domain->SW_ConstInfo.ModelSim.cum_monthdays
+            );
+            checkJumpToLabel(main_LogInfo->stopRun, freeMem);
+        }
+#endif
+
+        for (site = 0; site < nActiveSites; site++) {
+            if (!fills[site] || siteLogs[site].stopRun) {
+                continue;
+            }
+
+            target = &SW_Runs[site].RunIn.weathRunAllHist[inputYearIdx];
+
+#if defined(SWNETCDF)
+            if (readWeather) {
+                sourceWeather = SW_Runs[site].RunIn.weathRunAllHist[0];
+                target = &savedTargets[site];
+            } else {
+                // Template holds all years as read (weather not from nc)
+                sourceWeather =
+                    sw_template->RunIn
+                        .weathRunAllHist[sourceYear - SW_Domain->startyr];
+
+                /* Replace the template's monthly climate values with the
+                   site's values (as for the current year) */
+                if (setSiteClimate) {
+                    Time_init_model(days_in_month);
+                    Time_new_year(sourceYear, days_in_month, cum_monthdays);
+                    SW_WTH_setWeathUsingClimate(
+                        &sourceWeather,
+                        sourceYear,
+                        weathIn->use_cloudCoverMonthly,
+                        weathIn->use_humidityMonthly,
+                        weathIn->use_windSpeedMonthly,
+                        cum_monthdays,
+                        days_in_month,
+                        SW_Runs[site].RunIn.SkyRunIn.cloudcov,
+                        SW_Runs[site].RunIn.SkyRunIn.windspeed,
+                        SW_Runs[site].RunIn.SkyRunIn.r_humidity
+                    );
+                }
+            }
+            sourceWeather.finalized = swFALSE;
+#else
+            sourceWeather =
+                SW_Runs[site]
+                    .RunIn.weathRunAllHist[sourceYear - SW_Domain->startyr];
+#endif
+
+            // Finalize a copy (the source year itself is finalized in order)
+            if (!sourceWeather.finalized) {
+                SW_WTH_finalize_weather_out_of_order(
+                    &SW_Runs[site].MarkovIn,
+                    SW_Runs[site].WeatherIn,
+                    &sourceWeather,
+                    &SW_Runs[site].WeatherSim,
+                    sourceYear,
+                    SW_Domain->startstart,
+                    SW_Domain->endend,
+                    SW_Domain->startyr,
+                    SW_Domain->endyr,
+                    &siteLogs[site]
+                );
+            }
+            source = &sourceWeather;
+
+            if (siteLogs[site].stopRun) {
+                continue;
+            }
+
+            SW_WTH_copy_days_by_date(
+                target, year, source, sourceYear, blockFirst[0], blockLast[0]
+            );
+
+            LogError(
+                &siteLogs[site],
+                LOGWARN,
+                "Weather of days %u-%u of year %u (outside the output "
+                "period) has missing values; filled with the same calendar "
+                "dates of year %u (imputed values may differ from those "
+                "used when year %u is simulated).",
+                blockFirst[0],
+                blockLast[0],
+                year,
+                sourceYear,
+                sourceYear
+            );
+        }
+
+#if defined(SWNETCDF)
+        if (readWeather) {
+            for (site = 0; site < nActiveSites; site++) {
+                SW_Runs[site].RunIn.weathRunAllHist[0] = savedTargets[site];
+            }
+            free(savedTargets);
+            savedTargets = NULL;
+        }
+#endif
+    }
+
+    // Check needed blocks (output days are checked when finalized)
+    for (site = 0; site < nActiveSites; site++) {
+        for (block = 0; block < 2; block++) {
+            if (siteLogs[site].stopRun || !needed[(2 * site) + block]) {
+                continue;
+            }
+            checkYearlyWeather(
+                &SW_Runs[site].RunIn.weathRunAllHist[inputYearIdx],
+                blockFirst[block],
+                blockLast[block],
+                year,
+                year,
+                year,
+                1,
+                &siteLogs[site]
+            );
+        }
+    }
+
+freeMem:
+#if defined(SWNETCDF)
+    if (!isnull(savedTargets)) {
+        free(savedTargets);
+    }
+#endif
+    if (!isnull(needed)) {
+        free(needed);
+    }
+    if (!isnull(fills)) {
+        free(fills);
     }
 }
 
@@ -904,8 +1325,10 @@ static void prepare_next_day(
             );
 #endif
 
-            if (!siteLogs[site].stopRun) {
-                // finalize daily weather
+            // finalize daily weather once per year (as read), i.e.,
+            // not again if spin-up or an earlier run already did
+            if (!siteLogs[site].stopRun &&
+                !SW_Runs[site].RunIn.weathRunAllHist[inputYearIdx].finalized) {
                 SW_WTH_finalize_yearly_weather(
                     &SW_Runs[site].MarkovIn,
                     SW_Runs[site].WeatherIn,
@@ -923,10 +1346,22 @@ static void prepare_next_day(
                     &siteLogs[site]
                 );
             }
+        }
 
-            // Initialize VPD since it has to have the first year of weather
-            // (assuming the simulation just started)
-            if (initVPD) {
+        // Weather of days outside the output period (first and last year)
+        fill_weather_blocks(
+            sw_template, SW_Domain, SW_Runs, siteLogs, tempVals, main_LogInfo
+        );
+#if defined(SWNETCDF)
+        checkJumpToLabel(main_LogInfo->stopRun, handleLogs);
+#else
+        checkReturn(main_LogInfo->stopRun);
+#endif
+
+        // Initialize VPD since it has to have the first year of weather
+        // (assuming the simulation just started), including filled days
+        if (initVPD) {
+            for (site = 0; site < nActiveSites; site++) {
                 SW_VPD_init_run_calc(&SW_Runs[site], &siteLogs[site]);
             }
         }
@@ -934,7 +1369,10 @@ static void prepare_next_day(
     fatalError = swFALSE;
 
     begin_day_const(
-        &SW_Domain->SW_ConstInfo.ModelSim, &SW_Domain->SW_ConstInfo.OutRun
+        &SW_Domain->SW_ConstInfo.ModelSim,
+        &SW_Domain->SW_ConstInfo.OutRun,
+        SW_Domain->startyr,
+        SW_Domain->startstart
     );
 
 #if defined(SWNETCDF)
@@ -983,7 +1421,7 @@ static void finalize_sites_day(
     const TimeInt *doy = &SW_Domain->SW_ConstInfo.ModelSim.doy;
     const TimeInt lastDoy = SW_Domain->SW_ConstInfo.ModelSim.lastdoy;
 
-#if defined(SW_OUTARRAY)
+#if defined(SWNETCDF)
     const Bool inSpinup = SW_Domain->SW_ConstInfo.ModelSim.inSpinup;
 
     SW_OUT_DOM *OutDom = &SW_Domain->OutDom;
@@ -1019,7 +1457,7 @@ static void finalize_sites_day(
 
         set_walltime(&tsr, &ok_tsr);
         SW_NCOUT_write_output(
-            SW_Domain,
+            &SW_Domain->OutDom,
             sw_template->OutRun->p_OUT,
             sw_template->SW_PathOutputs->numOutFiles,
             SW_Domain->nSitesInSubDom,
@@ -1033,7 +1471,7 @@ static void finalize_sites_day(
             sw_template->SW_PathOutputs->ncOutVarIDs,
             SW_Domain->isSimDomDiscrete,
             forceWriteOut,
-            SW_Domain->SW_ConstInfo.ModelSim.endperiod,
+            SW_Domain->SW_ConstInfo.OutRun.writeit,
             SW_Domain->SW_ConstInfo.OutRun.irow_OUT,
             sw_template->SW_PathOutputs->outTimeSizes,
             main_LogInfo
@@ -1054,21 +1492,18 @@ static void finalize_sites_day(
 
     SW_Domain->SW_ConstInfo.ModelSim.doy++;
 
-#if defined(SW_OUTARRAY)
+#if defined(SWNETCDF)
+    /* Increment row counts of the nc output buffers
+       (other array-based output: rows are aligned to the calendar and set
+       by SW_OUT_new_day()) */
     if (!inSpinup) {
-        // increment row counts
         ForEachOutKey(outKey) {
             ForEachOutPeriod(p) {
-                if (OutDom->use_OutPeriod[p] && OutRun->writeit[p]) {
-#if defined(SWNETCDF)
-                    if (OutDom->netCDFOutput.outPdHasActVar[outKey][p]) {
-                        OutRun->irow_OUT[outKey][p] =
-                            (OutRun->irow_OUT[outKey][p] + 1) %
-                            OutDom->nrow_OUT[outKey][p];
-                    }
-#else
-                    OutRun->irow_OUT[outKey][p]++;
-#endif
+                if (OutDom->use_OutPeriod[p] && OutRun->writeit[p] &&
+                    OutDom->netCDFOutput.outPdHasActVar[outKey][p]) {
+                    OutRun->irow_OUT[outKey][p] =
+                        (OutRun->irow_OUT[outKey][p] + 1) %
+                        OutDom->nrow_OUT[outKey][p];
                 }
             }
         }
@@ -1355,7 +1790,7 @@ void SW_CTL_RunSimSet(
     const Bool inSpinup = swFALSE;
     const Bool setComp = swTRUE;
     Bool startupPrint;
-    Bool freshRun = (Bool) (SW_Domain->startSimDay == SW_Domain->startstart);
+    Bool freshRun = (Bool) (SW_Domain->startSimDay == 1);
     Bool readFromCacheFile = FileExists(cacheFileName);
     Bool fullFinalYear = swFALSE;
     Bool cacheAtEnd = swFALSE;
@@ -1433,6 +1868,9 @@ void SW_CTL_RunSimSet(
         );
         checkJumpToLabel(main_LogInfo->stopRun, freeMem);
     }
+
+    // First output time step and file (fresh or continued simulation)
+    SW_NCOUT_init_write_positions(SW_Domain);
     failBeforeSim = swFALSE;
 #endif
 
@@ -2010,7 +2448,10 @@ void SW_CTL_run_spinup(
     TimeInt yr;
     TimeInt duration = SW_Domain->SW_ConstInfo.ModelIn.SW_SpinUp.duration;
     TimeInt scope = SW_Domain->SW_ConstInfo.ModelIn.SW_SpinUp.scope;
-    TimeInt finalyr = SW_Domain->SW_ConstInfo.ModelIn.startyr + scope - 1;
+    TimeInt firstyr;
+    TimeInt lastCompleteYr;
+    TimeInt finalyr;
+    TimeInt nComplete;
     TimeInt *years;
     TimeInt startDay = 1;
     TimeInt endDay = 0;
@@ -2018,6 +2459,29 @@ void SW_CTL_run_spinup(
 #if defined(SWNETCDF)
     IntU prevWeathStartIndex = SW_Domain->SW_PathInputs.weathStartFileIndex;
 #endif
+    /* Spin-up samples from the first `scope` complete simulation years
+       (a partial first or last year is not complete; see
+       SW_DOM_check_time()) */
+    nComplete = Time_get_complete_years(
+        SW_Domain->SW_ConstInfo.ModelIn.startyr,
+        SW_Domain->SW_ConstInfo.ModelIn.endyr,
+        SW_Domain->SW_ConstInfo.ModelIn.startstart,
+        SW_Domain->SW_ConstInfo.ModelIn.endend,
+        &firstyr,
+        &lastCompleteYr
+    );
+    if (nComplete < scope) {
+        LogError(
+            main_LogInfo,
+            LOGERROR,
+            "Spin-up scope (%u) exceeds the number of complete simulation "
+            "years.",
+            scope
+        );
+        return; // Exit function prematurely due to error
+    }
+    finalyr = firstyr + scope - 1;
+
     years = (TimeInt *) Mem_Malloc(
         sizeof(TimeInt) * duration, "SW_CTL_run_spinup", main_LogInfo
     );
@@ -2034,7 +2498,7 @@ void SW_CTL_run_spinup(
             mode,
             duration,
             scope,
-            SW_Domain->SW_ConstInfo.ModelIn.startyr,
+            firstyr,
             finalyr
         );
     }
@@ -2060,7 +2524,7 @@ void SW_CTL_run_spinup(
         // initialize structured array
         if (duration <= scope) {
             // 1:m
-            yr = SW_Domain->SW_ConstInfo.ModelIn.startyr;
+            yr = firstyr;
             for (i = 0; i < duration; i++) {
                 years[i] = yr + i;
             }
@@ -2068,7 +2532,7 @@ void SW_CTL_run_spinup(
             // { {1:n}_(m//n), 1:(m%n) }
             quotient = duration / scope;
             remainder = duration % scope;
-            yr = SW_Domain->SW_ConstInfo.ModelIn.startyr;
+            yr = firstyr;
             for (i = 0; i < quotient * scope; i++) {
                 years[i] = yr + (i % scope);
             }
@@ -2083,7 +2547,7 @@ void SW_CTL_run_spinup(
         // initialize random array
         for (i = 0; i < duration; i++) {
             yr = (TimeInt) RandUniIntRange(
-                SW_Domain->SW_ConstInfo.ModelIn.startyr,
+                firstyr,
                 finalyr,
                 &SW_Domain->SW_ConstInfo.ModelIn.SW_SpinUp.spinup_rng
             );
@@ -2144,6 +2608,20 @@ void SW_CTL_run_spinup(
         if (main_LogInfo->stopRun) {
             goto reSet; // Exit function prematurely due to error
         }
+    }
+
+    // Last sampled year: source of weather for days outside the output
+    // period (see fill_weather_blocks())
+    if (duration > 0) {
+        SW_Domain->SW_SpinUp.lastYear = years[duration - 1];
+        // Keep the template's copy (SW_ConstInfo.ModelIn) equal to
+        // SW_Domain->SW_SpinUp; currently, nothing reads it. A resumed run
+        // skips the spin-up, but the copy is still correct:
+        // SW_DOM_SimSet() restores SW_Domain->SW_SpinUp.lastYear from the
+        // cache, then SW_MDL_get_ModelRun() copies SW_Domain->SW_SpinUp
+        // into the template
+        SW_Domain->SW_ConstInfo.ModelIn.SW_SpinUp.lastYear =
+            years[duration - 1];
     }
 
 reSet: {

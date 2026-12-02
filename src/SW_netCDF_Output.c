@@ -8,6 +8,7 @@
 #include "include/SW_datastructs.h"     // for LOG_INFO, eSW_Estab, SW_NETC...
 #include "include/SW_Defines.h"         // for MAX_FILENAMESIZE, OutPeriod
 #include "include/SW_Files.h"           // for eNCInAtt, eNCOutVars
+#include "include/SW_Model.h"           // for SW_MDL_season_of_month
 #include "include/SW_netCDF_General.h"  // for SW_NC_write_vals, SW_NC_crea...
 #include "include/SW_Output.h"          // for ForEachOutKey, SW_ESTAB, pd2...
 #include "include/SW_Output_outarray.h" // for iOUTnc
@@ -1967,6 +1968,173 @@ TimeInt SW_NCOUT_calc_weeks(TimeInt rangeStart, TimeInt rangeEnd) {
 }
 
 /**
+@brief Index of the first output time step at or after the current day
+
+Time steps are counted from the start of the time axis of the first output
+file: 1 January of the first simulation year for days, weeks, months, and
+years; the March-May season of the first year for seasons.
+The first time step is the one of the period that contains the later of the
+current day and the first output day; if that period started before the
+first output day (incomplete period), the next period is the first one
+(see SW_MDL_is_output_period()).
+
+@param[in] pd Output period
+@param[in] startYr First year of the simulation
+@param[in] firstOutDoy First output day of the first year (StartDoy)
+@param[in] year Calendar year of the current day
+@param[in] doy Current day of the year (base1)
+
+@return Index of the first time step to be written (base0)
+*/
+static TimeInt calc_first_out_timestep(
+    OutPeriod pd,
+    TimeInt startYr,
+    TimeInt firstOutDoy,
+    TimeInt year,
+    TimeInt doy
+) {
+    const TimeInt nMonthsPerSeason = 3;
+
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    TimeInt month;
+    TimeInt season;
+    TimeInt yearIdx;
+    TimeInt periodStart;
+    int index = 0;
+    Bool incomplete;
+
+    // Later of current day and first output day
+    if (year == startYr && doy < firstOutDoy) {
+        doy = firstOutDoy;
+    }
+    yearIdx = year - startYr;
+
+    Time_init_model(days_in_month);
+    Time_new_year(year, days_in_month, cum_monthdays);
+    month = doy2month(doy, cum_monthdays);
+
+    switch (pd) {
+    case eSW_Day:
+        index = (int) (doy - 1);
+        if (yearIdx > 0) {
+            index += (int) Time_years_to_days(
+                startYr, year - 1, 1, Time_get_lastdoy_y(year - 1)
+            );
+        }
+        incomplete = swFALSE;
+        break;
+
+    case eSW_Week:
+        index = (int) (SW_NCOUT_calc_weeks(startYr, year) + doy2week(doy));
+        periodStart = (doy2week(doy) * WKDAYS) + 1;
+        incomplete = (Bool) (yearIdx == 0 && periodStart < firstOutDoy);
+        break;
+
+    case eSW_Month:
+        index = (int) ((MAX_MONTHS * yearIdx) + month);
+        periodStart = (month == Jan) ? 1 : cum_monthdays[month - 1] + 1;
+        incomplete = (Bool) (yearIdx == 0 && periodStart < firstOutDoy);
+        break;
+
+    case eSW_Season:
+        // December-February is indexed by the year of its December;
+        // index 0 is March-May of the first year
+        season = SW_MDL_season_of_month(month);
+        index = (int) ((MAX_SEASONS * yearIdx) + season);
+        if (month <= Feb) {
+            index -= MAX_SEASONS; // season started in the previous year
+            incomplete = (Bool) (yearIdx <= 1);
+            if (yearIdx == 1) {
+                // December of the first year: incomplete if before first day
+                incomplete =
+                    (Bool) (Time_get_lastdoy_y(startYr) - 30 < firstOutDoy);
+            }
+        } else {
+            // first month of the season: Mar, Jun, Sep, or Dec
+            periodStart =
+                cum_monthdays[month - ((month - Mar) % nMonthsPerSeason) - 1] +
+                1;
+            incomplete = (Bool) (yearIdx == 0 && periodStart < firstOutDoy);
+        }
+        break;
+
+    default: // eSW_Year
+        index = (int) yearIdx;
+        incomplete = (Bool) (yearIdx == 0 && firstOutDoy > 1);
+        break;
+    }
+
+    return (TimeInt) (index + (incomplete ? 1 : 0));
+}
+
+/**
+@brief Set the time step and file of the first write of each output key
+and period, for a fresh or a continued (resumed) simulation
+
+Uses the current simulation day (\ref SW_MODEL_SIM.year, \ref
+SW_MODEL_SIM.doy). Only complete periods are output; on a resume within a
+period, the accumulators of that period are restored from the cache, i.e.,
+the current period is written if it started on or after the first output day.
+
+@param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+*/
+void SW_NCOUT_init_write_positions(SW_DOMAIN *SW_Domain) {
+    const TimeInt nOutFiles =
+        SW_Domain->SW_ConstInfo.SW_PathOutputs.numOutFiles;
+    SW_NETCDF_OUT *netCDFOutput = &SW_Domain->OutDom.netCDFOutput;
+    size_t *const *outTimeSizes =
+        SW_Domain->SW_ConstInfo.SW_PathOutputs.outTimeSizes;
+
+    int key;
+    OutPeriod pd;
+    TimeInt file;
+    size_t timeSize;
+    size_t currTSize;
+    size_t targetTimeSize;
+
+    ForEachOutKey(key) {
+        ForEachOutPeriod(pd) {
+            netCDFOutput->runOutFileIndex[key][pd] = 0;
+            netCDFOutput->outTempStart[key][pd] = 0;
+
+            if (!SW_Domain->OutDom.use[key] ||
+                !netCDFOutput->outPdHasActVar[key][pd]) {
+                continue;
+            }
+
+            targetTimeSize = calc_first_out_timestep(
+                pd,
+                SW_Domain->startyr,
+                SW_Domain->startstart,
+                SW_Domain->SW_ConstInfo.ModelSim.year,
+                SW_Domain->SW_ConstInfo.ModelSim.doy
+            );
+
+            // File that contains the time step and position within that file
+            file = 0;
+            timeSize = currTSize = outTimeSizes[pd][file];
+            while (file < nOutFiles - 1 && timeSize <= targetTimeSize) {
+                file++;
+                currTSize = outTimeSizes[pd][file];
+                timeSize += currTSize;
+            }
+
+            if (timeSize <= targetTimeSize) {
+                // No time step left to write (e.g., no complete year):
+                // index past the last file, see get_num_out_files()
+                netCDFOutput->runOutFileIndex[key][pd] = nOutFiles;
+            } else {
+                netCDFOutput->runOutFileIndex[key][pd] = file;
+                netCDFOutput->outTempStart[key][pd] =
+                    currTSize - (timeSize - targetTimeSize);
+            }
+        }
+    }
+}
+
+/**
 @brief Calculate the number of days within a given time size
 
 Time steps of the seasonal period start with spring, i.e., on March 1;
@@ -2113,8 +2281,9 @@ For example, a simulation with 300 as the last day of year produces a
 monthly output that does not contain November (incomplete) and December
 in the last year.
 
-This function ignores a delayed simulation start
-(after January 1 of the first year) unless only one year is simulated.
+Time axes start on January 1 of the first year (seasons: March 1) also with
+a delayed simulation start; time steps before the first output day hold fill
+values (see SW_NCOUT_init_write_positions()).
 
 No output file is created for a time size of 0.
 
@@ -2164,21 +2333,15 @@ unsigned int SW_NCOUT_calc_timeSize(
     if (pd == eSW_Day) {
         singleYr = (Bool) (SW_Domain->startyr == endYr && rangeStart == endYr);
 
-        // A delayed start is only accounted for if one year is simulated;
-        // the last year is trimmed to the simulated days if requested
-        // (or if one year is simulated)
+        // The last year is trimmed to the simulated days if requested
         lastYr = (trimTime && (singleYr || rangeEnd - 1 > endYr)) ?
                      endYr :
                      rangeEnd - 1;
         lastDoy = (lastYr == endYr && trimTime) ? SW_Domain->endend :
                                                   Time_get_lastdoy_y(lastYr);
 
-        timeSize = Time_years_to_days(
-            rangeStart,
-            lastYr,
-            (trimTime && singleYr) ? SW_Domain->startstart : 1,
-            lastDoy
-        );
+        // The time axis starts on 1 January (also with a delayed start)
+        timeSize = Time_years_to_days(rangeStart, lastYr, 1, lastDoy);
     } else if (rangeEnd - 1 == endYr && trimTime) {
         if (pd == eSW_Season) {
             nUnusedSeasons++;
@@ -3872,8 +4035,8 @@ void SW_NCOUT_create_units_converters(SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
 @brief Write values to output variables in previously-created
 output netCDF files
 
-@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
-    temporal/spatial information for a set of simulation runs
+@param[in] OutDom Struct of type SW_OUT_DOM that holds output
+    information that do not change throughout simulation runs
 @param[in] p_OUT Array of accumulated output values throughout
     simulation years
 @param[in] numFilesPerKey Number of output netCDFs each output key will
@@ -3903,15 +4066,16 @@ variables of type int
     to write out for any active key/output period; this is true if
     a fatal error occurred or a signal was received by the process to stop,
     i.e., anytime the program stops prematurely
-@param[in] endperiod Array of size SW_OUTNPERIODS specifying if an output
-period is ready to be written out
+@param[in] writeit Array of size SW_OUTNPERIODS specifying if output of a
+period is written today (the period ended and it is output, see
+SW_OUT_new_day())
 @param[in] irow_OUT Current time step
 @param[in] timeSizes An array of size two to hold the time sizes for every
     output file for a specific output period
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_NCOUT_write_output(
-    SW_DOMAIN *SW_Domain,
+    SW_OUT_DOM *OutDom,
     double *p_OUT[][SW_OUTNPERIODS],
     unsigned int numFilesPerKey,
     size_t nSites,
@@ -3925,16 +4089,12 @@ void SW_NCOUT_write_output(
     int **outVarIDs[],
     Bool isSimDomDiscrete,
     Bool forceWriteOut,
-    const Bool endperiod[],
+    const Bool writeit[],
     size_t irow_OUT[][SW_OUTNPERIODS],
     size_t *timeSizes[],
     LOG_INFO *LogInfo
 ) {
-    SW_OUT_DOM *OutDom = &SW_Domain->OutDom;
-
     const size_t startSiteIndex = 0;
-    const Bool trimOutTime = OutDom->netCDFOutput.trimOutToSimTime;
-    const Bool singleYrRun = (Bool) (SW_Domain->endyr == SW_Domain->startyr);
 
     int key;
     OutPeriod pd;
@@ -3978,7 +4138,7 @@ void SW_NCOUT_write_output(
 #endif
 
     ForEachOutPeriod(pd) {
-        if (!endperiod[pd] && !forceWriteOut) {
+        if (!writeit[pd] && !forceWriteOut) {
             continue; // Skip period iteration
         }
 
@@ -4174,14 +4334,6 @@ void SW_NCOUT_write_output(
                             } else {
                                 writePtr = (void *) tempIntVals;
                             }
-                        }
-                    }
-
-                    if (!trimOutTime && singleYrRun) {
-                        start[0] = SW_Domain->startstart - 1;
-
-                        if (count[0] + start[0] > timeSizes[pd][fileNum]) {
-                            count[0] = timeSizes[pd][fileNum] - start[0] + 1;
                         }
                     }
 

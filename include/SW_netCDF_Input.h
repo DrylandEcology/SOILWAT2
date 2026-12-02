@@ -121,6 +121,8 @@ void SW_NCIN_get_prev_settings(
     TimeInt *prevEndYr,
     TimeInt *prevStartDoy,
     TimeInt *prevEndDoy,
+    TimeInt *prevFirstSimDoy,
+    TimeInt *prevSpinupLastYr,
     LOG_INFO *LogInfo
 );
 
@@ -300,7 +302,8 @@ size_t SW_NCIN_calc_dyn_mem(
     SW_NETCDF_IN *netCDFInputs,
     SW_PATH_INPUTS *SW_PathInputs,
     size_t nSites,
-    TimeInt n_years
+    TimeInt n_years,
+    TimeInt startDoy
 );
 
 #ifdef __cplusplus

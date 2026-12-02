@@ -667,6 +667,15 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     value = listTestRuns[k0, "simEndYear"]
   )
 
+  #--- First day of output in the first year (StartDoy)
+  if (isTRUE(listTestRuns[k0, "simStartDoy"] > 1L)) {
+    setTxtInput(
+      filename = fname,
+      tag = "StartDoy",
+      value = listTestRuns[k0, "simStartDoy"]
+    )
+  }
+
   #--- Spinup
   if (identical(listTestRuns[k0, "spinup"], "yes")) {
     setTxtInput(

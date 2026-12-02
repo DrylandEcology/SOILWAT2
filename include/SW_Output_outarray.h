@@ -120,6 +120,21 @@ void SW_OUT_set_nrow(
     size_t nrow_OUT[][SW_OUTNPERIODS]
 );
 
+#if !defined(SWNETCDF)
+size_t SW_OUT_calendar_row(
+    OutPeriod pd, TimeInt startYr, TimeInt year, TimeInt doy
+);
+
+void SW_OUT_init_outarray(
+    double *p,
+    size_t nrow,
+    size_t ncol,
+    OutPeriod pd,
+    TimeInt startYr,
+    double fillValue
+);
+#endif
+
 void SW_OUT_construct_outarray(
     SW_OUT_DOM *OutDom,
     size_t nActiveSites,

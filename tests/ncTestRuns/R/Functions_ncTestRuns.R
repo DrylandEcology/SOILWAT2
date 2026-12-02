@@ -2398,6 +2398,7 @@ compareNCWeather <- function(
   input,
   output,
   idExampleSite,
+  simStartDoy = 1L,
   tolerance = sqrt(.Machine[["double.eps"]])
 ) {
   stopifnot(
@@ -2543,6 +2544,14 @@ compareNCWeather <- function(
     ) |>
       units::set_units(value = output[["units"]], mode = "standard") |>
       units::drop_units()
+
+    # Output starts on StartDoy: days before StartDoy must lack output
+    # (assumes that shared time starts on January 1 of the first year)
+    if (simStartDoy > 1L) {
+      targetVals <- as.vector(targetVals)
+      currentVals <- as.vector(currentVals)
+      targetVals[seq_len(simStartDoy - 1L)] <- NA
+    }
 
     msg <- all.equal(
       target = targetVals,

@@ -150,6 +150,11 @@ typedef struct {
 
     /** Whether spinup should be performed before a simulation is run */
     Bool spinup;
+
+    /** Last sampled spin-up year (0 if spin-up has not run);
+        source of weather that fills days outside the output period,
+        see fill_weather_blocks() of SW_Control.c */
+    TimeInt lastYear;
 } SW_SPINUP;
 
 /* =================================================== */
@@ -222,10 +227,12 @@ typedef struct {
     // Data for (optional) spinup (copied from SW_DOMAIN)
     SW_SPINUP SW_SpinUp;
 
-    TimeInt startyr;    /**< First calendar year of simulation run */
-    TimeInt endyr;      /**< Last calendar year of simulation run */
-    TimeInt startstart; /**< First day of year to simulate in first year */
-    TimeInt endend;     /**< Last day of year to simulate in last year */
+    TimeInt startyr;     /**< First calendar year of simulation run */
+    TimeInt endyr;       /**< Last calendar year of simulation run */
+    TimeInt startstart;  /**< First day of year to simulate in first year */
+    TimeInt endend;      /**< Last day of year to simulate in last year */
+    TimeInt firstSimDoy; /**< First simulated day of the first year
+                              (see \ref SW_DOMAIN.firstSimDoy) */
 
 #ifdef STEPWAT
     /* Variables from GlobalType (STEPWAT2) used in SOILWAT2 */
@@ -1092,6 +1099,10 @@ typedef struct {
     double shortWaveRad[MAX_DAYS];
     /** Daily mean near-surface actual vapor pressure [kPa] */
     double actualVaporPressure[MAX_DAYS];
+
+    /** Values are imputed and scaled (swTRUE) or as read (swFALSE);
+        see SW_WTH_finalize_yearly_weather() */
+    Bool finalized;
 
     // double temp_month_avg[MAX_MONTHS], temp_year_avg; // currently not used
 } SW_WEATHER_HIST;
@@ -2164,7 +2175,15 @@ typedef struct {
                      */
         endend; /**< Last day in last calendar year of the simulation runs */
 
-    // Starting/ending information for previous premature program exiting
+    /** First simulated day of the first calendar year:
+        1 if spin-up continues through the days before
+        \ref SW_DOMAIN.startstart (the "bridge"), otherwise
+        \ref SW_DOMAIN.startstart; output starts on
+        \ref SW_DOMAIN.startstart (see SW_DOM_calc_firstSimDoy()) */
+    TimeInt firstSimDoy;
+
+    /** Simulation day counter (base1; day 1 is \ref SW_DOMAIN.firstSimDoy
+        of \ref SW_DOMAIN.startyr): first and last day of this program run */
     TimeInt startSimDay, endSimDay;
 
     // Vertical domain information

@@ -452,7 +452,10 @@ void calc_yearly_hist_vals(
         SW_VegProdSim->annWetDegDays[yearIndex] = 0.;
     }
 
-    for (doy = 0; doy < SW_ModelSim->lastdoy; doy++) {
+    // All days of the calendar year, also in a partial first or last
+    // simulation year (days outside the output period are filled from a
+    // complete year if missing, see fill_weather_blocks())
+    for (doy = 0; doy < nDaysYr; doy++) {
         // Check if this day is a new month
         if (doy == SW_ModelSim->cum_monthdays[mon]) {
             // Increment monthly index to move to the next month

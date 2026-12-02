@@ -113,7 +113,8 @@ implementedReferences <- c(
   "example-wGen",
   "example-spinup",
   "example-spinup-slowDyn",
-  "example-spinup-slowDyn-unlimitedTime"
+  "example-spinup-slowDyn-unlimitedTime",
+  "example-spinup-startDoy100"
 )
 
 
@@ -187,6 +188,17 @@ for (k0 in seq_along(dir_refRuns)) {
       filename = fname,
       tag = "SpinupDuration",
       value = 2L,
+      classic = FALSE
+    )
+  }
+
+  #--- * Delay start (and output) to day of year 100 ------
+  if (grepl("startDoy100", basename(dir_refRuns[[k0]]), fixed = TRUE)) {
+    fname <- file.path(dir_refRuns[[k0]], "Input", "domain.in")
+    setTxtInput(
+      filename = fname,
+      tag = "StartDoy",
+      value = 100L,
       classic = FALSE
     )
   }
