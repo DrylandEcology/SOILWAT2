@@ -15,7 +15,7 @@
 #include "include/SW_VegProd.h"        // for VEG_METHOD_DYN_EST
 #include "include/SW_Weather.h"        // for wgMKV
 #include "include/Times.h"             // for isleapyear, timeStringISO8601
-#include <math.h>                      // for ceil
+#include <math.h>                      // for ceil, isnan, NAN
 #include <netcdf.h>                    // for NC_NOERR, nc_close, NC_DOUBLE
 #include <stdio.h>                     // for size_t, NULL, snprintf, sscanf
 #include <stdlib.h>                    // for free, strtod
@@ -1369,7 +1369,10 @@ void SW_NC_check(
     const int numNormAtts = 3;
     const int numProjStrAtts = 2;
     const int numProjDoubleAtts = 4;
-    double projStdParallel[2]; // Compare to standard_parallel is projected CRS
+    // Compare to standard_parallel if projected CRS; values that are not
+    // present in the file remain NAN
+    double projStdParallel[2] = {NAN, NAN};
+    int projVarID = -1;
     int attNum;
 
     const char *attFailMsg =
@@ -1605,20 +1608,39 @@ void SW_NC_check(
             }
         }
 
-        // Test for standard_parallel
-        get_double_att_val(
-            *ncFileID, projCRS, stdParallel, projStdParallel, LogInfo
-        );
+        // Test for standard_parallel (not every projection has one)
+        SW_NC_get_var_identifier(*ncFileID, projCRS, &projVarID, LogInfo);
         if (LogInfo->stopRun) {
             goto wrapUp; // Exit function prematurely due to error
         }
 
-        if (projStdParallel[0] != stdParVals[0] ||
-            projStdParallel[1] != stdParVals[1]) {
+        if (nc_inq_att(*ncFileID, projVarID, stdParallel, NULL, NULL) !=
+            NC_ENOTATT) {
 
-            LogError(
-                LogInfo, LOGERROR, attFailMsg, stdParallel, projCRS, fileName
+            get_double_att_val(
+                *ncFileID, projCRS, stdParallel, projStdParallel, LogInfo
             );
+            if (LogInfo->stopRun) {
+                goto wrapUp; // Exit function prematurely due to error
+            }
+        }
+
+        for (attNum = 0; attNum < 2; attNum++) {
+            // Values match if both are missing (NAN) or both are equal
+            if (!(isnan(projStdParallel[attNum]) && isnan(stdParVals[attNum])
+                ) &&
+                projStdParallel[attNum] != stdParVals[attNum]) {
+
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    attFailMsg,
+                    stdParallel,
+                    projCRS,
+                    fileName
+                );
+                goto wrapUp; // Exit function prematurely due to error
+            }
         }
     }
 
@@ -2648,6 +2670,18 @@ void SW_NC_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         &SW_Domain->SW_PathInputs,
         LogInfo
     );
+    checkReturn(LogInfo->stopRun);
+
+    if (SW_Domain->isSimDomDiscrete &&
+        isnull(SW_Domain->OutDom.netCDFOutput.siteName)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Required input key 'siteName' not found in %s "
+            "(simulation domain is of type 's').",
+            SW_Domain->SW_PathInputs.txtInFiles[eNCInAtt]
+        );
+    }
     checkReturn(LogInfo->stopRun);
 
     SW_NCIN_read_input_vars(

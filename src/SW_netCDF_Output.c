@@ -4500,7 +4500,7 @@ void SW_NCOUT_read_atts(
     LOG_INFO *LogInfo
 ) {
 
-    static const char *possibleKeys[NUM_ATT_IN_KEYS] = {
+    static const char *possibleKeys[] = {
         "title",
         "author",
         "institution",
@@ -4543,13 +4543,61 @@ void SW_NCOUT_read_atts(
         "trimOutputToSimulationTime",
         "enableExpandedSimulationTime"
     };
-    static const Bool requiredKeys[NUM_ATT_IN_KEYS] = {
-        swTRUE,  swTRUE,  swTRUE,  swFALSE, swTRUE,  swTRUE,  swFALSE, swTRUE,
-        swTRUE,  swTRUE,  swTRUE,  swTRUE,  swTRUE,  swTRUE,  swFALSE, swFALSE,
-        swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE,
-        swFALSE, swFALSE, swFALSE, swTRUE,  swFALSE, swTRUE,  swTRUE,  swTRUE,
-        swTRUE,  swFALSE, swFALSE, swFALSE, swFALSE, swFALSE
+    static const Bool requiredKeys[] = {
+        swTRUE,  // title
+        swTRUE,  // author
+        swTRUE,  // institution
+        swFALSE, // comment
+        swTRUE,  // primary_crs
+        swTRUE,  // geo_crs_name
+        swTRUE,  // geo_long_name
+        swTRUE,  // geo_grid_mapping_name
+        swTRUE,  // geo_crs_wkt
+        swTRUE,  // geo_longitude_of_prime_meridian
+        swTRUE,  // geo_semi_major_axis
+        swTRUE,  // geo_inverse_flattening
+        swFALSE, // proj_crs_name (see requiredProjKeys)
+        swFALSE, // proj_long_name (see requiredProjKeys)
+        swFALSE, // proj_grid_mapping_name (see requiredProjKeys)
+        swFALSE, // proj_crs_wkt (see requiredProjKeys)
+        swFALSE, // proj_longitude_of_prime_meridian
+        swFALSE, // proj_semi_major_axis
+        swFALSE, // proj_inverse_flattening
+        swFALSE, // proj_datum (see requiredProjKeys)
+        swFALSE, // proj_units (see requiredProjKeys)
+        swFALSE, // proj_standard_parallel (required for some projections)
+        swFALSE, // proj_longitude_of_central_meridian
+        swFALSE, // proj_latitude_of_projection_origin
+        swFALSE, // proj_false_easting
+        swFALSE, // proj_false_northing
+        swFALSE, // strideOutYears
+        swTRUE,  // baseCalendarYear
+        swFALSE, // deflateLevel
+        swTRUE,  // geo_XAxisName
+        swTRUE,  // geo_YAxisName
+        swFALSE, // proj_XAxisName (see requiredProjKeys)
+        swFALSE, // proj_YAxisName (see requiredProjKeys)
+        swFALSE, // siteName (required for site domains, see SW_NC_read())
+        swFALSE, // posTimeInBnds
+        swFALSE, // posVerticalInBnds
+        swFALSE, // trimOutputToSimulationTime
+        swFALSE  // enableExpandedSimulationTime
     };
+    // Text keys that are required if the primary CRS is projected
+    static const int requiredProjKeys[] = {12, 13, 14, 15, 19, 20, 31, 32};
+    const int numProjKeys =
+        (int) (sizeof requiredProjKeys / sizeof requiredProjKeys[0]);
+
+#if defined(SWDEBUG)
+    // Compile-time check (C99): division by zero if a table has the wrong size
+    enum {
+        checkTableSizes =
+            1 /
+            (sizeof possibleKeys / sizeof possibleKeys[0] == NUM_ATT_IN_KEYS &&
+             sizeof requiredKeys / sizeof requiredKeys[0] == NUM_ATT_IN_KEYS)
+    };
+#endif
+
     Bool hasKeys[NUM_ATT_IN_KEYS] = {swFALSE};
 
     FILE *f;
@@ -4562,8 +4610,6 @@ void SW_NCOUT_read_atts(
     int scanRes;
     double num1 = 0;
     double num2 = 0;
-    Bool geoCRSFound = swFALSE;
-    Bool projCRSFound = swFALSE;
     Bool infVal = swFALSE;
 
     double inBufdoubleRes = 0.;
@@ -4680,7 +4726,6 @@ void SW_NCOUT_read_atts(
             break;
         case 6:
             SW_netCDFOut->crs_geogsc.long_name = Str_Dup(value, LogInfo);
-            geoCRSFound = swTRUE;
             break;
         case 7:
             SW_netCDFOut->crs_geogsc.grid_mapping_name =
@@ -4704,7 +4749,6 @@ void SW_NCOUT_read_atts(
             break;
         case 13:
             SW_netCDFOut->crs_projsc.long_name = Str_Dup(value, LogInfo);
-            projCRSFound = swTRUE;
             break;
         case 14:
             SW_netCDFOut->crs_projsc.grid_mapping_name =
@@ -4755,14 +4799,17 @@ void SW_NCOUT_read_atts(
                 goto closeFile;
             }
 
-            num2 = sw_strtod(numTwoStr, MyFileName, LogInfo);
-            if (LogInfo->stopRun) {
-                goto closeFile;
+            // The second standard parallel is optional
+            num2 = NAN;
+            if (n == 3) {
+                num2 = sw_strtod(numTwoStr, MyFileName, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
             }
 
             SW_netCDFOut->crs_projsc.standard_parallel[0] = num1;
-            SW_netCDFOut->crs_projsc.standard_parallel[1] =
-                (n == 3) ? num2 : NAN;
+            SW_netCDFOut->crs_projsc.standard_parallel[1] = num2;
             break;
         case 22:
             SW_netCDFOut->crs_projsc.longitude_of_central_meridian =
@@ -4853,34 +4900,43 @@ void SW_NCOUT_read_atts(
         goto closeFile;
     }
 
+    // Check if all input required for a projected primary CRS was provided
+    if (!SW_netCDFOut->primary_crs_is_geographic) {
+        for (n = 0; n < numProjKeys; n++) {
+            keyID = requiredProjKeys[n];
+            if (!hasKeys[keyID]) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Required input key '%s' not found in %s "
+                    "(primary CRS is 'projected').",
+                    possibleKeys[keyID],
+                    MyFileName
+                );
+                goto closeFile;
+            }
+        }
 
-    if ((SW_netCDFOut->primary_crs_is_geographic && !geoCRSFound) ||
-        (!SW_netCDFOut->primary_crs_is_geographic && !projCRSFound)) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "'%s': type of primary CRS is '%s' but "
-            "attributes (including '*_long_name') for such a CRS are "
-            "missing.",
-            SW_PathInputs->txtInFiles[eNCInAtt],
-            (SW_netCDFOut->primary_crs_is_geographic) ? "geographic" :
-                                                        "projected"
-        );
-        goto closeFile;
-    }
-
-    if (projCRSFound && !geoCRSFound) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Program found a projected CRS "
-            "in %s but not a geographic CRS. "
-            "SOILWAT2 requires either a primary CRS of "
-            "type 'geographic' CRS or a primary CRS of "
-            "'projected' with a geographic CRS.",
-            SW_PathInputs->txtInFiles[eNCInAtt]
-        );
-        goto closeFile;
+        // CF requires standard parallel(s) for the following projections
+        if (isnan(SW_netCDFOut->crs_projsc.standard_parallel[0]) &&
+            (strcmp(
+                 SW_netCDFOut->crs_projsc.grid_mapping_name,
+                 "albers_conical_equal_area"
+             ) == 0 ||
+             strcmp(
+                 SW_netCDFOut->crs_projsc.grid_mapping_name,
+                 "lambert_conformal_conic"
+             ) == 0)) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Required input key 'proj_standard_parallel' not found in %s "
+                "(grid mapping is '%s').",
+                MyFileName,
+                SW_netCDFOut->crs_projsc.grid_mapping_name
+            );
+            goto closeFile;
+        }
     }
 
     if ((TimeInt) SW_netCDFOut->baseCalendarYear > startYr) {

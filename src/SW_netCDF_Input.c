@@ -4138,6 +4138,10 @@ static void fill_netCDF_with_proj_CRS_atts(
     }
 
     for (doubleAttNum = 0; doubleAttNum < numDoubleAtts; doubleAttNum++) {
+        if (doubleAttNum == 0 && isnan(crs_projsc->standard_parallel[0])) {
+            continue; // Projection without standard parallel
+        }
+
         numValsToWrite =
             (doubleAttNum > 0 || isnan(crs_projsc->standard_parallel[1])) ? 1 :
                                                                             2;

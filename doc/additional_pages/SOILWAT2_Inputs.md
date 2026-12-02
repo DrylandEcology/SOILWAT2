@@ -73,6 +73,66 @@ The following combinations will fail.
 
 <br>
 
+### Grid mappings of nc-based simulation domains
+
+Grid mappings are identified by the `"CF"` attribute `grid_mapping_name`
+(see [Appendix F](https://cfconventions.org/Data/cf-conventions/cf-conventions-1.13/cf-conventions.html#appendix-grid-mappings)
+of the `"CF"` convention;
+inputs `geo_grid_mapping_name` and `proj_grid_mapping_name`, see \ref desc_nc).
+SOILWAT2 does not transform coordinates between coordinate reference systems;
+it compares the attributes of a grid mapping among files and
+copies them to the files that it creates.
+
+#### Supported grid mappings
+
+| CRS        | Grid mapping                   | Standard parallels (`proj_standard_parallel`) | Notes |
+|-----------:|:-------------------------------|:----------------------------------------------|:------|
+| geographic | latitude_longitude             | not applicable                                |       |
+|  projected | albers_conical_equal_area      | one or two, required                          |       |
+|  projected | lambert_conformal_conic        | one or two, required                          |       |
+|  projected | lambert_cylindrical_equal_area | one                                           | `1`   |
+|  projected | transverse_mercator            | none                                          | `2`   |
+
+`1`, The domain file must also contain the attribute
+`latitude_of_projection_origin` (0) even though `"CF"` does not define it for
+this grid mapping. The alternative `scale_factor_at_projection_origin`
+(deprecated by `"CF"`) is neither compared nor copied.
+
+`2`, This includes UTM. The attribute `scale_factor_at_central_meridian` is
+neither compared nor copied; the complete definition is
+available only from `crs_wkt`.
+
+If the primary CRS is projected, then the CRS variable of the domain file must
+contain all of the following attributes, even though some of them are optional
+(e.g., `false_easting`) or not defined (`datum`, `units`) by `"CF"`:
+`long_name`, `grid_mapping_name`, `crs_wkt`, `datum`, `units`,
+`longitude_of_central_meridian`, `latitude_of_projection_origin`,
+`false_easting`, `false_northing`, `longitude_of_prime_meridian`,
+`semi_major_axis`, and `inverse_flattening`.
+The values of `proj_false_easting` and `proj_false_northing` must be integers.
+
+#### Examples of unsupported grid mappings
+
+The following grid mappings are defined by attributes that SOILWAT2 does not
+represent.
+
+| Grid mapping                 | Attributes that are not represented (examples)                                     |
+|:-----------------------------|:-----------------------------------------------------------------------------------|
+| azimuthal_equidistant        | `longitude_of_projection_origin`                                                   |
+| geostationary                | `longitude_of_projection_origin`, `perspective_point_height`                       |
+| lambert_azimuthal_equal_area | `longitude_of_projection_origin`                                                   |
+| mercator                     | `longitude_of_projection_origin`                                                   |
+| oblique_mercator             | `azimuth_of_central_line`, `longitude_of_projection_origin`                        |
+| orthographic                 | `longitude_of_projection_origin`                                                   |
+| polar_stereographic          | `longitude_of_projection_origin` or `straight_vertical_longitude_from_pole`        |
+| rotated_latitude_longitude   | `grid_north_pole_latitude`, `grid_north_pole_longitude`                            |
+| sinusoidal                   | `longitude_of_projection_origin`                                                   |
+| stereographic                | `longitude_of_projection_origin`, `scale_factor_at_projection_origin`              |
+| vertical_perspective         | `longitude_of_projection_origin`, `perspective_point_height`                       |
+
+
+<br>
+
 ### Supported calendars for input datasets
 
 nc-based SOILWAT2 accepts a range of calendars for inputs;

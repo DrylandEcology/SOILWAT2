@@ -1527,6 +1527,11 @@ void SW_OUTDOM_construct(SW_OUT_DOM *OutDom) {
 
     OutDom->print_SW_Output = swTRUE;
 
+#if defined(SWNETCDF)
+    // Set default values of optional inputs (they are not all zero)
+    SW_NCOUT_init_ptrs(&OutDom->netCDFOutput);
+#endif
+
 #if defined(SW_OUTARRAY)
     ForEachOutKey(k) {
         ForEachOutPeriod(p) { OutDom->nrow_OUT[k][p] = 0; }
