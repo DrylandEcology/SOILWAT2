@@ -2088,7 +2088,8 @@ void soil_temperature_setup(
 #endif
 
     // if we have too many regression layers then quit
-    if (nRgr + 1 >= MAX_ST_RGR) {
+    // (written to avoid unsigned wrap of `nRgr + 1`)
+    if (nRgr >= MAX_ST_RGR - 1) {
         if (!(*ptr_stError)) {
             (*ptr_stError) = swTRUE;
 
@@ -2097,7 +2098,7 @@ void soil_temperature_setup(
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Too many (n = %d) soil temperature regression layers ... "
+                "Too many (n = %u) soil temperature regression layers ... "
                 "soil temperature will NOT be calculated.",
                 nRgr
             );

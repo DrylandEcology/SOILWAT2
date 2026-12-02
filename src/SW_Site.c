@@ -118,8 +118,7 @@
 #include "include/SW_Main_lib.h"    // for sw_init_logs
 #include "include/SW_SoilWater.h"   // for SW_SWRC_SWCtoSWP, SW_SWRC_SWPtoSWC
 #include "include/SW_VegProd.h"     // for key2veg, get_critical_rank, sum_...
-#include <limits.h>                 // for UINT_MAX
-#include <math.h>                   // for fmod, round
+#include <math.h>                   // for floor, fmod, round
 #include <stdio.h>                  // for sw_printf, sscanf, FILE, NULL, stdout
 #include <stdlib.h>                 // for free, strod, strtol
 #include <string.h>                 // for memset
@@ -2325,7 +2324,7 @@ void checkSiteParameters(SW_SITE_INPUTS *SW_SiteIn, LOG_INFO *LogInfo) {
     }
 
     // To prevent undefined behavior/integer underflow,
-    // make sure stDeltaX and stMaxDepth are non-negative
+    // make sure stDeltaX is positive
     // and stMaxDepth is greater than or equal to stDeltaX
     if (!isfinite(SW_SiteIn->stDeltaX) || !isfinite(SW_SiteIn->stMaxDepth) ||
         LE(SW_SiteIn->stDeltaX, 0.) || LT(SW_SiteIn->stMaxDepth, 0.) ||
@@ -2334,8 +2333,8 @@ void checkSiteParameters(SW_SITE_INPUTS *SW_SiteIn, LOG_INFO *LogInfo) {
             LogInfo,
             LOGERROR,
             "Invalid soil temperature parameters: stDeltaX = %f, "
-            "stMaxDepth = %f (both values must be non-negative and "
-            "stMaxDepth must be greater than or equal to stDeltaX)",
+            "stMaxDepth = %f (both values must be finite, "
+            "stDeltaX must be > 0, and stMaxDepth must be >= stDeltaX)",
             SW_SiteIn->stDeltaX,
             SW_SiteIn->stMaxDepth
         );
@@ -3765,13 +3764,16 @@ void SW_SIT_init_run(
     // getting the number of regressions, for use in the soil_temperature
     // function
     tmp_stNRGR = (SW_SiteIn->stMaxDepth / SW_SiteIn->stDeltaX);
-    if (tmp_stNRGR > (double) UINT_MAX) {
-        SW_SiteSim->stNRGR = MAX_ST_RGR + 1;
-    } else {
-        SW_SiteSim->stNRGR = (unsigned int) tmp_stNRGR - 1;
-    }
 
-    Bool too_many_RGR = (Bool) (SW_SiteSim->stNRGR + 1 >= MAX_ST_RGR);
+    Bool too_many_RGR = (Bool) (tmp_stNRGR >= MAX_ST_RGR);
+
+    if (too_many_RGR) {
+        SW_SiteSim->stNRGR = MAX_ST_RGR; // replaced by default value below
+    } else {
+        // avoid unsigned wrap (ratio < 1) and undefined conversion (NaN)
+        SW_SiteSim->stNRGR =
+            (tmp_stNRGR >= 1.) ? (unsigned int) tmp_stNRGR - 1 : 0;
+    }
 
     if (!EQ(fmod(SW_SiteIn->stMaxDepth, SW_SiteIn->stDeltaX), 0.0) ||
         too_many_RGR) {
@@ -3782,19 +3784,19 @@ void SW_SIT_init_run(
                 LogInfo,
                 LOGWARN,
                 "User provided too many soil temperature layers "
-                "(%d > max = %d). "
+                "(%g, must be less than %d). "
                 "Simulation continues with adjusted values: "
                 "profile depth = %.1f [cm] (from %.1f); "
                 "layer width = %.1f [cm] (from %.1f); "
-                "with n = %d layers (from %d).",
-                SW_SiteSim->stNRGR,
+                "with n = %u layers (from %g).",
+                floor(tmp_stNRGR),
                 MAX_ST_RGR,
                 default_stMaxDepth,
                 SW_SiteIn->stMaxDepth,
                 default_stDeltaX,
                 SW_SiteIn->stDeltaX,
                 default_stNRGR,
-                SW_SiteSim->stNRGR
+                floor(tmp_stNRGR) - 1.
             );
         } else {
             // because we don't deal with partial layers
@@ -3806,7 +3808,7 @@ void SW_SIT_init_run(
                 "Simulation continues with adjusted values: "
                 "profile depth = %.1f [cm] (from %.1f); "
                 "layer width = %.1f [cm] (from %.1f); "
-                "with n = %d layers (from %d).",
+                "with n = %u layers (from %u).",
                 SW_SiteIn->stMaxDepth,
                 SW_SiteIn->stDeltaX,
                 default_stMaxDepth,

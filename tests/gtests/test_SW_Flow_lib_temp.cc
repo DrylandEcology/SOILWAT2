@@ -1,12 +1,13 @@
 #include "include/generic.h"             // for swFALSE, Bool, GT, fmax
 #include "include/rands.h"               // for RandNorm, RandSeed, RandUni...
 #include "include/SW_datastructs.h"      // for LOG_INFO, SW_ST_SIM
-#include "include/SW_Defines.h"          // for MAX_LAYERS, sw_random_t
+#include "include/SW_Defines.h"          // for MAX_LAYERS, MAX_ST_RGR
 #include "include/SW_Flow_lib.h"         // for surface_temperature_under_snow
 #include "include/SW_Main_lib.h"         // for sw_fail_on_error, sw_init_logs
 #include "tests/gtests/sw_testhelpers.h" // for length, missing
 #include "gmock/gmock.h"                 // for HasSubstr, MakePredicateFor...
 #include "gtest/gtest.h"                 // for Test, EXPECT_EQ, CmpHelperGT
+#include <limits.h>                      // for UINT_MAX
 #include <math.h>                        // for fmax, ceil, fminf
 #include <stdio.h>                       // for NULL
 
@@ -444,6 +445,42 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureInitDeathTest) {
         LogInfo.errorMsg,
         HasSubstr("Maximum depth for soil temperature must be greater")
     );
+
+    /// test when there are too many soil temperature layers - function should
+    /// fail, including for a value that would wrap if incremented
+    unsigned int const nRgrTooMany[] = {MAX_ST_RGR - 1, UINT_MAX};
+
+    for (unsigned int const n : nRgrTooMany) {
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+        ptr_stError = swFALSE;
+
+        soil_temperature_setup(
+            &SW_StRegSimVals,
+            progRestart,
+            bDensity2,
+            SW_SoilRunIn.width,
+            sTempInit2,
+            sTconst,
+            nlyrs,
+            fc2,
+            wp2,
+            deltaX,
+            990.,
+            n,
+            SW_SoilRunIn.depths,
+            &ptr_stError,
+            &SW_StRegSimVals.soil_temp_init,
+            &local_LogInfo
+        );
+
+        EXPECT_TRUE(ptr_stError) << "nRgr = " << n;
+        EXPECT_THAT(
+            local_LogInfo.errorMsg,
+            HasSubstr("soil temperature regression layers")
+        ) << "nRgr = "
+          << n;
+    }
 
     delete[] wp2;
     delete[] fc2;

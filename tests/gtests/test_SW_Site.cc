@@ -6,7 +6,7 @@
 #include "tests/gtests/sw_testhelpers.h" // for SiteFixtureTest, length
 #include "gmock/gmock.h"                 // for HasSubstr, MakePredicateFor...
 #include "gtest/gtest.h"                 // for Test, EXPECT_FALSE, TestInf...
-#include <math.h>                        // for NAN, fmax, fmin, isfinite
+#include <math.h>                        // for NAN, INFINITY, fmax, fmin
 #include <stdio.h>                       // for NULL
 #include <string.h>                      // for memset
 
@@ -1327,6 +1327,97 @@ TEST_F(SiteFixtureTest, SiteSoilDensityMissingDeathTest) {
     EXPECT_THAT(
         LogInfo.errorMsg, HasSubstr("Soil density type not recognized")
     );
+}
+
+// Test that invalid soil temperature profiles are rejected
+TEST_F(SiteFixtureTest, SiteSoilTemperatureProfileDeathTest) {
+    // {stMaxDepth, stDeltaX}
+    const double values[][2] = {
+        {0., 0.},
+        {0., 15.},
+        {0., 1e-15},
+        {990., 0.},
+        {-990., 15.},
+        {990., -15.},
+        {10., 15.},
+        {NAN, 15.},
+        {990., NAN},
+        {INFINITY, 15.},
+        {990., INFINITY}
+    };
+
+    for (const auto &v : values) {
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+
+        SW_Run.SiteIn->stMaxDepth = v[0];
+        SW_Run.SiteIn->stDeltaX = v[1];
+
+        checkSiteParameters(SW_Run.SiteIn, &local_LogInfo);
+
+        EXPECT_TRUE(local_LogInfo.stopRun)
+            << "stMaxDepth = " << v[0] << "; stDeltaX = " << v[1];
+        EXPECT_THAT(
+            local_LogInfo.errorMsg,
+            HasSubstr("Invalid soil temperature parameters")
+        );
+    }
+}
+
+// Test number of soil temperature layers, including values that
+// `checkSiteParameters()` rejects: no unsigned wrap
+TEST_F(SiteFixtureTest, SiteSoilTemperatureNumberOfLayers) {
+    struct StProfile {
+        double stMaxDepth;
+        double stDeltaX;
+        unsigned int stNRGR;   // expected number
+        double stMaxDepthUsed; // expected depth, e.g., reset to default
+    };
+
+    const StProfile cases[] = {
+        // valid profiles
+        {990., 15., 65u, 990.},
+        {1485., 15., 98u, 1485.}, // largest accepted number of layers
+        // reset to default values: too many layers
+        {1500., 15., 65u, 990.},
+        {990., 1e-15, 65u, 990.},
+        {990., 0., 65u, 990.},
+        // reset to default values: not divisible
+        {1000., 15., 65u, 990.},
+        {10., 15., 65u, 990.},
+        {0., 0., 65u, 990.},
+        {NAN, 15., 65u, 990.},
+        // no reset
+        {0., 15., 0u, 0.},
+        {1e-15, 3e-15, 0u, 1e-15},
+        {-990., 15., 0u, -990.}
+    };
+
+    for (const auto &c : cases) {
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+
+        SW_Run.SiteIn->stMaxDepth = c.stMaxDepth;
+        SW_Run.SiteIn->stDeltaX = c.stDeltaX;
+
+        SW_SIT_init_run(
+            SW_Run.VegProdIn,
+            &SW_Run.VegProdSim,
+            SW_Run.SiteIn,
+            &SW_Run.RunIn.SiteRunIn,
+            &SW_Run.SiteSim,
+            &SW_Run.RunIn.SoilRunIn,
+            SW_Run.RunIn.SiteRunIn.n_layers,
+            &local_LogInfo
+        );
+        // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &local_LogInfo);
+
+        EXPECT_EQ(SW_Run.SiteSim.stNRGR, c.stNRGR)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+        EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stMaxDepth, c.stMaxDepthUsed)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+    }
 }
 
 // Test fraction of a soil layer within a depth range
