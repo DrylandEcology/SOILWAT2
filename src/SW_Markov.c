@@ -34,6 +34,14 @@
 #include <stdio.h>                  // for NULL, sscanf, FILE, size_t
 #include <stdlib.h>                 // for free
 
+#if defined(SWNETCDF)
+#include "include/SW_netCDF_Input.h" // for SW_NCIN_read_inputs
+
+#if defined(SWMPI)
+#include "include/SW_MPI.h" // for SW_MPI_setup_fail
+#endif
+#endif
+
 /* =================================================== */
 /*             Local Function Definitions              */
 /* --------------------------------------------------- */
@@ -209,6 +217,406 @@ void (*test_mvnorm)(double *, double *, double, double, double, double, double, 
     &mvnorm;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
+
+/**
+@brief Validate estimated wet- and dry-day probabilities for every day of year.
+
+Both probabilities must be finite and within the inclusive range [0, 1]. If an
+invalid value is found, log an error identifying the day and return without
+modifying the probabilities.
+
+@param[in] MarkovIn Markov weather-generator inputs containing the probabilities
+    to validate.
+@param[in,out] LogInfo Logging state updated if a probability is invalid.
+*/
+static void check_valid_markov_prob_info(
+    const SW_MARKOV_INPUTS *MarkovIn, LOG_INFO *LogInfo
+) {
+    for (TimeInt doy = 0; doy < MAX_DAYS; doy++) {
+        if (!isfinite(MarkovIn->wetprob[doy]) ||
+            LT(MarkovIn->wetprob[doy], 0.) || GT(MarkovIn->wetprob[doy], 1.) ||
+            !isfinite(MarkovIn->dryprob[doy]) ||
+            LT(MarkovIn->dryprob[doy], 0.) || GT(MarkovIn->dryprob[doy], 1.)) {
+
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Estimated Markov probabilities for day %d are out of range "
+                "[0, 1]: wetprob = %f, dryprob = %f.",
+                doy + 1,
+                MarkovIn->wetprob[doy],
+                MarkovIn->dryprob[doy]
+            );
+
+            return;
+        }
+    }
+
+    // TODO: Implement imputation for missing probabilities if necessary
+}
+
+/**
+@brief Initialize all weather-generator coefficient buffer pointers to `NULL`.
+
+@param[out] coeffInfo Structure whose buffer pointers are initialized.
+*/
+static void init_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
+    coeffInfo->pptMissing = NULL;
+    coeffInfo->yestWet = NULL;
+    coeffInfo->doyPPTAvg = NULL;
+    coeffInfo->doyPPTSqr = NULL;
+    coeffInfo->nWetDays = NULL;
+    coeffInfo->nYearsWithFollowWet = NULL;
+    coeffInfo->nYearsWithFollowDry = NULL;
+    coeffInfo->nYearsWithYestWet = NULL;
+    coeffInfo->nYearsWithYestDry = NULL;
+}
+
+/**
+@brief Free weather-generator coefficient buffers and clear their pointers.
+
+The per-site arrays are traversed using `nActiveSites`; each buffer pointer is
+set to `NULL` after it is freed.
+
+@param[in] nActiveSites Number of active sites represented by the per-site
+    arrays.
+@param[in,out] coeffInfo Structure containing the buffers to free.
+*/
+static void free_SW_WGEN_COEFF_INFO(
+    size_t nActiveSites, SW_WGEN_COEFF_INFO *coeffInfo
+) {
+    const IntU nDoubleArrs = 2;
+    const IntU nSize2DArrs = 5;
+
+    double ***doubleArrs[] = {&coeffInfo->doyPPTAvg, &coeffInfo->doyPPTSqr};
+
+    size_t ***size2DArrs[] = {
+        &coeffInfo->nWetDays,
+        &coeffInfo->nYearsWithFollowWet,
+        &coeffInfo->nYearsWithFollowDry,
+        &coeffInfo->nYearsWithYestWet,
+        &coeffInfo->nYearsWithYestDry
+    };
+
+    IntU index;
+    size_t site;
+
+    if (!isnull(coeffInfo->yestWet)) {
+        free((void *) coeffInfo->yestWet);
+        coeffInfo->yestWet = NULL;
+    }
+
+    if (!isnull(coeffInfo->pptMissing)) {
+        for (site = 0; site < nActiveSites; site++) {
+            if (!isnull(coeffInfo->pptMissing[site])) {
+                free((void *) coeffInfo->pptMissing[site]);
+                coeffInfo->pptMissing[site] = NULL;
+            }
+        }
+
+        free((void *) coeffInfo->pptMissing);
+        coeffInfo->pptMissing = NULL;
+    }
+
+    for (index = 0; index < nDoubleArrs; index++) {
+        if (!isnull(*doubleArrs[index])) {
+            for (site = 0; site < nActiveSites; site++) {
+                if (!isnull((*doubleArrs[index])[site])) {
+                    free((void *) (*doubleArrs[index])[site]);
+                    (*doubleArrs[index])[site] = NULL;
+                }
+            }
+
+            free((void *) *doubleArrs[index]);
+            *doubleArrs[index] = NULL;
+        }
+    }
+
+    for (index = 0; index < nSize2DArrs; index++) {
+        if (!isnull(*size2DArrs[index])) {
+            for (site = 0; site < nActiveSites; site++) {
+                if (!isnull((*size2DArrs[index])[site])) {
+                    free((void *) (*size2DArrs[index])[site]);
+                    (*size2DArrs[index])[site] = NULL;
+                }
+            }
+
+            free((void *) *size2DArrs[index]);
+            *size2DArrs[index] = NULL;
+        }
+    }
+}
+
+/**
+@brief Allocate or free the temporary weather-generator coefficient buffers.
+
+When `alloc` is true, allocate and zero-initialize the per-site buffers in
+`coeffInfo`. Otherwise, free the buffers and set their pointers to `NULL`.
+If allocation fails, any buffers allocated so far are freed.
+
+@param[in] alloc Whether to allocate (`swTRUE`) or free (`swFALSE`) the buffers.
+@param[in] nActiveSites Number of active sites for which to allocate buffers.
+@param[in,out] coeffInfo Buffer pointers to initialize or release.
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void handle_SW_WGEN_COEFF_INFO(
+    Bool alloc,
+    size_t nActiveSites,
+    SW_WGEN_COEFF_INFO *coeffInfo,
+    LOG_INFO *LogInfo
+) {
+    const IntU nDoubleArrs = 2;
+    const IntU nSize2DArrs = 5;
+
+    double ***doubleArrs[] = {&coeffInfo->doyPPTAvg, &coeffInfo->doyPPTSqr};
+
+    size_t ***size2DArrs[] = {
+        &coeffInfo->nWetDays,
+        &coeffInfo->nYearsWithFollowWet,
+        &coeffInfo->nYearsWithFollowDry,
+        &coeffInfo->nYearsWithYestWet,
+        &coeffInfo->nYearsWithYestDry
+    };
+
+    IntU index;
+    size_t site;
+
+    if (!alloc) {
+        free_SW_WGEN_COEFF_INFO(nActiveSites, coeffInfo);
+        return;
+    }
+
+    coeffInfo->pptMissing = (Bool **) Mem_Calloc(
+        nActiveSites, sizeof(Bool *), "handle_SW_WGEN_COEFF_INFO", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return;
+    }
+
+    for (site = 0; site < nActiveSites; site++) {
+        coeffInfo->pptMissing[site] = (Bool *) Mem_Calloc(
+            MAX_DAYS, sizeof(Bool), "handle_SW_WGEN_COEFF_INFO", LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return;
+        }
+    }
+
+    coeffInfo->yestWet = (Bool *) Mem_Calloc(
+        nActiveSites, sizeof(Bool), "handle_SW_WGEN_COEFF_INFO", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return;
+    }
+
+    for (index = 0; index < nDoubleArrs; index++) {
+        *doubleArrs[index] = (double **) Mem_Calloc(
+            nActiveSites, sizeof(double *), "handle_SW_WGEN_COEFF_INFO", LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return;
+        }
+
+        for (site = 0; site < nActiveSites; site++) {
+            (*doubleArrs[index])[site] = (double *) Mem_Calloc(
+                MAX_DAYS, sizeof(double), "handle_SW_WGEN_COEFF_INFO", LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return;
+            }
+        }
+    }
+
+    for (index = 0; index < nSize2DArrs; index++) {
+        *size2DArrs[index] = (size_t **) Mem_Calloc(
+            nActiveSites, sizeof(size_t *), "handle_SW_WGEN_COEFF_INFO", LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return;
+        }
+
+        for (site = 0; site < nActiveSites; site++) {
+            (*size2DArrs[index])[site] = (size_t *) Mem_Calloc(
+                MAX_DAYS, sizeof(size_t), "handle_SW_WGEN_COEFF_INFO", LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return;
+            }
+        }
+    }
+}
+
+/**
+@brief Update precipitation statistics and wet/dry transition state for one
+day of observed weather.
+
+A day is wet when `ppt` is not missing and exceeds `wetLimitCM`. Wet-day
+precipitation updates the running mean and squared-deviation accumulator.
+Missing precipitation is recorded in `pptMissing` and does not update those
+statistics. A missing day is treated as dry when updating `yestWet`. The
+function also records whether the previous day was wet or dry, then updates
+`yestWet` with the classification of the current day.
+
+@param[in] ppt Observed precipitation for the current day.
+@param[in] wetLimitCM Precipitation threshold above which a day is considered
+wet.
+@param[in,out] nWetDays Running count of wet days.
+@param[in,out] pptMissing Flag indicating whether any precipitation value is
+missing.
+@param[in,out] yestWet In/out flag for whether the current day is wet; on input
+it represents the previous day's wet/dry state.
+@param[in,out] doyPPTAvg In/out running mean of wet-day precipitation.
+@param[in,out] doyPPTSqr In/out running squared-deviation accumulator for
+wet-day precipitation.
+@param[in,out] doyHasFollowWet Set to true when the previous day was wet.
+@param[in,out] doyHasFollowDry Set to true when the previous day was dry.
+*/
+static void get_markov_prob_info(
+    double ppt,
+    double wetLimitCM,
+    size_t *nWetDays,
+    Bool *pptMissing,
+    Bool *yestWet,
+    double *doyPPTAvg,
+    double *doyPPTSqr,
+    Bool *doyHasFollowWet,
+    Bool *doyHasFollowDry
+) {
+    double prevMean = *doyPPTAvg;
+
+    Bool isWet = (Bool) (!missing(ppt) && GT(ppt, wetLimitCM));
+
+    *nWetDays += isWet ? 1 : 0;
+
+    if (isWet) {
+        *doyPPTAvg = get_running_mean(*nWetDays, prevMean, ppt);
+        *doyPPTSqr = get_running_sqr(prevMean, *doyPPTAvg, ppt);
+    }
+
+    *pptMissing = (Bool) (*pptMissing || missing(ppt));
+
+    if (*yestWet) {
+        *doyHasFollowWet = *yestWet;
+    } else {
+        *doyHasFollowDry = (Bool) (!*yestWet);
+    }
+
+    *yestWet = isWet;
+}
+
+/**
+@brief Calculate the wet- and dry-day transition probabilities for each day
+of the year from observed precipitation counts.
+
+These returned values are part of the input file `mkv_prob.in`
+
+For each day, `wetProb` is the probability of precipitation following a wet
+day, and `dryProb` is the probability of precipitation following a dry day.
+If there are no observations for the corresponding previous-day condition,
+the overall wet-day frequency for that day is used instead.
+
+@param[in] n_years Number of years in the simulation to average specific
+doy's information across all years
+@param[in] nWetDays Number of wet days observed for each day of a year.
+@param[in] nYearsWithFollowWet Number of wet days following a wet day for each
+    day of the year.
+@param[in] nYearsWithFollowDry Number of wet days following a dry day for each
+    day of the year.
+@param[in] nYearsWithYestWet Number of years with a wet previous day for
+    each day of the year.
+@param[in] nYearsWithYestDry Number of years with a dry previous day for
+    each day of the year.
+@param[out] wetProb Output probability of a wet day following a wet day, for
+each day of the year.
+@param[out] dryProb Output probability of a wet day following a dry day, for
+each day of the year.
+*/
+static void calc_markov_prob_info(
+    TimeInt n_years,
+    const size_t *nWetDays,
+    const size_t *nYearsWithFollowWet,
+    const size_t *nYearsWithFollowDry,
+    const size_t *nYearsWithYestWet,
+    const size_t *nYearsWithYestDry,
+    double *wetProb,
+    double *dryProb
+) {
+    double wetDayProbDef;
+
+    for (TimeInt doy = 0; doy < MAX_DAYS; doy++) {
+        // Probablity of a wet day for this doy
+        wetDayProbDef = (double) nWetDays[doy] / (double) n_years;
+
+        // Probablity of this doy to be a wet day following a wet day
+        wetProb[doy] = wetDayProbDef;
+        if (nYearsWithYestWet[doy] > 0) {
+            wetProb[doy] = (double) nYearsWithFollowWet[doy] /
+                           (double) nYearsWithYestWet[doy];
+        }
+
+        // Probablity of this doy to be a wet day following a dry day
+        dryProb[doy] = wetDayProbDef;
+        if (nYearsWithYestDry[doy] > 0) {
+            dryProb[doy] = (double) nYearsWithFollowDry[doy] /
+                           (double) nYearsWithYestDry[doy];
+        }
+    }
+}
+
+// /**
+// @brief Helper function to `SW_MKV_est_weath_gen_coeff()` to calculate the
+// relevant information per-day found within `mkv_covar.in`
+
+// @note The values calculated in this function is:
+//     1) Average maximum temperature for a week (deg;C)
+//     2) Average minimum temperature for a week (deg;C)
+//     3) Running variance of maximum temperature for a week across all
+//         simulation years (deg;C), as well as a running mean
+//     4) Running variance of minimum temperature for a week across all
+//         simulation years (deg;C), as well as a running mean
+//     5) Running covariance between maximum and minimum temperature for a week
+
+// @note Welford/Knuth Variance will be used as the running variance/covariance
+//       calculation method
+// */
+// static void get_markov_covar_info() {
+//     // Sum weekly temp min/max values
+//     // Sum for specific circumstances:
+//     // dry day (weekly sum), wet day (weekly sum),
+//     // any day (overall)
+//     // Sum tmax and tmin for the current week of the year
+
+//     // Check if day is end of week
+//     // Add sum to current week of the year
+//     // Increment week index
+
+//     // Update the running covariance between weekly temp max and
+//     // temp min, keep track of if we ignore missing values or not
+//     // Update the running variance for max and min temp
+// }
+
+/**
+@brief Helper function to `SW_MKV_est_weath_gen_coeff()` to calculate the
+relevant information per-day found within `mkv_covar.in`
+*/
+// static void calc_markov_covar_info() {
+//     // Check if type_cftemp is set to true
+//     // Go through each week
+//     // Set values for Tmax_mean_wet, Tmax_mean_dry,
+//     // Tmin_mean_wet, Tmin_mean_dry
+
+//     // Set values for CF_Tmax_wet, CF_Tmin_wet, CF_Tmax_dry, CF_Tmin_dry
+// }
+
+// /**
+// @brief Check that the information calculated between
+// `get_markov_covar_info()` & `calc_markov_covar_info()` is valid
+
+// */
+// static void check_valid_markov_covar_impute() {
+//     // Check for any missing coefficients
+//     // TODO: Look into the imputing
+// }
 
 
 /* =================================================== */
@@ -1006,4 +1414,193 @@ void SW_MKV_setup(
             txtInFiles[eMarkovCov]
         );
     }
+}
+
+/**
+@brief Estimate weather generator coefficients from observed weather.
+
+Processes precipitation from each simulation year to estimate the daily
+probability of a wet day following a wet or dry day, and wet-day precipitation
+means and standard deviations. The estimated values are written to each active
+site's `MarkovIn` structure.
+
+@param[in,out] SW_Domain Domain and simulation state used to access weather
+    inputs; netCDF weather-input state may be updated during reading.
+@param[in,out] SW_Runs Per-site weather histories read by the estimator and
+    Markov coefficients populated with the estimates.
+@param[in] tempVals Temporary buffer passed to the netCDF weather reader;
+    unused in text-input mode.
+@param[in] nActiveSites Number of active sites to process.
+@param[out] siteLogs Per-site log states used to skip sites with errors and
+    record site-specific read errors.
+@param[out] mainLogInfo Main log state used to record allocation and input
+    errors.
+*/
+void SW_MKV_est_weath_gen_coeff(
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *SW_Runs,
+    // NOLINTNEXTLINE(readability-non-const-parameter)
+    double *tempVals,
+    size_t nActiveSites,
+    LOG_INFO *siteLogs,
+    LOG_INFO *mainLogInfo
+) {
+    const Bool alloc = swTRUE;
+    const Bool dealloc = swFALSE;
+
+    const TimeInt n_years = SW_Domain->SW_ConstInfo.ModelIn.endyr -
+                            SW_Domain->SW_ConstInfo.ModelIn.startyr + 1;
+
+#if defined(SWNETCDF)
+    const IntU prevWeathFileIndex =
+        SW_Domain->SW_PathInputs.weathStartFileIndex;
+#endif
+    size_t site;
+
+    TimeInt year;
+    TimeInt nDaysInYear;
+    TimeInt doy;
+    TimeInt yearIndex = 0;
+
+#if defined(SWNETCDF)
+    const Bool readTempPPTOnly = swTRUE;
+    const Bool readConstInfo = swFALSE;
+
+    SW_SOIL_RUN_INPUTS *nullSoils = NULL;
+#endif
+
+    double wetLimitCM = 0.;      // TODO: make an input to function/program
+    Bool removeMissing = swTRUE; // TODO: make an input to function/program
+
+    SW_WGEN_COEFF_INFO coeffInfo;
+
+    init_SW_WGEN_COEFF_INFO(&coeffInfo);
+    handle_SW_WGEN_COEFF_INFO(alloc, nActiveSites, &coeffInfo, mainLogInfo);
+    checkReturn(mainLogInfo->stopRun);
+
+    // Loop through all years of the simulation
+    for (year = 0; year < n_years; year++) {
+        // If NC-mode
+        // Read current year's weather (read_weather_input)
+#if defined(SWNETCDF)
+        SW_NCIN_read_inputs(
+            SW_Runs,
+            SW_Domain,
+            readConstInfo,
+            tempVals,
+            readTempPPTOnly,
+            nActiveSites,
+            nullSoils,
+            siteLogs,
+            mainLogInfo
+        );
+        checkJumpToLabel(mainLogInfo->stopRun, freeMem);
+#else
+        (void) tempVals;
+#endif
+
+#if !defined(SWNETCDF)
+        yearIndex = year;
+#endif
+
+        // Loop through each site
+        for (site = 0; site < nActiveSites; site++) {
+            if (siteLogs[site].stopRun) {
+                continue; // Skip this site due to error
+            }
+
+            // Calculate the relevant information for this year's weather;
+            // loop through every day of the year
+            nDaysInYear = Time_get_lastdoy_y(year + SW_Domain->startyr);
+            for (doy = 0; doy < nDaysInYear; doy++) {
+                Bool doyHasFollowWetDay = swFALSE;
+                Bool doyHasFollowDryDay = swFALSE;
+
+                // `mkv_prob.in`
+                // Function: `get_markov_prob_info()`
+                // NOLINTBEGIN(clang-analyzer-core.NullDereference)
+                get_markov_prob_info(
+                    SW_Runs[site].RunIn.weathRunAllHist[yearIndex].ppt[doy],
+                    wetLimitCM,
+                    &coeffInfo.nWetDays[site][doy],
+                    &coeffInfo.pptMissing[site][doy],
+                    &coeffInfo.yestWet[site],
+                    &coeffInfo.doyPPTAvg[site][doy],
+                    &coeffInfo.doyPPTSqr[site][doy],
+                    &doyHasFollowWetDay,
+                    &doyHasFollowDryDay
+                );
+
+                if (doyHasFollowWetDay) {
+                    coeffInfo.nYearsWithFollowWet[site][doy]++;
+                }
+
+                if (doyHasFollowDryDay) {
+                    coeffInfo.nYearsWithFollowDry[site][doy]++;
+                }
+                // NOLINTEND(clang-analyzer-core.NullDereference)
+
+                // `mkv_covar.in`
+                // Function: `get_markov_covar_info()`
+            }
+        }
+    }
+
+    // Calculate final values for `mkv_prob.in` values
+
+    for (site = 0; site < nActiveSites; site++) {
+        for (doy = 0; doy < MAX_DAYS; doy++) {
+            // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
+            if (coeffInfo.nWetDays[site][doy] > 0) {
+                coeffInfo.doyPPTSqr[site][doy] = final_running_sd(
+                    coeffInfo.nWetDays[site][doy],
+                    coeffInfo.doyPPTSqr[site][doy]
+                );
+
+                if (!removeMissing && coeffInfo.pptMissing[site][doy]) {
+                    coeffInfo.doyPPTAvg[site][doy] = SW_MISSING;
+                    coeffInfo.doyPPTSqr[site][doy] = SW_MISSING;
+                }
+            }
+
+            SW_Runs[site].MarkovIn.avg_ppt[doy] =
+                coeffInfo.doyPPTAvg[site][doy];
+            SW_Runs[site].MarkovIn.std_ppt[doy] =
+                coeffInfo.doyPPTSqr[site][doy];
+        }
+    }
+
+    // Calculate info found in `mkv_prob.in`
+    // Function: `calc_markov_prob_info()`
+    for (site = 0; site < nActiveSites; site++) {
+        calc_markov_prob_info(
+            n_years,
+            coeffInfo.nWetDays[site],
+            coeffInfo.nYearsWithFollowWet[site],
+            coeffInfo.nYearsWithFollowDry[site],
+            coeffInfo.nYearsWithYestWet[site],
+            coeffInfo.nYearsWithYestDry[site],
+            SW_Runs[site].MarkovIn.wetprob,
+            SW_Runs[site].MarkovIn.dryprob
+        );
+    }
+
+    // Calculate info found in `mkv_covar.in`
+    // Function: `calc_markov_covar_info()`
+
+    // Check valid estimates/finalize for information found in `mkv_prob.in`
+    for (site = 0; site < nActiveSites; site++) {
+        check_valid_markov_prob_info(&SW_Runs[site].MarkovIn, &siteLogs[site]);
+    }
+
+    // Check valid estimates/finalize for information found in `mkv_covar.in`
+    // Function: `check_valid_markov_covar_impute()`
+
+#if defined(SWNETCDF)
+    SW_Domain->SW_PathInputs.weathStartFileIndex = prevWeathFileIndex;
+
+freeMem:
+#endif
+
+    handle_SW_WGEN_COEFF_INFO(dealloc, nActiveSites, &coeffInfo, mainLogInfo);
 }

@@ -193,6 +193,7 @@ static void init_all_runs(
 
 #if defined(SWNETCDF)
     const Bool readConstInfo = swTRUE;
+    const Bool readTempPPTOnly = swFALSE;
     const TimeInt copy_nWeathYears = 1;
 
     SW_OUT_construct_outarray(
@@ -236,6 +237,7 @@ static void init_all_runs(
         SW_Domain,
         readConstInfo,
         tempVals,
+        readTempPPTOnly,
         nActiveSites,
         newSoils,
         siteLogs,
@@ -262,6 +264,11 @@ static void init_all_runs(
             );
         }
     }
+    checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
+
+    SW_MKV_est_weath_gen_coeff(
+        SW_Domain, SW_Runs, tempVals, nActiveSites, siteLogs, main_LogInfo
+    );
     checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
 
     if (SW_Domain->rank == ROOT_PROC && EchoInits) {
@@ -793,6 +800,7 @@ static void prepare_next_day(
     const Bool readWeather =
         SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
     const Bool readConstInfo = swFALSE;
+    const Bool readTempPPTOnly = swFALSE;
 
     WallTimeSpec tsr;
     Bool ok_tsr = swFALSE;
@@ -859,6 +867,7 @@ static void prepare_next_day(
                 SW_Domain,
                 readConstInfo,
                 (double *) tempVals,
+                readTempPPTOnly,
                 SW_Domain->nActiveSuidsProc,
                 nullSoils,
                 siteLogs,

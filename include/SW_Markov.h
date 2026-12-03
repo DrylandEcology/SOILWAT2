@@ -16,6 +16,7 @@
 #include "include/generic.h"        // for Bool
 #include "include/SW_datastructs.h" // for SW_MARKOV, LOG_INFO
 #include "include/SW_Defines.h"     // for TimeInt
+#include "include/SW_Weather.h"     // for SW_WEATHER_HIST
 #include <stddef.h>                 // for size_t
 
 #ifdef __cplusplus
@@ -51,6 +52,15 @@ void SW_MKV_setup(
     unsigned int Weather_genWeathMethod,
     char *txtInFiles[],
     LOG_INFO *LogInfo
+);
+
+void SW_MKV_est_weath_gen_coeff(
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *SW_Runs,
+    double *tempVals,
+    size_t nActiveSites,
+    LOG_INFO *siteLogs,
+    LOG_INFO *mainLogInfo
 );
 
 void SW_MKV_today(

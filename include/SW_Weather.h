@@ -190,6 +190,7 @@ void SW_WTH_setWeatherValues(
     const Bool *fixWeatherData,
     Bool isRelHumidInputOverIce,
     double ***tempWeather,
+    Bool readTempPPTOnly,
     double elevation,
     TimeInt doyOffset,
     SW_WEATHER_HIST *yearlyWeather,

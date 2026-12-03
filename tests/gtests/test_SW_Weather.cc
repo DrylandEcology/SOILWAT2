@@ -1482,6 +1482,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDewpointOnly) {
         fixWeatherData,
         swFALSE,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         allHist,
@@ -1595,6 +1596,7 @@ TEST_F(WeatherFixtureTest, WeatherInputHumidityPrecedence) {
         fixWeatherData,
         swFALSE,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         elevation,
         0,
         allHist,
@@ -1722,6 +1724,7 @@ TEST_F(WeatherFixtureTest, WeatherHumiditySupersaturatedScaling) {
         fixWeatherData,
         swFALSE,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         refHist,
@@ -1929,6 +1932,7 @@ TEST_F(WeatherFixtureTest, WeatherHumidityImputationLOCF) {
         fixWeatherData,
         swFALSE,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         allHist,
@@ -2070,6 +2074,7 @@ TEST_F(WeatherFixtureTest, WeatherHumidityUnusedRelHumidInput) {
             fixWeatherData,
             swFALSE,
             tempWeatherHist,
+            swFALSE, // readTempPPTOnly
             SW_Run.RunIn.ModelRunIn.elevation,
             0,
             allHist,
@@ -2159,6 +2164,7 @@ TEST_F(WeatherFixtureTest, WeatherHumidityPrecedenceAllInputs) {
         fixWeatherData,
         swFALSE,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         elevation,
         0,
         allHist,
@@ -2219,6 +2225,7 @@ TEST_F(WeatherFixtureTest, WeatherHumidityElevationOnlyIfSpecHumidUsed) {
             fixWeatherData,
             swFALSE,
             tempWeatherHist,
+            swFALSE,    // readTempPPTOnly
             SW_MISSING, // elevation
             0,
             allHist,
@@ -2305,6 +2312,7 @@ TEST_F(WeatherFixtureTest, WeatherHumidityImputationRelHumidLOCF) {
             fixWeatherData,
             isOverIce,
             tempWeatherHist,
+            swFALSE, // readTempPPTOnly
             SW_Run.RunIn.ModelRunIn.elevation,
             0,
             allHist,
@@ -2446,6 +2454,7 @@ TEST_F(WeatherFixtureTest, WeatherSetValuesNoCarryOver) {
         fixWeatherData,
         swFALSE,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         allHist,
@@ -2583,6 +2592,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
         SW_Run.WeatherIn->fixWeatherData,
         SW_Run.WeatherIn->isRelHumidInputOverIce,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         &SW_Run.RunIn.weathRunAllHist[0],
@@ -2807,6 +2817,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
         SW_Run.WeatherIn->fixWeatherData,
         SW_Run.WeatherIn->isRelHumidInputOverIce,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         &SW_Run.RunIn.weathRunAllHist[0],
@@ -2994,6 +3005,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
         SW_Run.WeatherIn->fixWeatherData,
         SW_Run.WeatherIn->isRelHumidInputOverIce,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         &SW_Run.RunIn.weathRunAllHist[0],
@@ -3237,6 +3249,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
         SW_Run.WeatherIn->fixWeatherData,
         SW_Run.WeatherIn->isRelHumidInputOverIce,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         &SW_Run.RunIn.weathRunAllHist[0],

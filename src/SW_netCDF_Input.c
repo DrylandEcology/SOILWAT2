@@ -340,7 +340,7 @@ static const int eiv_vegLAIconv[NVEGTYPES] = {26, 27, 28, 29, 30, 31};
 /* inWeather */
 // static const int eiv_temp_max = 1 + TEMP_MAX;
 // static const int eiv_temp_min = 1 + TEMP_MIN;
-// static const int eiv_ppt = 1 + PPT;
+static const int eiv_ppt = 1 + PPT;
 // static const int eiv_cloudcov = 1 + CLOUD_COV;
 // static const int eiv_windspeed = 1 + WIND_SPEED;
 // static const int eiv_windspeed_east = 1 + WIND_EAST;
@@ -10068,6 +10068,9 @@ to convert input data to units the program can understand within the
 "inWeather" input key
 @param[in] yearIndex Index of the currently simulated year (base0) relative
 to the start year of the simulation period
+@param[in] readTempPPTOnly Specifies if, when reading the weather,
+    we only read max/min temperature and ppt (used for estimating
+    weather generator coefficients)
 @param[in] tempVals A temporary buffer to store any weather variable in
 @param[out] inputs A list of structs of the type SW_RUN_INPUTS that
 will be filled with input
@@ -10082,6 +10085,7 @@ static void read_weather_input(
     SW_WEATHER_INPUTS *SW_WeatherIn,
     sw_converter_t **weathConv,
     TimeInt yearIndex,
+    Bool readTempPPTOnly,
     double *tempVals,
     LOG_INFO *siteLogs,
     SW_RUN *SW_Runs,
@@ -10148,7 +10152,7 @@ static void read_weather_input(
     checkJumpToLabel(mainLogInfo->stopRun, freeMem);
 
     for (varNum = fIndex; varNum < numVarsInKey[eSW_InWeather]; varNum++) {
-        if (!readInput[varNum + 1]) {
+        if (!readInput[varNum + 1] || (readTempPPTOnly && varNum > eiv_ppt)) {
             continue;
         }
 
@@ -10310,6 +10314,7 @@ static void read_weather_input(
             SW_WeatherIn->fixWeatherData,
             SW_WeatherIn->isRelHumidInputOverIce,
             tempWeatherHist,
+            readTempPPTOnly,
             SW_Runs[site].RunIn.ModelRunIn.elevation,
             MAX_DAYS * site,
             SW_Runs[site].RunIn.weathRunAllHist,
@@ -10436,6 +10441,9 @@ of type SW_RUN containing all information in the simulation
 @param[in] readConstInfo A flag specifying if the function must only
 read in inputs values that are constant across time
 @param[in] tempVals A temporary buffer to store any variable in
+@param[in] readTempPPTOnly Specifies if, when reading the weather,
+    we only read max/min temperature and ppt (used for estimating
+    weather generator coefficients)
 @param[in] nActiveSites Number of active sites to simulate within a subdomain
 @param[in] newSoils A single (no SWMPI) or a list (SWMPI) of instances of
     SW_SOIL_RUN_INPUTS used as temporary storage when reading inputs
@@ -10448,6 +10456,7 @@ void SW_NCIN_read_inputs(
     SW_DOMAIN *SW_Domain,
     Bool readConstInfo,
     double *tempVals,
+    Bool readTempPPTOnly,
     size_t nActiveSites,
     SW_SOIL_RUN_INPUTS *newSoils,
     LOG_INFO *siteLogs,
@@ -10509,6 +10518,7 @@ void SW_NCIN_read_inputs(
                 &SW_Domain->SW_ConstInfo.WeatherIn,
                 convs[eSW_InWeather],
                 yearIdx,
+                readTempPPTOnly,
                 tempVals,
                 siteLogs,
                 SW_Runs,

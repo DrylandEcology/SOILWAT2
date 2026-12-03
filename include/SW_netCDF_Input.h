@@ -152,6 +152,7 @@ void SW_NCIN_read_inputs(
     SW_DOMAIN *SW_Domain,
     Bool readConstInfo,
     double *tempVals,
+    Bool readTempPPTOnly,
     size_t nActiveSites,
     SW_SOIL_RUN_INPUTS *newSoils,
     LOG_INFO *siteLogs,

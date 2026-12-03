@@ -768,6 +768,9 @@ from its components, actual vapor pressure and relative humidity)
 @param[in,out] tempWeather A list of all read-in variable values to
     transfer/calculate to SW_WEATHER_HIST for the simulation
     (min/max relative humidity may be swapped and reset to 100%)
+@param[in] readTempPPTOnly Specifies if, when reading the weather,
+    we only read max/min temperature and ppt (used for estimating
+    weather generator coefficients)
 @param[in] elevation Site elevation above sea level [m];
     utilized (and required) only on days when actual vapor pressure is
     calculated from specific humidity
@@ -803,6 +806,7 @@ void SW_WTH_setWeatherValues(
     const Bool *fixWeatherData,
     Bool isRelHumidInputOverIce,
     double ***tempWeather,
+    Bool readTempPPTOnly,
     double elevation,
     TimeInt doyOffset,
     SW_WEATHER_HIST *yearlyWeather,
@@ -848,6 +852,10 @@ void SW_WTH_setWeatherValues(
             // Precipitation [cm]
             yearlyWeather[yearIndex].ppt[doy] =
                 tempWeather[yearIndex][PPT][tempDoy];
+
+            if (readTempPPTOnly) {
+                continue;
+            }
 
             hasMaxMinTempValues =
                 (Bool) (!missing(yearlyWeather[yearIndex].temp_max[doy]) &&
@@ -1341,6 +1349,8 @@ void readAllWeather(
     TimeInt days_in_month[],
     LOG_INFO *LogInfo
 ) {
+    const Bool readTempPPTOnly = swFALSE;
+
     unsigned int yearIndex;
     unsigned int year;
     double ***tempWeatherHist = NULL;
@@ -1395,6 +1405,7 @@ void readAllWeather(
             fixWeatherData,
             isRelHumidInputOverIce,
             tempWeatherHist,
+            readTempPPTOnly,
             elevation,
             0,
             allHist,

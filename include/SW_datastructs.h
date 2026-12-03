@@ -1773,6 +1773,21 @@ typedef struct {
 } SW_CRS;
 
 /* =================================================== */
+/*         Weather generator coefficient info          */
+/* --------------------------------------------------- */
+typedef struct {
+    Bool **pptMissing;
+    Bool *yestWet;
+    double **doyPPTAvg;
+    double **doyPPTSqr;
+    size_t **nWetDays;
+    size_t **nYearsWithFollowWet;
+    size_t **nYearsWithFollowDry;
+    size_t **nYearsWithYestWet;
+    size_t **nYearsWithYestDry;
+} SW_WGEN_COEFF_INFO;
+
+/* =================================================== */
 /*            SOILWAT2 netCDF structs/enums            */
 /* --------------------------------------------------- */
 
