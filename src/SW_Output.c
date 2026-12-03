@@ -3035,6 +3035,8 @@ We have two options to specify time steps:
       `TIMESTEP`, e.g., `TIMESTEP dy mo yr` will generate daily, monthly, and
       yearly output for every output variable. If there is a line with this
       tag, then this will override information provided in the column `PERIOD`.
+      The `TIMESTEP` line may appear at most once, on any line; it applies
+      to all output keys, including those listed before it.
     - A different time step for each output: Specify the time step in the
       column `PERIOD` for each output variable. Note: only one time step per
       output variable can be specified.
@@ -3084,10 +3086,12 @@ void SW_OUT_read(
 
     FILE *f;
     OutKey k = eSW_NoKey;
+    unsigned int iKey;
     int x;
     int itemno;
     IntUS i;
     Bool useTimeStep = swFALSE;
+    Bool seenTimeStep = swFALSE;
     IntUS *used_OUTNPERIODS = &OutDom->used_OUTNPERIODS;
 
     /* these dims come from the orig format str */
@@ -3103,6 +3107,9 @@ void SW_OUT_read(
     char sumtype[4];
     char period[10
                 /* last: last doy for output, if "end", ==366 */];
+    // keyPeriod: value of column `PERIOD` of each output key; converted
+    // after reading all lines because `TIMESTEP` may follow output keys
+    char keyPeriod[SW_OUTNKEYS][10] = {{0}};
     char lastStr[4];
     char firstStr[4];
     char outfile[MAX_FILENAMESIZE];
@@ -3203,16 +3210,17 @@ void SW_OUT_read(
             // need to rescan the line because you are looking for all
             // strings, unlike the original scan
 
-            if (itemno > 1) {
+            if (seenTimeStep) {
                 LogError(
                     LogInfo,
-                    LOGWARN,
-                    "`outsetup.in`: The TIMESTEP line should be the first "
-                    "uncommented line in the file. It is recommended to"
-                    "move the TIMESTEP line to the top of the file."
+                    LOGERROR,
+                    "%s: TIMESTEP is specified more than once (line %d).",
+                    MyFileName,
+                    itemno
                 );
                 goto closeFile;
             }
+            seenTimeStep = swTRUE;
 
             checkTimeStepStr(inbuf, LogInfo);
             if (LogInfo->stopRun) {
@@ -3373,24 +3381,28 @@ void SW_OUT_read(
                 LogInfo
             );
 
-            // Specify which output time periods are requested for this output
-            // key/type
-            if (OutDom->use[k]) {
-                // `timeStep` was read in earlier on the `TIMESTEP` line;
-                // ignore `period`
-                for (i = 0; i < *used_OUTNPERIODS && !LogInfo->stopRun; i++) {
-                    pdStr = useTimeStep ? timeStep[i] : period;
-                    upperStr = Str_ToUpper(pdStr, ext);
-                    OutDom->timeSteps[k][i] = str2period(upperStr, LogInfo);
-                    if (LogInfo->stopRun) {
-                        goto closeFile;
-                    }
-                }
-            }
+            // Remember `period`; output time periods are set after the loop
+            (void) snprintf(keyPeriod[k], sizeof keyPeriod[k], "%s", period);
         }
     } // end of while-loop
     if (LogInfo->stopRun) {
         goto closeFile;
+    }
+
+    // Specify which output time periods are requested for each output
+    // key/type: periods of a `TIMESTEP` line (on any line of the file)
+    // override `period`
+    ForEachOutKey(iKey) {
+        if (OutDom->use[iKey]) {
+            for (i = 0; i < *used_OUTNPERIODS; i++) {
+                pdStr = useTimeStep ? timeStep[i] : keyPeriod[iKey];
+                upperStr = Str_ToUpper(pdStr, ext);
+                OutDom->timeSteps[iKey][i] = str2period(upperStr, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
+            }
+        }
     }
 
     if (nFoundOutFiles < SW_NOUTFILES) {
