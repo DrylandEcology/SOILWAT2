@@ -1424,6 +1424,9 @@ void SW_DOM_deepCopy(SW_DOMAIN *source, SW_DOMAIN *dest, LOG_INFO *LogInfo) {
     memcpy(dest, source, sizeof(*dest));
 
     SW_OUTDOM_deepCopy(&source->OutDom, &dest->OutDom, LogInfo);
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
 
     SW_F_deepCopy(&source->SW_PathInputs, &dest->SW_PathInputs, LogInfo);
     if (LogInfo->stopRun) {
