@@ -12152,6 +12152,299 @@ checkForFail:
 }
 
 /**
+@brief Identify the first active input file of an input key and the
+information needed to read its spatial coordinates
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] k Input key (e.g., weather, `eSW_InWeather`)
+@param[out] fIndex Position of the first active input variable of the key
+in `inVarInfo[k]` (the index file is at position 0)
+@param[out] fileName Name of the first active input file of the key
+@param[out] yxVarNames Names of the latitude/y and longitude/x coordinate
+variables of the input file
+@param[out] yDimName Name of the y-dimension of the input file
+@param[out] inPrimCRSIsGeo Specifies if the primary CRS of the input file is
+geographic
+*/
+static void get_first_infile_coord_info(
+    SW_DOMAIN *SW_Domain,
+    int k,
+    int *fIndex,
+    char **fileName,
+    char *yxVarNames[],
+    char **yDimName,
+    Bool *inPrimCRSIsGeo
+) {
+    SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+    char **varInfo;
+
+    /* Find the first input file within the key */
+    *fIndex = 1;
+    while (!SW_netCDFIn->readInVars[k][*fIndex + 1]) {
+        (*fIndex)++;
+    }
+
+    varInfo = SW_netCDFIn->inVarInfo[k][*fIndex];
+
+    yxVarNames[0] = varInfo[INYAXIS];
+    yxVarNames[1] = varInfo[INXAXIS];
+    *yDimName = varInfo[INYDIM];
+
+    if (strcmp(*yDimName, "NA") == 0) {
+        *yDimName = yxVarNames[0];
+    }
+
+    if (k == eSW_InWeather) {
+        *fileName =
+            SW_Domain->SW_PathInputs
+                .ncWeatherInFiles[*fIndex]
+                                 [SW_Domain->SW_PathInputs.weathStartFileIndex];
+    } else {
+        *fileName = SW_Domain->SW_PathInputs.ncInFiles[k][*fIndex];
+    }
+
+    *inPrimCRSIsGeo =
+        (Bool) (strcmp(varInfo[INGRIDMAPPING], "latitude_longitude") == 0);
+}
+
+/**
+@brief Select the domain coordinates that are used to compute the indices
+of an input file
+
+Indices of an input file with a geographic primary CRS are computed from
+the geographic domain coordinates, i.e., latitude/longitude (primary
+or auxiliary coordinates of the domain); otherwise, from the projected
+domain coordinates, i.e., y/x.
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] inPrimCRSIsGeo Specifies if the primary CRS of the input file is
+geographic
+@param[out] coordNames Names of the latitude/y and longitude/x domain
+coordinate variables
+@param[out] coordVals Values of the latitude/y and longitude/x domain
+coordinates (NULL if the domain does not provide them)
+@param[out] numCoordVals Number of values of each of the two domain
+coordinate variables
+*/
+static void get_index_domain_coords(
+    SW_DOMAIN *SW_Domain,
+    Bool inPrimCRSIsGeo,
+    char *coordNames[],
+    const double *coordVals[],
+    size_t numCoordVals[]
+) {
+    SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+    SW_NETCDF_OUT *SW_netCDFOut = &SW_Domain->OutDom.netCDFOutput;
+
+    /* Geographic coordinates are 2-D (auxiliary) if the domain is gridded
+       and its primary CRS is projected */
+    Bool geoCoordsAre2D = (Bool) (!SW_netCDFOut->primary_crs_is_geographic &&
+                                  !SW_Domain->isSimDomDiscrete);
+
+    if (inPrimCRSIsGeo) {
+        coordNames[0] = SW_netCDFOut->geo_YAxisName;
+        coordNames[1] = SW_netCDFOut->geo_XAxisName;
+        coordVals[0] = SW_netCDFIn->domYCoordsGeo;
+        coordVals[1] = SW_netCDFIn->domXCoordsGeo;
+
+        if (geoCoordsAre2D) {
+            numCoordVals[0] = numCoordVals[1] =
+                SW_netCDFIn->domYCoordGeoSize * SW_netCDFIn->domXCoordGeoSize;
+        } else {
+            numCoordVals[0] = SW_netCDFIn->domYCoordGeoSize;
+            numCoordVals[1] = SW_netCDFIn->domXCoordGeoSize;
+        }
+    } else {
+        coordNames[0] = SW_netCDFOut->proj_YAxisName;
+        coordNames[1] = SW_netCDFOut->proj_XAxisName;
+        coordVals[0] = SW_netCDFIn->domYCoordsProj;
+        coordVals[1] = SW_netCDFIn->domXCoordsProj;
+        numCoordVals[0] = SW_netCDFIn->domYCoordProjSize;
+        numCoordVals[1] = SW_netCDFIn->domXCoordProjSize;
+    }
+}
+
+/**
+@brief Check that an existing index file was created for the current
+simulation domain
+
+An index file created by SOILWAT2 is a copy of the domain file
+(see `SW_NC_create_template()`) with added index variables; thus, it
+contains the domain coordinates that were used to compute the indices.
+If the domain changed after the index file was created, then the
+indices point to wrong sites/grid cells of the input file.
+
+@param[in] indexFileID Identifier of the open index file
+@param[in] indexName Name of the index file (used for messages)
+@param[in] coordNames Names of the latitude/y and longitude/x domain
+coordinate variables that were used to compute the indices
+@param[in] coordVals Values of the latitude/y and longitude/x domain
+coordinates (a NULL entry is not checked)
+@param[in] numCoordVals Number of values of each of the two domain
+coordinate variables
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_index_domain_coords(
+    int indexFileID,
+    const char *indexName,
+    char *coordNames[],
+    const double *coordVals[],
+    const size_t numCoordVals[],
+    LOG_INFO *LogInfo
+) {
+    const int numCoordVars = 2;
+    const int maxCoordDims = 2;
+    int coordNum;
+    int varID = -1;
+    int nDims = 0;
+    int dimIDs[2] = {-1, -1};
+    int dimNum;
+    size_t dimLen = 0;
+    size_t numIndexVals;
+    size_t valNum;
+    Bool isMatch;
+    double *indexVals = NULL;
+
+    for (coordNum = 0; coordNum < numCoordVars; coordNum++) {
+        if (isnull(coordVals[coordNum])) {
+            continue;
+        }
+
+        if (nc_inq_varid(indexFileID, coordNames[coordNum], &varID) !=
+            NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Index file '%s' lacks the domain coordinate '%s'. "
+                "Delete the index file to recreate it.",
+                indexName,
+                coordNames[coordNum]
+            );
+            return; /* Exit function prematurely due to error */
+        }
+
+        /* Number of values of the coordinate variable in the index file */
+        isMatch =
+            (Bool) (nc_inq_varndims(indexFileID, varID, &nDims) == NC_NOERR &&
+                    nDims >= 1 && nDims <= maxCoordDims &&
+                    nc_inq_vardimid(indexFileID, varID, dimIDs) == NC_NOERR);
+
+        numIndexVals = 1;
+        for (dimNum = 0; isMatch && dimNum < nDims; dimNum++) {
+            SW_NC_get_dimlen_from_dimid(
+                indexFileID, dimIDs[dimNum], &dimLen, LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
+            numIndexVals *= dimLen;
+        }
+
+        isMatch = (Bool) (isMatch && numIndexVals == numCoordVals[coordNum]);
+
+        /* Values of the coordinate variable in the index file */
+        if (isMatch) {
+            indexVals = (double *) Mem_Malloc(
+                sizeof(double) * numIndexVals,
+                "check_index_domain_coords",
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
+
+            SW_NC_get_vals(
+                indexFileID,
+                &varID,
+                coordNames[coordNum],
+                NULL,
+                NULL,
+                SW_NC_CONV_TO_DOUBLE,
+                indexVals,
+                LogInfo
+            );
+
+            for (valNum = 0;
+                 !LogInfo->stopRun && isMatch && valNum < numIndexVals;
+                 valNum++) {
+                isMatch =
+                    (Bool) EQ(indexVals[valNum], coordVals[coordNum][valNum]);
+            }
+
+            free(indexVals);
+            indexVals = NULL;
+
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
+        }
+
+        if (!isMatch) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Index file '%s' is outdated: its domain coordinate '%s' "
+                "differs from the domain file. Delete the index file to "
+                "recreate it.",
+                indexName,
+                coordNames[coordNum]
+            );
+            return; /* Exit function prematurely due to error */
+        }
+    }
+}
+
+/**
+@brief Check that an existing index file matches the current simulation
+domain
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] k Input key (e.g., weather, `eSW_InWeather`)
+@param[in] indexName Name of the existing index file
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_existing_index_file(
+    SW_DOMAIN *SW_Domain, int k, char *indexName, LOG_INFO *LogInfo
+) {
+    int fIndex;
+    int indexFileID = -1;
+    char *fileName;
+    char *yxVarNames[2];
+    char *yDimName;
+    Bool inPrimCRSIsGeo;
+    char *domCoordNames[2];
+    const double *domCoordVals[2];
+    size_t numDomCoordVals[2];
+
+    get_first_infile_coord_info(
+        SW_Domain, k, &fIndex, &fileName, yxVarNames, &yDimName, &inPrimCRSIsGeo
+    );
+
+    get_index_domain_coords(
+        SW_Domain, inPrimCRSIsGeo, domCoordNames, domCoordVals, numDomCoordVals
+    );
+
+    SW_NC_open(indexName, NC_NOWRITE, &indexFileID, LogInfo);
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    check_index_domain_coords(
+        indexFileID,
+        indexName,
+        domCoordNames,
+        domCoordVals,
+        numDomCoordVals,
+        LogInfo
+    );
+
+    nc_close(indexFileID);
+}
+
+/**
 @brief Create index files as an interface between the domain that
 the program uses and the domain provided in input netCDFs
 
@@ -12190,8 +12483,6 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         SW_Domain->SW_PathInputs.ncInFiles[eSW_InDomain][vNCdom];
     char *domVarName =
         SW_Domain->netCDFInput.inVarInfo[eSW_InDomain][0][INNCVARNAME];
-    unsigned int weatherFileIndex =
-        SW_Domain->SW_PathInputs.weathStartFileIndex;
     int indexVarNDims = 0;
     int numVarsToWrite = 0;
     Bool has2DCoordVars;
@@ -12220,40 +12511,30 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 
     ForEachNCInKey(k) {
         if (SW_netCDFIn->readInVars[k][0] && SW_netCDFIn->useIndexFile[k]) {
-            fIndex = 1;
             indexVarNames[0] = indexVarNames[1] = NULL;
             has2DCoordVars = swFALSE;
             varIDs[0] = varIDs[1] = -1;
 
             indexName = SW_Domain->SW_PathInputs.ncInFiles[k][0];
 
-            if (!FileExists(indexName)) {
-                /* Find the first input file within the key */
-                while (!SW_netCDFIn->readInVars[k][fIndex + 1]) {
-                    fIndex++;
+            if (FileExists(indexName)) {
+                /* Reuse the index file if it matches the domain */
+                check_existing_index_file(SW_Domain, k, indexName, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto freeMem;
                 }
+            } else {
+                get_first_infile_coord_info(
+                    SW_Domain,
+                    k,
+                    &fIndex,
+                    &fileName,
+                    yxVarNames,
+                    &yDimName,
+                    &inPrimCRSIsGeo
+                );
 
                 varInfo = SW_netCDFIn->inVarInfo[k];
-
-                yxVarNames[0] = varInfo[fIndex][INYAXIS];
-                yxVarNames[1] = varInfo[fIndex][INXAXIS];
-                yDimName = SW_netCDFIn->inVarInfo[k][fIndex][INYDIM];
-
-                if (strcmp(yDimName, "NA") == 0) {
-                    yDimName = yxVarNames[0];
-                }
-
-                if (k == eSW_InWeather) {
-                    fileName = SW_Domain->SW_PathInputs
-                                   .ncWeatherInFiles[fIndex][weatherFileIndex];
-                } else {
-                    fileName = SW_Domain->SW_PathInputs.ncInFiles[k][fIndex];
-                }
-
-                inPrimCRSIsGeo = (Bool) (strcmp(
-                                             varInfo[fIndex][INGRIDMAPPING],
-                                             "latitude_longitude"
-                                         ) == 0);
 
                 if (inPrimCRSIsGeo) {
                     useDomYVals = SW_netCDFIn->domYCoordsGeo;

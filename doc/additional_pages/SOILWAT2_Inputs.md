@@ -538,6 +538,14 @@ input `"netCDFs"` if grid mappings are matching.
 SOILWAT2 can generate these automatically
 if needed and if not provided by the user.
 
+SOILWAT2 creates an index file only if it does not exist and
+reuses an existing index file in later runs.
+Delete index files after changing the simulation domain or
+the spatial coordinates of an input file, so that SOILWAT2 recreates them.
+SOILWAT2 stops with an error if the domain coordinates of an index file
+(a copy of the domain file) differ from those of the current domain.
+Changes to the spatial coordinates of an input file are not detected.
+
 The two variables `"domain"` and `"progress"` of the `"inDomain"` input group
 are always required. The provided information must match corresponding inputs
 from "desc_nc.in" (\ref desc_nc).
