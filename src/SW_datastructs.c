@@ -281,7 +281,7 @@ static double calcDistance(
 calculating the distance between two gridcells
 
 @param[in] numY Number of y coordinates
-@parma[in] numX Number of x coordinates
+@param[in] numX Number of x coordinates
 @param[in] location Location gathered from `getCoordLocInGrid`
 @param[in] firstCalc Specifies if this function is being used for the first time
 to get the first offset for the next grid to calculate the distance to
@@ -371,7 +371,7 @@ static void getXYOffsets(
 given edge node coordinates
 
 @param[in] numY Number of y coordinates
-@parma[in] numX Number of x coordinates
+@param[in] numX Number of x coordinates
 @param[in] yCoords Individual latitude/y coordiantes
 @param[in] xCoords Individual longitude/x coordiantes
 @param[in] location Location gathered from `getCoordLocInGrid`

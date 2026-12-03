@@ -1757,8 +1757,6 @@ static void set_active_out_periods(
 @param[in] posTimeInBnds Position of time coordinate values relative to bounds
 @param[in,out] startTime Start number of days when dealing with
     years between netCDF files (returns updated value)
-@param[in] numDaysToSim Total number of days to simulate based on
-    new end date compared to a previous run
 @param[in] timeSize Total time size for the output period being added to
 @param[out] newTimeVals Array of size "timeSize" holding the new time
     values to add to the output file
@@ -1774,7 +1772,6 @@ static void add_new_temp_to_unlimited(
     unsigned int startYr,
     int posTimeInBnds,
     double startTime,
-    size_t numDaysToSim,
     size_t timeSize,
     double **newTimeVals,
     double **newTimeBndsVals,
@@ -1813,10 +1810,10 @@ static void add_new_temp_to_unlimited(
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Restarting from cache file has less time steps to simulate "
+                "Restarting from cache file has fewer time steps to simulate "
                 "than previous run (before: %zu | now: %zu).",
                 *timeDimSize,
-                numDaysToSim
+                timeSize
             );
             return;
         }
@@ -3811,7 +3808,6 @@ void SW_NCOUT_create_output_files(
                                 rangeStart,
                                 SW_Domain->OutDom.netCDFOutput.posTimeInBnds,
                                 startTime[pd],
-                                SW_Domain->endSimDay,
                                 timeSize,
                                 &newTimeVals[pd],
                                 &newTimeBndsVals[pd],

@@ -2642,7 +2642,7 @@ void set_soillayers(
         LogError(
             LogInfo,
             LOGERROR,
-            "Number of layers in `set_soillayers()` is greather than %u (%u).",
+            "Number of layers in `set_soillayers()` is greater than %d (%u).",
             MAX_LAYERS,
             nlyrs
         );
