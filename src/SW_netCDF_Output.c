@@ -4665,11 +4665,11 @@ void SW_NCOUT_read_atts(
 
         /* Check to see if the line number contains a double or integer
          * value */
-        doIntConv = (Bool) ((keyID >= 24 && keyID <= 28) ||
+        doIntConv = (Bool) ((keyID >= 26 && keyID <= 28) ||
                             (keyID >= 34 && keyID <= 37));
         doDoubleConv = (Bool) ((keyID >= 9 && keyID <= 11) ||
                                (keyID >= 16 && keyID <= 18) ||
-                               (keyID >= 22 && keyID <= 23));
+                               (keyID >= 22 && keyID <= 25));
 
         if (doIntConv || doDoubleConv) {
             if (doIntConv) {
@@ -4816,10 +4816,10 @@ void SW_NCOUT_read_atts(
                 inBufdoubleRes;
             break;
         case 24:
-            SW_netCDFOut->crs_projsc.false_easting = inBufintRes;
+            SW_netCDFOut->crs_projsc.false_easting = inBufdoubleRes;
             break;
         case 25:
-            SW_netCDFOut->crs_projsc.false_northing = inBufintRes;
+            SW_netCDFOut->crs_projsc.false_northing = inBufdoubleRes;
             break;
         case 26:
             if (!infVal) {

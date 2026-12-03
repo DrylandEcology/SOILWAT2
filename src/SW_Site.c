@@ -2669,6 +2669,19 @@ void set_soillayers(
         return;
     }
 
+    if (nRegions < 1 || nRegions > MAX_TRANSP_REGIONS) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Number of transpiration regions in `set_soillayers()` must be "
+            "between 1 and %d (%u).",
+            MAX_TRANSP_REGIONS,
+            nRegions
+        );
+
+        return;
+    }
+
     SW_SiteIn->type_soilDensityInput = type_soilDensityInput;
 
     // Create new soil

@@ -2042,10 +2042,15 @@ void SW_NC_get_str_att_val(
             sizeof(char) * (attLen + 1), "SW_NC_get_str_att_val", LogInfo
         );
     } else if (attType == NC_STRING) {
-        strAtts = (char **) Mem_Malloc(
-            sizeof(char *) * attLen, "SW_NC_get_str_att_val", LogInfo
+        // Zero-initialized (and at least one element), so that
+        // nc_free_string() is safe even if nc_get_att_string() fails
+        strAtts = (char **) Mem_Calloc(
+            (attLen > 0) ? attLen : 1,
+            sizeof(char *),
+            "SW_NC_get_str_att_val",
+            LogInfo
         );
-    } else if (attType != NC_CHAR) {
+    } else {
         LogError(
             LogInfo,
             LOGERROR,
@@ -2073,8 +2078,7 @@ void SW_NC_get_str_att_val(
             varName,
             fileName
         );
-
-        return;
+        goto freeMem;
     }
 
     if (!isnull(strAtts)) {
@@ -2083,6 +2087,9 @@ void SW_NC_get_str_att_val(
         *strVal = (char *) Mem_Malloc(
             sizeof(char) * strLen, "SW_NC_get_str_att_val", LogInfo
         );
+        if (LogInfo->stopRun) {
+            goto freeMem; // Exit function prematurely due to error
+        }
 
         if (strLen == 1) {
             (*strVal)[0] = '\0';
@@ -2093,6 +2100,7 @@ void SW_NC_get_str_att_val(
         }
     }
 
+freeMem:
     if (!isnull(strAtts)) {
         nc_free_string(attLen, strAtts);
         free((void *) strAtts);

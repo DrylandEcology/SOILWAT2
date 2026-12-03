@@ -116,7 +116,6 @@ contain all of the following attributes, even though some of them are optional
 `longitude_of_central_meridian`, `latitude_of_projection_origin`,
 `false_easting`, `false_northing`, `longitude_of_prime_meridian`,
 `semi_major_axis`, and `inverse_flattening`.
-The values of `proj_false_easting` and `proj_false_northing` must be integers.
 
 #### Examples of unsupported grid mappings
 

@@ -1331,8 +1331,13 @@ TEST_F(SiteFixtureTest, SiteSoilDensityMissingDeathTest) {
 
 namespace {
 // Create three soil layers with set_soillayers() and a given soil density type
+// (and two transpiration regions if `regionLowerBounds` is NULL)
 void setThreeSoilLayers(
-    SW_RUN *sw, unsigned int type_soilDensityInput, LOG_INFO *LogInfo
+    SW_RUN *sw,
+    unsigned int type_soilDensityInput,
+    LOG_INFO *LogInfo,
+    LyrIndex nRegions = 2,
+    const double *regionLowerBounds = nullptr
 ) {
     const double dmax[] = {10., 20., 50.};
     const double soilDensity[] = {1.4, 1.4, 1.4};
@@ -1342,7 +1347,11 @@ void setThreeSoilLayers(
     const double psand[] = {0.5, 0.5, 0.5};
     const double pclay[] = {0.2, 0.2, 0.2};
     const double zeros[] = {0., 0., 0.};
-    const double regionLowerBounds[] = {20., 50.};
+    const double defaultRegionLowerBounds[] = {20., 50.};
+
+    if (regionLowerBounds == nullptr) {
+        regionLowerBounds = defaultRegionLowerBounds;
+    }
 
     set_soillayers(
         sw->VegProdIn,
@@ -1368,7 +1377,7 @@ void setThreeSoilLayers(
         zeros,
         zeros,
         zeros,
-        2,
+        nRegions,
         regionLowerBounds,
         &sw->RunIn.SiteRunIn.n_layers,
         LogInfo
@@ -1416,6 +1425,25 @@ TEST_F(SiteFixtureTest, SiteSetSoilLayersDensityTypeDeathTest) {
 
     // Shared input is not modified
     EXPECT_EQ(SW_Run.SiteIn->type_soilDensityInput, SW_MATRIC);
+}
+
+// Test that set_soillayers() rejects too many transpiration regions
+TEST_F(SiteFixtureTest, SiteSetSoilLayersTranspRegionsDeathTest) {
+    const double regionLowerBounds[MAX_TRANSP_REGIONS + 1] = {0.};
+    const LyrIndex n_transp_rgn = SW_Run.SiteIn->n_transp_rgn;
+
+    setThreeSoilLayers(
+        &SW_Run, SW_MATRIC, &LogInfo, MAX_TRANSP_REGIONS + 1, regionLowerBounds
+    );
+
+    // Detect failure by error message
+    EXPECT_THAT(
+        LogInfo.errorMsg,
+        HasSubstr("Number of transpiration regions in `set_soillayers()`")
+    );
+
+    // Shared input is not modified
+    EXPECT_EQ(SW_Run.SiteIn->n_transp_rgn, n_transp_rgn);
 }
 
 // Test that invalid soil temperature profiles are rejected
