@@ -1,5 +1,5 @@
 #include "include/generic.h"             // for Bool, swFALSE
-#include "include/SW_datastructs.h"      // for LOG_INFO
+#include "include/SW_datastructs.h"      // for LOG_INFO, SW_RUN
 #include "include/SW_Defines.h"          // for SWRC_PARAM_NMAX, SW_MISSING
 #include "include/SW_Main_lib.h"         // for sw_fail_on_error, sw_init_logs
 #include "include/SW_Site.h"             // for SWRC_check_parameters, chec...
@@ -1327,6 +1327,95 @@ TEST_F(SiteFixtureTest, SiteSoilDensityMissingDeathTest) {
     EXPECT_THAT(
         LogInfo.errorMsg, HasSubstr("Soil density type not recognized")
     );
+}
+
+namespace {
+// Create three soil layers with set_soillayers() and a given soil density type
+void setThreeSoilLayers(
+    SW_RUN *sw, unsigned int type_soilDensityInput, LOG_INFO *LogInfo
+) {
+    const double dmax[] = {10., 20., 50.};
+    const double soilDensity[] = {1.4, 1.4, 1.4};
+    const double f_gravel[] = {0.2, 0.2, 0.2};
+    const double evco[] = {0.6, 0.3, 0.1};
+    const double trco[] = {0.3, 0.3, 0.4};
+    const double psand[] = {0.5, 0.5, 0.5};
+    const double pclay[] = {0.2, 0.2, 0.2};
+    const double zeros[] = {0., 0., 0.};
+    const double regionLowerBounds[] = {20., 50.};
+
+    set_soillayers(
+        sw->VegProdIn,
+        &sw->VegProdSim,
+        sw->SiteIn,
+        &sw->RunIn.SiteRunIn,
+        &sw->SiteSim,
+        &sw->RunIn.SoilRunIn,
+        3,
+        dmax,
+        soilDensity,
+        type_soilDensityInput,
+        f_gravel,
+        evco,
+        trco,
+        trco,
+        trco,
+        trco,
+        trco,
+        trco,
+        psand,
+        pclay,
+        zeros,
+        zeros,
+        zeros,
+        2,
+        regionLowerBounds,
+        &sw->RunIn.SiteRunIn.n_layers,
+        LogInfo
+    );
+}
+} // namespace
+
+// Test that set_soillayers() uses the soil density type it is given
+TEST_F(SiteFixtureTest, SiteSetSoilLayersDensityType) {
+    // Inputs represent matric density
+    setThreeSoilLayers(&SW_Run, SW_MATRIC, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    EXPECT_EQ(SW_Run.SiteIn->type_soilDensityInput, SW_MATRIC);
+    EXPECT_DOUBLE_EQ(SW_Run.SiteSim.soilMatric_density[0], 1.4);
+    EXPECT_GT(
+        SW_Run.SiteSim.soilBulk_density[0], SW_Run.SiteSim.soilMatric_density[0]
+    );
+
+
+    // Inputs represent bulk density
+    setThreeSoilLayers(&SW_Run, SW_BULK, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    EXPECT_EQ(SW_Run.SiteIn->type_soilDensityInput, SW_BULK);
+    EXPECT_DOUBLE_EQ(SW_Run.SiteSim.soilBulk_density[0], 1.4);
+    EXPECT_GT(
+        SW_Run.SiteSim.soilBulk_density[0], SW_Run.SiteSim.soilMatric_density[0]
+    );
+}
+
+// Test that set_soillayers() rejects an unknown soil density type
+TEST_F(SiteFixtureTest, SiteSetSoilLayersDensityTypeDeathTest) {
+    SW_Run.SiteIn->type_soilDensityInput = SW_MATRIC;
+
+    setThreeSoilLayers(
+        &SW_Run, static_cast<unsigned int>(SW_MISSING), &LogInfo
+    );
+
+    // Detect failure by error message
+    EXPECT_THAT(
+        LogInfo.errorMsg,
+        HasSubstr("Soil density type in `set_soillayers()` not recognized")
+    );
+
+    // Shared input is not modified
+    EXPECT_EQ(SW_Run.SiteIn->type_soilDensityInput, SW_MATRIC);
 }
 
 // Test that invalid soil temperature profiles are rejected

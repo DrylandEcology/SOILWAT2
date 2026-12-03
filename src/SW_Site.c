@@ -2558,7 +2558,10 @@ them from an input file as _read_layers() does)
 @param[in] nlyrs The number of soil layers to create.
 @param[in] dmax Array of size \p nlyrs for depths [cm] of each soil layer
     measured from the surface
-@param[in] bd Array of size \p nlyrs of soil bulk density [g/cm3]
+@param[in] soilDensity Array of size \p nlyrs of soil density [g/cm3];
+    bulk or matric density as indicated by \p type_soilDensityInput
+@param[in] type_soilDensityInput Encodes whether \p soilDensity represents
+    matric density (\ref SW_MATRIC) or bulk density (\ref SW_BULK)
 @param[in] f_gravel Array of size \p nlyrs for volumetric gravel content [v/v]
 @param[in] evco Array of size \p nlyrs with bare-soil evaporation coefficients
     [0, 1] that sum up to 1.
@@ -2592,6 +2595,9 @@ them from an input file as _read_layers() does)
 
 @sideeffect After deleting any previous data in the soil layer array
     SW_Site.lyr, it creates new soil layers based on the argument inputs.
+@sideeffect Sets `type_soilDensityInput`, `n_transp_rgn`, and
+    `TranspRgnDepths` of \p SW_SiteIn; these replace the values from
+    `siteparam.in` for every run that shares \p SW_SiteIn.
 
 @note
 - This function is a modified version of the function _read_layers() in
@@ -2609,7 +2615,8 @@ void set_soillayers(
     SW_SOIL_RUN_INPUTS *SW_SoilRunIn,
     LyrIndex nlyrs,
     const double *dmax,
-    const double *bd,
+    const double *soilDensity,
+    unsigned int type_soilDensityInput,
     const double *f_gravel,
     const double *evco,
     const double *trco_treeNL,
@@ -2650,7 +2657,19 @@ void set_soillayers(
         return;
     }
 
-    SW_SiteIn->type_soilDensityInput = SW_BULK;
+    if (type_soilDensityInput != SW_MATRIC &&
+        type_soilDensityInput != SW_BULK) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Soil density type in `set_soillayers()` not recognized (%u).",
+            type_soilDensityInput
+        );
+
+        return;
+    }
+
+    SW_SiteIn->type_soilDensityInput = type_soilDensityInput;
 
     // Create new soil
     for (i = 0; i < nlyrs; i++) {
@@ -2660,7 +2679,7 @@ void set_soillayers(
         SW_SoilRunIn->width[lyrno] = dmax[i] - dmin;
         SW_SoilRunIn->depths[lyrno] = dmax[i];
         dmin = dmax[i];
-        SW_SoilRunIn->soilDensityInput[lyrno] = bd[i];
+        SW_SoilRunIn->soilDensityInput[lyrno] = soilDensity[i];
         SW_SoilRunIn->fractionVolBulk_gravel[lyrno] = f_gravel[i];
         SW_SoilRunIn->evap_coeff[lyrno] = evco[i];
 

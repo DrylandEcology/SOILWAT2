@@ -122,6 +122,7 @@ void create_test_soillayers(
         nlayers,
         dmax,
         bulkd,
+        SW_BULK,
         f_gravel,
         evco,
         trco_tree,
