@@ -91,7 +91,7 @@ Two input files select and describe outputs.
   * for each output group (`KEY`) whether it is produced and how daily values
     are summarized across an output period (`SUMTYPE`: `OFF`, `SUM`, `AVG`,
     or `FIN`),
-  * the output directory (`outputDir`), and
+  * the output directory (`outputDir`; required once, on any line), and
   * the names of the output files in text-mode.
 
 The comments in \ref outsetupin describe the variables, and their units,

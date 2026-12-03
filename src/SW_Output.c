@@ -46,6 +46,7 @@ History:
 #include "include/SW_VegProd.h"        // for echo_VegProd
 #include "include/Times.h"             // for Time_days_in_month, WKDAYS
 #include <stdio.h>                     // for snprintf, fprintf
+#include <stdlib.h>                    // for free
 #include <string.h>                    // for strcmp, memccpy, memset
 
 // Array-based output declarations:
@@ -61,7 +62,6 @@ History:
 #if defined(SWNETCDF)
 #include "include/SW_netCDF_General.h" // for vNCdom
 #include "include/SW_netCDF_Output.h"  // for SW_NCOUT_alloc_files, SW_NCO...
-#include <stdlib.h>                    // for free
 #endif
 
 /* Note: `get_XXX` functions are declared in `SW_Output.h`
@@ -3046,8 +3046,10 @@ We have two options to specify time steps:
 @param[in,out] OutDom Struct of type SW_OUT_DOM that holds output
     information that do not change throughout simulation runs
 @param[in] txtInFiles Array of program in/output files
-@param[in,out] outDir Directory output files will be written to;
-return an updated name to this directory after reading output input file
+@param[out] outDir Directory output files will be written to, i.e.,
+    the value of `outputDir` (with a trailing slash); `outputDir` is required
+    exactly once and may be specified on any line. The directory is
+    prepended to all output file names after all lines are read.
 @param[out] LogInfo Holds information on warnings and errors
  */
 void SW_OUT_read(
@@ -3092,6 +3094,7 @@ void SW_OUT_read(
     IntUS i;
     Bool useTimeStep = swFALSE;
     Bool seenTimeStep = swFALSE;
+    Bool seenOutDir = swFALSE;
     IntUS *used_OUTNPERIODS = &OutDom->used_OUTNPERIODS;
 
     /* these dims come from the orig format str */
@@ -3163,23 +3166,8 @@ void SW_OUT_read(
             keyname, outputFileKeys, nOutFileKeys, &outFileIndex
         );
         if (isOutFileKey) {
-            resSNP = snprintf(
-                relOutFileName, sizeof relOutFileName, "%s%s", outDir, tempBuff
-            );
-            if (resSNP < 0 || (unsigned) resSNP >= sizeof relOutFileName) {
-                LogError(
-                    LogInfo,
-                    LOGERROR,
-                    "Output filename is too long: <output dir> + '%s'. "
-                    "The output directory is automatically prepended "
-                    "to the filename so the file is relative to it.",
-                    tempBuff
-                );
-            }
-            if (LogInfo->stopRun) {
-                goto closeFile;
-            }
-
+            // The output directory is prepended after all lines are read
+            // so that `outputDir` may be specified on any line
             if (seenOutFile[outFileIndex]) {
                 LogError(
                     LogInfo,
@@ -3199,7 +3187,10 @@ void SW_OUT_read(
                 goto closeFile;
             } else {
                 outTxtIndex = SW_NINFILES + outFileIndex;
-                txtInFiles[outTxtIndex] = Str_Dup(relOutFileName, LogInfo);
+                txtInFiles[outTxtIndex] = Str_Dup(tempBuff, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
 
                 nFoundOutFiles++;
                 seenOutFile[outFileIndex] = swTRUE;
@@ -3273,6 +3264,19 @@ void SW_OUT_read(
             );
 
         } else if (Str_CompareI(keyname, (char *) outDirKey) == 0) {
+            if (seenOutDir) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s: '%s' is specified more than once (line %d).",
+                    MyFileName,
+                    outDirKey,
+                    itemno
+                );
+                goto closeFile;
+            }
+            seenOutDir = swTRUE;
+
             strLen = strlen(tempBuff);
             resSNP = snprintf(
                 outDir,
@@ -3288,6 +3292,7 @@ void SW_OUT_read(
                     "output path name is too long: '%s'.",
                     tempBuff
                 );
+                goto closeFile;
             }
 
         } else { /* Reading an output key */
@@ -3415,6 +3420,45 @@ void SW_OUT_read(
             SW_NOUTFILES
         );
         goto closeFile;
+    }
+
+    if (!seenOutDir) {
+        LogError(
+            LogInfo, LOGERROR, "%s: '%s' is missing.", MyFileName, outDirKey
+        );
+        goto closeFile;
+    }
+
+    // Prepend output directory to output file names
+    // (independent of the line order in the output setup file)
+    for (outFileIndex = 0; outFileIndex < SW_NOUTFILES; outFileIndex++) {
+        outTxtIndex = SW_NINFILES + (int) outFileIndex;
+
+        resSNP = snprintf(
+            relOutFileName,
+            sizeof relOutFileName,
+            "%s%s",
+            outDir,
+            txtInFiles[outTxtIndex]
+        );
+        if (resSNP < 0 || (unsigned) resSNP >= sizeof relOutFileName) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Output filename is too long: '%s' + '%s'. "
+                "The output directory is automatically prepended "
+                "to the filename so the file is relative to it.",
+                outDir,
+                txtInFiles[outTxtIndex]
+            );
+            goto closeFile;
+        }
+
+        free(txtInFiles[outTxtIndex]);
+        txtInFiles[outTxtIndex] = Str_Dup(relOutFileName, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
     }
 
     // Determine which output periods are turned on for at least one output key
