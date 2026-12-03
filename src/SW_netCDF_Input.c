@@ -5015,6 +5015,8 @@ static void read_domain_coordinates(
     const size_t *nullCount = NULL;
     Bool allocArrays[] = {swFALSE, swFALSE, swFALSE, swFALSE};
     Bool validY;
+    const double *latVals;
+    size_t lastLat;
     int numDimsInVar = 0;
     int dimIDs[] = {-1, -1};
     int varIDs[] = {-1, -1};
@@ -5153,7 +5155,7 @@ static void read_domain_coordinates(
                 domCoordVarNames[index],
                 nullStart,
                 nullCount,
-                SW_NC_NO_CONV_TO_DOUBLE,
+                SW_NC_CONV_TO_DOUBLE,
                 *domCoordArrs[index],
                 LogInfo
             );
@@ -5162,14 +5164,15 @@ static void read_domain_coordinates(
             }
 
             if (primCRSIsGeo && index == 0) {
-                /* Check first and laste value of latitude */
+                /* Check first and last value of latitude */
+                latVals = *domCoordArrs[index];
+                lastLat =
+                    (*domCoordSizes[index] > 0) ? *domCoordSizes[index] - 1 : 0;
                 validY =
-                    (Bool) ((GE(*(domCoordArrs[index])[0], -90.0) &&
-                             LE(*(domCoordArrs[index])[0], 90.0)) ||
-                            (GE(*(domCoordArrs[index])[*domCoordSizes[0] - 1],
-                                -90.0) &&
-                             LE(*(domCoordArrs[index])[*domCoordSizes[0] - 1],
-                                90.0)));
+                    (Bool) (*domCoordSizes[index] > 0 &&
+                            GE(latVals[0], -90.0) && LE(latVals[0], 90.0) &&
+                            GE(latVals[lastLat], -90.0) &&
+                            LE(latVals[lastLat], 90.0));
 
                 if (!validY) {
                     LogError(
