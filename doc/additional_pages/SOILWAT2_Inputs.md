@@ -181,6 +181,99 @@ The following variable attributes are recognized:
 
 
 <hr>
+\section input_checks Input checks and preparation of nc-based runs
+
+SOILWAT2 checks inputs at two stages:
+  * setup: once for the simulation domain, before any simulation unit
+    (site or grid cell) is set up;
+  * simulation: for each simulation unit, while it is set up and,
+    for daily weather, for each simulated year.
+
+An error during setup stops the program.
+An error for one simulation unit fails only that unit: the error is written
+to the logfile and, in nc-based mode, the unit is marked as failed
+(value `-1`) in the progress file; the other units continue.
+
+### Option `-p`: prepare files without simulating
+
+`SOILWAT2 -p` runs the setup and then stops with the message
+"completed simulation preparations." It creates (if missing)
+  * the domain template and the progress file,
+  * the index files,
+  * the output netCDF files, and
+  * the netCDF cache file.
+
+Option `-p` applies only to nc-based runs (nc and mpi mode).
+In txt mode, `-p` is accepted but has no effect: the simulations run.
+
+Output files are created once and reused by later runs.
+The chunking of their variables depends on how the run that created them
+divides the domain:
+  * nc mode: the spatial chunk size is about the square root of the number of
+    sites (or of the size of each grid axis);
+  * mpi mode: the spatial chunk size is the extent of the subdomain of each
+    process, i.e., it depends on the number of processes;
+  * both modes: the temporal chunk size is derived from the available memory
+    (`AvailableMem` in `Input_nc/system.in`) and the size of the domain.
+
+Existing output files are not checked for their chunking.
+Therefore, prepare the output files with the same mode, number of processes,
+and `AvailableMem` as the production run; otherwise, the production run
+writes into chunks that do not match its decomposition, which may slow down
+parallel output.
+
+### Checks that occur during setup (included in a `-p` run)
+
+  * Text inputs: \ref filesin and all text-based input files are read;
+    reading checks their format and, for many values, their ranges.
+  * nc-based configuration: \ref SW2_netCDF_input_variables and
+    \ref SW2_netCDF_output_variables are read; units of input variables are
+    checked for convertibility to SOILWAT2 units.
+  * Domain: the domain file is checked against the domain inputs
+    (\ref domainin), e.g., dimensions and coordinates.
+  * Soil inputs: the soil variables required by the selected methods
+    (e.g., estimation of SWRC parameters by a pedotransfer function versus
+    SWRC parameters as inputs) are enabled.
+  * Input files: each enabled netCDF input file is checked against the
+    domain or its index file (dimensions, coordinates);
+    temporal indices of weather input files are determined.
+  * Memory: the minimum memory required by a simulation unit is checked
+    against the available memory.
+
+These checks concern the structure of the inputs (configuration, files,
+dimensions, coordinates, units). They do not concern the values of
+inputs that vary among simulation units.
+
+### Checks that occur only during simulations (not included in a `-p` run)
+
+  * Output units: units of output variables are checked for
+    convertibility.
+  * Values of nc-based inputs (spatial, topographic, climate, site,
+    vegetation, and soil inputs) are read for each simulation unit
+    when the simulation set starts.
+  * Each simulation unit is set up; this checks, e.g.,
+    - mean monthly climate (sky) inputs,
+    - site parameters and the number of soil layers,
+    - compatibility of the selected SWRC and pedotransfer function,
+    - SWRC parameters of the organic soil components,
+    - soil properties of each soil layer, and
+    - the soil temperature profile.
+  * Vegetation inputs are checked when the vegetation of a simulation unit
+    is calculated at the start of the simulation.
+  * Daily weather is read in blocks of years; the weather of a year is
+    checked when that year is simulated (after imputation of missing values
+    and after scaling). An invalid value in a later year is detected only
+    when the simulation reaches that year.
+
+Consequently, a successful `-p` run shows that domain, configuration,
+input files, and input units are consistent; it does not show that the
+values of the inputs of each simulation unit are valid.
+Option `-s <number>` runs the full setup and the given number of days for all
+simulation units; it therefore checks the inputs of each simulation unit,
+but daily weather only for the simulated period.
+
+
+<hr>
 \section weather_inputs Weather inputs
 
 ### Activation and sources of weather inputs

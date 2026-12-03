@@ -304,6 +304,11 @@ void sw_init_args(
             *prepareFiles = swTRUE;
 #else
             *prepareFiles = swFALSE;
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Option -p is ignored in txt mode; simulations will run."
+            );
 #endif
             break;
 
