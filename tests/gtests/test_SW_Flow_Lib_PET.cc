@@ -1705,6 +1705,33 @@ TEST(AtmDemSimTest, PETpetfuncLimitsVaporPressure) {
     EXPECT_GT(petDry, petIce);
 }
 
+// Test that `petfunc()` returns at least 0.01 cm / day but does not mask NaN
+TEST(AtmDemSimTest, PETpetfuncNaN) {
+    LOG_INFO LogInfo;
+    sw_init_logs(NULL, &LogInfo);
+
+    double slope;
+    double const temp = -10.;
+    double const H_gt = 0.;
+    double const elev = 1000.;
+    double const reflec = 0.15;
+    double const cloudcov = 100.;
+    // Saturated air: no vapor pressure deficit, i.e., no aerodynamic term
+    double const vp = svp(temp, swTRUE, &slope);
+    double pet;
+
+    // No irradiation and saturated air: net radiation is negative and
+    // so is the unconstrained PET, i.e., PET is the minimum value
+    pet = petfunc(H_gt, temp, elev, reflec, vp, 0., cloudcov, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_DOUBLE_EQ(pet, 0.01);
+
+    // NaN input (wind speed) results in NaN
+    pet = petfunc(H_gt, temp, elev, reflec, vp, NAN, cloudcov, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_TRUE(isnan(pet));
+}
+
 // Test `petfunc()`
 TEST(AtmDemSimTest, PETpetfunc) {
     SW_ATMD_SIM SW_AtmDemSim;

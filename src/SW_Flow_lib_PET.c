@@ -1750,7 +1750,8 @@ deficit is not negative.
 @param cloudcov Average cloud cover [%]
 @param[out] LogInfo Holds information on warnings and errors
 
-@return Potential evapotranspiration [cm / day]
+@return Potential evapotranspiration [cm / day], at least 0.01 cm / day;
+    NaN if the inputs result in NaN
 */
 double petfunc(
     double H_g,
@@ -1885,7 +1886,8 @@ double petfunc(
     //       these units cancel each other out. Thus, we use here [kPa / K]
     pet = (delta * Rn + gamma * Ea) / (delta + gamma);
 
-    return fmax(0.1 * pet, 0.01); // PET [cm / day]
+    // PET [cm / day]; at least 0.01 cm / day, but NaN is not masked
+    return isnan(pet) ? pet : fmax(0.1 * pet, 0.01);
 }
 
 /**
