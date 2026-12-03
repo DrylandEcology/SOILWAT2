@@ -4974,6 +4974,9 @@ static void alloc_dom_coord_info(
             *domCoordArrs[coordArr] = (double *) Mem_Malloc(
                 sizeof(double) * allocSize, "alloc_dom_coord_info", LogInfo
             );
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
 
             for (coordIndex = 0; coordIndex < allocSize; coordIndex++) {
                 (*domCoordArrs[coordArr])[coordIndex] = 0.0;
@@ -5012,14 +5015,10 @@ static void read_domain_coordinates(
     const size_t *nullCount = NULL;
     Bool allocArrays[] = {swFALSE, swFALSE, swFALSE, swFALSE};
     Bool validY;
-    int numDimsInVar[] = {0, 0};
+    int numDimsInVar = 0;
     int dimIDs[] = {-1, -1};
-    int numIter;
     int varIDs[] = {-1, -1};
-    int result;
-    int dimIter;
     int firstDimID;
-    size_t temp;
 
     char *domCoordNames[2]; /* Set later */
 
@@ -5063,76 +5062,67 @@ static void read_domain_coordinates(
         }
     }
 
+    /* Each coordinate variable must have exactly one dimension
+       (see CF convention section 5 Coordinate Systems and Domain);
+       2-D coordinates (curvilinear grids) are not supported */
     for (index = 0; index < numDims; index++) {
-        if (nc_inq_varndims(domFileID, varIDs[index], &numDimsInVar[index]) !=
+        if (nc_inq_varndims(domFileID, varIDs[index], &numDimsInVar) !=
             NC_NOERR) {
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Could not get the number of dimensions from the variable '%s' "
-                "in "
-                "domain file.",
+                "Could not get the number of dimensions from the variable "
+                "'%s' in domain file.",
                 domCoordNames[index]
             );
-        } else if (numDimsInVar[index] > 2) {
+        } else if (numDimsInVar != 1) {
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Domain file contains a coordinate variable (%s) with more "
-                "than two "
-                "dimensions.",
-                domCoordNames[index]
-            );
-        } else if (primCRSIsGeo && numDimsInVar[index] > 1) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Geographical dimensions can only have one dimension (%s has "
-                "%d).",
+                "Domain coordinate variable '%s' must have exactly one "
+                "dimension (it has %d).",
                 domCoordNames[index],
-                numDimsInVar[index]
+                numDimsInVar
+            );
+        } else if (nc_inq_vardimid(domFileID, varIDs[index], &dimIDs[index]) !=
+                   NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Could not get the dimension identifier of the variable '%s' "
+                "in domain file.",
+                domCoordNames[index]
             );
         }
         if (LogInfo->stopRun) {
-            return;
+            return; /* Exit function prematurely due to error */
         }
-    }
 
-    numIter = (numDimsInVar[0] == 1) ? numDims : 1;
-    for (index = 0; index < numIter; index++) {
-        result = nc_inq_vardimid(
-            domFileID, varIDs[index], (numIter == 1) ? dimIDs : &dimIDs[index]
+        SW_NC_get_dimlen_from_dimid(
+            domFileID, dimIDs[index], domCoordSizes[index], LogInfo
         );
-        if (result != NC_NOERR) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Could not get the dimension IDs of the variable '%s' in "
-                "domain file.",
-                domCoordNames[index]
-            );
-            return;
-        }
-
-        for (dimIter = 0; dimIter < numDimsInVar[0]; dimIter++) {
-            SW_NC_get_dimlen_from_dimid(
-                domFileID,
-                dimIDs[dimIter + index],
-                domCoordSizes[dimIter + index],
-                LogInfo
-            );
+        if (LogInfo->stopRun) {
+            return; /* Exit function prematurely due to error */
         }
     }
 
+    if (!isSimDomDiscrete && dimIDs[0] == dimIDs[1]) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Domain coordinate variables '%s' and '%s' must have different "
+            "dimensions.",
+            domCoordNames[0],
+            domCoordNames[1]
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* The domain file must have a dimension named as the first (y or site)
+       coordinate variable */
     SW_NC_get_dim_identifier(domFileID, domCoordNames[0], &firstDimID, LogInfo);
     if (LogInfo->stopRun) {
-        return;
-    }
-
-    if (numDimsInVar[0] == 2 && firstDimID == dimIDs[1]) {
-        temp = *(domCoordSizes[0]);
-        *(domCoordSizes[0]) = *(domCoordSizes[1]);
-        *(domCoordSizes[1]) = temp;
+        return; /* Exit function prematurely due to error */
     }
 
     if (!primCRSIsGeo) {

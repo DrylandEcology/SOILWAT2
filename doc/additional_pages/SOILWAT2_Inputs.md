@@ -83,6 +83,13 @@ SOILWAT2 does not transform coordinates between coordinate reference systems;
 it compares the attributes of a grid mapping among files and
 copies them to the files that it creates.
 
+The primary coordinate variables of a gridded domain (`lat` and `lon`,
+if the primary CRS is geographic; `y` and `x`, if it is projected)
+must be one-dimensional and use two different dimensions;
+two-dimensional `lat` and `lon` are accepted only as auxiliary coordinates
+of a projected domain. Curvilinear grids, i.e., grids with only
+two-dimensional coordinate variables, are not supported.
+
 #### Supported grid mappings
 
 | CRS        | Grid mapping                   | Standard parallels (`proj_standard_parallel`) | Notes |
