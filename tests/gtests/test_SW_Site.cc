@@ -1481,33 +1481,77 @@ TEST_F(SiteFixtureTest, SiteSoilTemperatureProfileDeathTest) {
     }
 }
 
-// Test number of soil temperature layers, including values that
-// `checkSiteParameters()` rejects: no unsigned wrap
-TEST_F(SiteFixtureTest, SiteSoilTemperatureNumberOfLayers) {
+// Test that checkSiteParameters() resets soil temperature profiles with
+// too many layers or partial layers to default values (with a warning)
+TEST_F(SiteFixtureTest, SiteSoilTemperatureProfileReset) {
     struct StProfile {
         double stMaxDepth;
         double stDeltaX;
-        unsigned int stNRGR;   // expected number
         double stMaxDepthUsed; // expected depth, e.g., reset to default
+        double stDeltaXUsed;   // expected width, e.g., reset to default
+        Bool expectWarning;
     };
 
     const StProfile cases[] = {
         // valid profiles
-        {990., 15., 65u, 990.},
-        {1485., 15., 98u, 1485.}, // largest accepted number of layers
+        {990., 15., 990., 15., swFALSE},
+        {1485., 15., 1485., 15., swFALSE}, // largest accepted number of layers
+        {15., 15., 15., 15., swFALSE},
         // reset to default values: too many layers
-        {1500., 15., 65u, 990.},
-        {990., 1e-15, 65u, 990.},
-        {990., 0., 65u, 990.},
+        {1500., 15., 990., 15., swTRUE},
+        {990., 1., 990., 15., swTRUE},
         // reset to default values: not divisible
-        {1000., 15., 65u, 990.},
-        {10., 15., 65u, 990.},
-        {0., 0., 65u, 990.},
-        {NAN, 15., 65u, 990.},
-        // no reset
-        {0., 15., 0u, 0.},
-        {1e-15, 3e-15, 0u, 1e-15},
-        {-990., 15., 0u, -990.}
+        {1000., 15., 990., 15., swTRUE},
+        {20., 15., 990., 15., swTRUE}
+    };
+
+    for (const auto &c : cases) {
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+
+        SW_Run.SiteIn->stMaxDepth = c.stMaxDepth;
+        SW_Run.SiteIn->stDeltaX = c.stDeltaX;
+
+        checkSiteParameters(SW_Run.SiteIn, &local_LogInfo);
+        // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &local_LogInfo);
+
+        EXPECT_EQ(local_LogInfo.numWarnings > 0, c.expectWarning != swFALSE)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+        EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stMaxDepth, c.stMaxDepthUsed)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+        EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stDeltaX, c.stDeltaXUsed)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+    }
+}
+
+// Test number of soil temperature layers, including values that
+// `checkSiteParameters()` rejects or resets: no unsigned wrap, and
+// SW_SIT_init_run() does not modify the (shared) soil temperature inputs
+TEST_F(SiteFixtureTest, SiteSoilTemperatureNumberOfLayers) {
+    struct StProfile {
+        double stMaxDepth;
+        double stDeltaX;
+        unsigned int stNRGR; // expected number
+    };
+
+    const StProfile cases[] = {
+        // valid profiles
+        {990., 15., 65u},
+        {1485., 15., 98u}, // largest accepted number of layers
+        // too many layers (rejected by soil_temperature_setup())
+        {1500., 15., MAX_ST_RGR},
+        {990., 1e-15, MAX_ST_RGR},
+        {990., 0., MAX_ST_RGR},
+        // not divisible: truncated
+        {1000., 15., 65u},
+        // less than one layer or NaN
+        {10., 15., 0u},
+        {0., 0., 0u},
+        {NAN, 15., 0u},
+        {0., 15., 0u},
+        {1e-15, 3e-15, 0u},
+        {-990., 15., 0u}
     };
 
     for (const auto &c : cases) {
@@ -1532,8 +1576,14 @@ TEST_F(SiteFixtureTest, SiteSoilTemperatureNumberOfLayers) {
 
         EXPECT_EQ(SW_Run.SiteSim.stNRGR, c.stNRGR)
             << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
-        EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stMaxDepth, c.stMaxDepthUsed)
-            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+
+        // Inputs are not modified
+        if (isnan(c.stMaxDepth)) {
+            EXPECT_TRUE(isnan(SW_Run.SiteIn->stMaxDepth));
+        } else {
+            EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stMaxDepth, c.stMaxDepth);
+        }
+        EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stDeltaX, c.stDeltaX);
     }
 }
 
@@ -1569,6 +1619,11 @@ TEST_F(SiteFixtureTest, SiteSoilTemperatureProfileOneLayerDeathTest) {
         SW_Run.SiteIn->use_soil_temp = c.useSoilTemp;
         SW_Run.SiteIn->stMaxDepth = c.stMaxDepth;
         SW_Run.SiteIn->stDeltaX = 15.;
+
+        // Resets inconsistent profiles to default values
+        checkSiteParameters(SW_Run.SiteIn, &local_LogInfo);
+        // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &local_LogInfo);
 
         SW_Run.RunIn.SiteRunIn.n_layers = c.nLayers;
         ForEachSoilLayer(s, c.nLayers) {

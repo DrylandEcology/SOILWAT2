@@ -2143,7 +2143,22 @@ Label_End_Read:
 closeFile: { CloseFile(&f, LogInfo); }
 }
 
+/**
+@brief Check site inputs that are shared by all simulation runs
+
+@param[in,out] SW_SiteIn Struct of type SW_SITE_INPUTS describing the
+    site's input values
+@param[out] LogInfo Holds information on warnings and errors
+
+@sideeffect Resets `stMaxDepth` and `stDeltaX` of \p SW_SiteIn to their
+    default values (with a warning) if the soil temperature profile
+    has too many layers or if its depth is not divisible by the layer width.
+*/
 void checkSiteParameters(SW_SITE_INPUTS *SW_SiteIn, LOG_INFO *LogInfo) {
+    const double default_stMaxDepth = 990.;
+    const double default_stDeltaX = 15.;
+    double tmp_stNRGR;
+    Bool too_many_RGR;
 
     /* Checks: Soil water content initialization, minimum, and wet condition */
     /* No checks: different magnitudes and signs have been used historically
@@ -2338,6 +2353,56 @@ void checkSiteParameters(SW_SITE_INPUTS *SW_SiteIn, LOG_INFO *LogInfo) {
             SW_SiteIn->stDeltaX,
             SW_SiteIn->stMaxDepth
         );
+        return;
+    }
+
+    // Reset to default values if the soil temperature profile has
+    // too many layers (because we will use loops such as
+    // `for (i = 0; i <= nRgr + 1; i++)`) or partial layers
+    // (which we don't deal with); the number of soil temperature layers
+    // (`stNRGR`) is set by `SW_SIT_init_run()`
+    tmp_stNRGR = SW_SiteIn->stMaxDepth / SW_SiteIn->stDeltaX;
+    too_many_RGR = (Bool) (tmp_stNRGR >= MAX_ST_RGR);
+
+    if (too_many_RGR ||
+        !EQ(fmod(SW_SiteIn->stMaxDepth, SW_SiteIn->stDeltaX), 0.0)) {
+
+        if (too_many_RGR) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "User provided too many soil temperature layers "
+                "(%g, must be less than %d). "
+                "Simulation continues with adjusted values: "
+                "profile depth = %.1f [cm] (from %.1f); "
+                "layer width = %.1f [cm] (from %.1f).",
+                floor(tmp_stNRGR),
+                MAX_ST_RGR,
+                default_stMaxDepth,
+                SW_SiteIn->stMaxDepth,
+                default_stDeltaX,
+                SW_SiteIn->stDeltaX
+            );
+        } else {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "User provided inconsistent soil temperature profile "
+                "(profile depth %.1f was not divisible by layer width %.1f). "
+                "Simulation continues with adjusted values: "
+                "profile depth = %.1f [cm] (from %.1f); "
+                "layer width = %.1f [cm] (from %.1f).",
+                SW_SiteIn->stMaxDepth,
+                SW_SiteIn->stDeltaX,
+                default_stMaxDepth,
+                SW_SiteIn->stMaxDepth,
+                default_stDeltaX,
+                SW_SiteIn->stDeltaX
+            );
+        }
+
+        SW_SiteIn->stMaxDepth = default_stMaxDepth;
+        SW_SiteIn->stDeltaX = default_stDeltaX;
     }
 }
 
@@ -3057,11 +3122,6 @@ void SW_SIT_init_run(
     double acc = 0.0;
     double lyrTop; /* Depth of the top of a soil layer [cm] */
     double tmp_stNRGR;
-
-    double default_stMaxDepth = 990.;
-    double default_stDeltaX = 15.;
-    unsigned int default_stNRGR =
-        (unsigned int) (default_stMaxDepth / default_stDeltaX - 1);
 
     Bool hasOM = swFALSE;
 
@@ -3783,69 +3843,18 @@ void SW_SIT_init_run(
         }
     }
 
-    // getting the number of regressions, for use in the soil_temperature
-    // function
-    tmp_stNRGR = (SW_SiteIn->stMaxDepth / SW_SiteIn->stDeltaX);
+    // Number of soil temperature layers (regressions), for use in the
+    // soil_temperature function; `stMaxDepth` and `stDeltaX` are checked
+    // (and reset to default values if necessary) by `checkSiteParameters()`
+    tmp_stNRGR = SW_SiteIn->stMaxDepth / SW_SiteIn->stDeltaX;
 
-    Bool too_many_RGR = (Bool) (tmp_stNRGR >= MAX_ST_RGR);
-
-    if (too_many_RGR) {
-        SW_SiteSim->stNRGR = MAX_ST_RGR; // replaced by default value below
+    if (tmp_stNRGR >= MAX_ST_RGR) {
+        // unchecked inputs: rejected by `soil_temperature_setup()`
+        SW_SiteSim->stNRGR = MAX_ST_RGR;
     } else {
         // avoid unsigned wrap (ratio < 1) and undefined conversion (NaN)
         SW_SiteSim->stNRGR =
             (tmp_stNRGR >= 1.) ? (unsigned int) tmp_stNRGR - 1 : 0;
-    }
-
-    if (!EQ(fmod(SW_SiteIn->stMaxDepth, SW_SiteIn->stDeltaX), 0.0) ||
-        too_many_RGR) {
-
-        if (too_many_RGR) {
-            // because we will use loops such `for (i = 0; i <= nRgr + 1; i++)`
-            LogError(
-                LogInfo,
-                LOGWARN,
-                "User provided too many soil temperature layers "
-                "(%g, must be less than %d). "
-                "Simulation continues with adjusted values: "
-                "profile depth = %.1f [cm] (from %.1f); "
-                "layer width = %.1f [cm] (from %.1f); "
-                "with n = %u layers (from %g).",
-                floor(tmp_stNRGR),
-                MAX_ST_RGR,
-                default_stMaxDepth,
-                SW_SiteIn->stMaxDepth,
-                default_stDeltaX,
-                SW_SiteIn->stDeltaX,
-                default_stNRGR,
-                floor(tmp_stNRGR) - 1.
-            );
-        } else {
-            // because we don't deal with partial layers
-            LogError(
-                LogInfo,
-                LOGWARN,
-                "User provided inconsistent soil temperature profile "
-                "(profile depth %.1f was not divisible by layer width %.1f). "
-                "Simulation continues with adjusted values: "
-                "profile depth = %.1f [cm] (from %.1f); "
-                "layer width = %.1f [cm] (from %.1f); "
-                "with n = %u layers (from %u).",
-                SW_SiteIn->stMaxDepth,
-                SW_SiteIn->stDeltaX,
-                default_stMaxDepth,
-                SW_SiteIn->stMaxDepth,
-                default_stDeltaX,
-                SW_SiteIn->stDeltaX,
-                default_stNRGR,
-                SW_SiteSim->stNRGR
-            );
-        }
-
-        // resets it to the default values
-        SW_SiteIn->stMaxDepth = default_stMaxDepth;
-        SW_SiteIn->stDeltaX = default_stDeltaX;
-        SW_SiteSim->stNRGR = default_stNRGR;
     }
 
     // Soil temperature of a one-layer soil is interpolated between the depth of
