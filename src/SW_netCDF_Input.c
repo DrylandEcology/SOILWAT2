@@ -12276,6 +12276,11 @@ contains the domain coordinates that were used to compute the indices.
 If the domain changed after the index file was created, then the
 indices point to wrong sites/grid cells of the input file.
 
+Coordinate values are compared within the spatial tolerance of the domain
+(as are the coordinates of input files).
+An index file that is not made by SOILWAT2 may lack the domain coordinates;
+such a file cannot be checked and is used with a warning.
+
 @param[in] indexFileID Identifier of the open index file
 @param[in] indexName Name of the index file (used for messages)
 @param[in] coordNames Names of the latitude/y and longitude/x domain
@@ -12284,6 +12289,8 @@ coordinate variables that were used to compute the indices
 coordinates (a NULL entry is not checked)
 @param[in] numCoordVals Number of values of each of the two domain
 coordinate variables
+@param[in] spatialTol User-provided tolerance for comparing spatial
+coordinates
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void check_index_domain_coords(
@@ -12292,6 +12299,7 @@ static void check_index_domain_coords(
     char *coordNames[],
     const double *coordVals[],
     const size_t numCoordVals[],
+    double spatialTol,
     LOG_INFO *LogInfo
 ) {
     const int numCoordVars = 2;
@@ -12316,13 +12324,13 @@ static void check_index_domain_coords(
             NC_NOERR) {
             LogError(
                 LogInfo,
-                LOGERROR,
-                "Index file '%s' lacks the domain coordinate '%s'. "
-                "Delete the index file to recreate it.",
+                LOGWARN,
+                "Index file '%s' lacks the domain coordinate '%s' and "
+                "cannot be checked against the domain.",
                 indexName,
                 coordNames[coordNum]
             );
-            return; /* Exit function prematurely due to error */
+            continue;
         }
 
         /* Number of values of the coordinate variable in the index file */
@@ -12369,8 +12377,9 @@ static void check_index_domain_coords(
             for (valNum = 0;
                  !LogInfo->stopRun && isMatch && valNum < numIndexVals;
                  valNum++) {
-                isMatch =
-                    (Bool) EQ(indexVals[valNum], coordVals[coordNum][valNum]);
+                isMatch = (Bool) EQ_w_tol(
+                    indexVals[valNum], coordVals[coordNum][valNum], spatialTol
+                );
             }
 
             free(indexVals);
@@ -12438,6 +12447,7 @@ static void check_existing_index_file(
         domCoordNames,
         domCoordVals,
         numDomCoordVals,
+        SW_Domain->spatialTol,
         LogInfo
     );
 

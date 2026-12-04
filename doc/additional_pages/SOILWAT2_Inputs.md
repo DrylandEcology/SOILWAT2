@@ -635,7 +635,10 @@ reuses an existing index file in later runs.
 Delete index files after changing the simulation domain or
 the spatial coordinates of an input file, so that SOILWAT2 recreates them.
 SOILWAT2 stops with an error if the domain coordinates of an index file
-(a copy of the domain file) differ from those of the current domain.
+(a copy of the domain file) differ from those of the current domain
+by more than `SpatialTolerance` (\ref domainin).
+An index file without domain coordinates (e.g., one provided by the user)
+cannot be checked; SOILWAT2 uses it and issues a warning.
 Changes to the spatial coordinates of an input file are not detected.
 
 The two variables `"domain"` and `"progress"` of the `"inDomain"` input group
