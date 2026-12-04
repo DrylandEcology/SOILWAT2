@@ -427,9 +427,12 @@ static void find_active_sites(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         }
     }
 
+    // Product first (exact for integer percentages); the factor (1 - 1e-12)
+    // absorbs rounding error that could cause ceil() to produce a value that
+    // is one too high, e.g., 100 sites at 7% allowed previously 8 failures
     SW_Domain->nErrBeforeFail = (size_t) ceil(
-        (double) SW_Domain->nActiveSuidsTot *
-        (SW_Domain->maxPercSimErrors / 100.)
+        (double) SW_Domain->nActiveSuidsTot * SW_Domain->maxPercSimErrors /
+        100. * (1. - 1e-12)
     );
 
     // At least one site has to fail before the program stops
