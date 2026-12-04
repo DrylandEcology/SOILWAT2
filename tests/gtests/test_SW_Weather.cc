@@ -2169,8 +2169,7 @@ TEST_F(WeatherFixtureTest, WeatherLOCFKeepsMissingAfterOutsideReset) {
     sw_fail_on_error(ROOT_PROC, &LogInfo);
     clear_hist_weather(1, &allHist[0], tempWeatherHist[0]);
 
-    // Gap days: LOCF counts a day towards its limit only if a variable other
-    // than air temperature is missing (here, shortwave radiation)
+    // Gap days: maximum air temperature and shortwave radiation are missing
     for (doy = 0; doy < (int) nDays; doy++) {
         isGap = doy >= firstGap && doy <= doyStart0;
         tempWeatherHist[0][TEMP_MAX][doy] = isGap ? SW_MISSING : tmax;
@@ -2232,6 +2231,109 @@ TEST_F(WeatherFixtureTest, WeatherLOCFKeepsMissingAfterOutsideReset) {
     EXPECT_TRUE(SW_WTH_is_day_missing(&allHist[0], doyStart0));
 
     deallocateAllWeather(&allHist);
+}
+
+TEST_F(WeatherFixtureTest, WeatherLOCFTemperaturePrecipitationOnly) {
+    // LOCF imputes missing air temperature and precipitation (as 0) and
+    // counts these days towards its limit also if all other daily
+    // variables are available
+    // k = 0: precipitation missing on one day: imputed as 0
+    // k = 1: maximum air temperature missing on 4 days: error (limit is 3)
+    SW_WEATHER_HIST *allHist = NULL;
+    double ***tempWeatherHist = NULL;
+    Bool inputFlags[MAX_INPUT_COLUMNS];
+    Bool fixWeatherData[NFIXWEATHER];
+    int k;
+    int doy;
+    bool isGap;
+    int const firstGap = 150; // base0
+    int const lastGap[2] = {firstGap, firstGap + 3};
+    double const tmax = 25.;
+    double const tmin = 5.;
+    double const ppt = 0.5;
+    unsigned int const nDays = Time_get_lastdoy_y(1980);
+
+    initHumidityTestFlags(inputFlags, fixWeatherData);
+    inputFlags[ACTUAL_VP] = swTRUE;
+    inputFlags[CLOUD_COV] = swTRUE;
+    inputFlags[WIND_SPEED] = swTRUE;
+    inputFlags[SHORT_WR] = swTRUE;
+
+    for (k = 0; k < 2; k++) {
+        sw_init_logs(NULL, &LogInfo);
+
+        SW_WTH_allocateAllWeather(&allHist, 1, &LogInfo);
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        allocate_temp_weather(1, 1, &tempWeatherHist, &LogInfo);
+        if (LogInfo.stopRun != 0u) {
+            deallocateAllWeather(&allHist);
+        }
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        clear_hist_weather(1, &allHist[0], tempWeatherHist[0]);
+
+        for (doy = 0; doy < (int) nDays; doy++) {
+            isGap = doy >= firstGap && doy <= lastGap[k];
+            tempWeatherHist[0][TEMP_MAX][doy] =
+                (isGap && k == 1) ? SW_MISSING : tmax;
+            tempWeatherHist[0][TEMP_MIN][doy] = tmin;
+            tempWeatherHist[0][PPT][doy] = (isGap && k == 0) ? SW_MISSING : ppt;
+            tempWeatherHist[0][CLOUD_COV][doy] = 50.;
+            tempWeatherHist[0][WIND_SPEED][doy] = 2.;
+            tempWeatherHist[0][SHORT_WR][doy] = 200.;
+            tempWeatherHist[0][ACTUAL_VP][doy] = 1.;
+        }
+
+        SW_WTH_setWeatherValues(
+            1980,
+            1,
+            inputFlags,
+            fixWeatherData,
+            swFALSE,
+            tempWeatherHist,
+            SW_Run.RunIn.ModelRunIn.elevation,
+            0,
+            allHist,
+            &LogInfo
+        );
+        deallocate_temp_weather(1, &tempWeatherHist);
+        if (LogInfo.stopRun != 0u) {
+            deallocateAllWeather(&allHist);
+        }
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+        generateMissingWeather(
+            &SW_Run.MarkovIn,
+            allHist,
+            &SW_Run.WeatherSim,
+            1980,
+            1,
+            swFALSE,
+            swFALSE,
+            wgLOCF,
+            3,
+            1980,
+            1980,
+            1,
+            366,
+            &LogInfo
+        );
+
+        if (k == 0) {
+            EXPECT_FALSE(LogInfo.stopRun);
+            EXPECT_DOUBLE_EQ(allHist[0].ppt[firstGap], 0.);
+            EXPECT_DOUBLE_EQ(allHist[0].ppt[firstGap + 1], ppt);
+            EXPECT_FALSE(SW_WTH_is_day_missing(&allHist[0], firstGap));
+        } else {
+            EXPECT_TRUE(LogInfo.stopRun);
+            EXPECT_THAT(
+                LogInfo.errorMsg,
+                HasSubstr("more than 3 days missing in year 1980")
+            );
+            EXPECT_DOUBLE_EQ(allHist[0].temp_max[firstGap + 2], tmax);
+        }
+
+        deallocateAllWeather(&allHist);
+    }
 }
 
 TEST_F(WeatherFixtureTest, WeatherHumidityUnusedRelHumidInput) {

@@ -2057,7 +2057,8 @@ void generateMissingWeather(
             }
 
             any_missing_locf =
-                (Bool) (missing_CloudCov || missing_WindSpeed ||
+                (Bool) (missing_Tmax || missing_Tmin || missing_PPT ||
+                        missing_CloudCov || missing_WindSpeed ||
                         missing_RelHum || missing_ShortWR || missing_ActVP);
 
             if (any_missing_locf && method == wgLOCF) {
