@@ -328,12 +328,18 @@ TEST(TimesTest, TimesOutputPeriodComplete) {
     const TimeInt firstYr = 1980;
     const TimeInt firstDoy = 100;
 
+    // Last day of the week that contains the first output day
+    // (heptads: doy 105, week starts on doy 99;
+    // pentads: doy 100, week starts on doy 96);
+    // the next week starts after the first output day
+    const TimeInt endFirstWeek = (doy2week(firstDoy) + 1) * WKDAYS;
+
     // {year, doy (period ends today), period, expected}
     const TimeInt cases[][4] = {
         {1980, 99, eSW_Day, swFALSE},
         {1980, 100, eSW_Day, swTRUE},
-        {1980, 105, eSW_Week, swFALSE},   // week starts on doy 99
-        {1980, 112, eSW_Week, swTRUE},    // week starts on doy 106
+        {1980, endFirstWeek, eSW_Week, swFALSE},
+        {1980, endFirstWeek + WKDAYS, eSW_Week, swTRUE},
         {1980, 121, eSW_Month, swFALSE},  // April
         {1980, 152, eSW_Month, swTRUE},   // May
         {1980, 152, eSW_Season, swFALSE}, // March-May
@@ -418,11 +424,13 @@ TEST(TimesTest, TimesOutputRowsCalendarAligned) {
 
         // Rows: all periods of the calendar years
         nYears = ModelIn.endyr - ModelIn.startyr + 1;
+        // (weeks per year: heptads 53; pentads 73, or 74 in leap years)
         expRows[eSW_Day] = 0;
+        expRows[eSW_Week] = 0;
         for (year = ModelIn.startyr; year <= ModelIn.endyr; year++) {
             expRows[eSW_Day] += Time_get_lastdoy_y(year);
+            expRows[eSW_Week] += doy2week(Time_get_lastdoy_y(year)) + 1;
         }
-        expRows[eSW_Week] = (size_t) nYears * MAX_WEEKS;
         expRows[eSW_Month] = (size_t) nYears * MAX_MONTHS;
         expRows[eSW_Season] = ((size_t) nYears * MAX_SEASONS) - 1;
         expRows[eSW_Year] = nYears;
