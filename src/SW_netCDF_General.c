@@ -2635,7 +2635,11 @@ void SW_NC_deconstruct(SW_NETCDF_OUT *SW_netCDFOut) {
 }
 
 /**
-@brief Deep copy a source of input/output netCDF information
+@brief Copy a source of input/output netCDF information
+
+The input information is deep copied (see `SW_NCIN_deepCopy()`);
+the per-key information of output variables is not copied
+(see `SW_NCOUT_deepCopy()`).
 
 @param[in] nSites Number of sites to allocate/deep copy
 @param[in] source_output Source output netCDF information to copy
@@ -2654,9 +2658,6 @@ void SW_NC_deepCopy(
     SW_NETCDF_IN *dest_input,
     LOG_INFO *LogInfo
 ) {
-
-    memcpy(dest_output, source_output, sizeof(*dest_output));
-    memcpy(dest_input, source_input, sizeof(*dest_input));
 
     SW_NCOUT_deepCopy(source_output, dest_output, LogInfo);
     if (LogInfo->stopRun) {

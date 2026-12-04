@@ -1425,6 +1425,18 @@ void SW_DOM_SimSet(
 #endif
 }
 
+/**
+@brief Copy a domain
+
+This is a deep copy except for the per-key netCDF information of output
+variables, which is not copied: a source that holds it is an error
+(see `SW_NCOUT_deepCopy()` for the reasons).
+This function is used only by the unit-test fixture.
+
+@param[in] source Source domain
+@param[out] dest Destination domain
+@param[out] LogInfo Holds information on warnings and errors
+*/
 void SW_DOM_deepCopy(SW_DOMAIN *source, SW_DOMAIN *dest, LOG_INFO *LogInfo) {
 
     memcpy(dest, source, sizeof(*dest));

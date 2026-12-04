@@ -4298,6 +4298,11 @@ void echo_all_inputs(SW_RUN *sw, SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
 /**
  * @brief Deep copy the struct SW_OUT_DOM
  *
+ * The netCDF output information (`netCDFOutput`) is only copied as values
+ * here; its pointers still refer to the memory of `source`.
+ * `SW_DOM_deepCopy()` copies it with `SW_NCOUT_deepCopy()`, which does not
+ * copy the per-key information of output variables.
+ *
  * @param[in] source Source instance of SW_OUT_DOM
  * @param[out] dest Destination instance of SW_OUT_DOM
  * @param[out] LogInfo Holds information on warnings and errors
@@ -4330,65 +4335,6 @@ void SW_OUTDOM_deepCopy(
             if (LogInfo->stopRun) {
                 return;
             }
-        }
-#endif
-
-#if defined(SWNETCDF)
-        int varNum;
-        int attNum;
-
-        SW_NETCDF_OUT *netCDFOut_src = &source->netCDFOutput;
-        SW_NETCDF_OUT *netCDFOut_dest = &dest->netCDFOutput;
-
-        if (source->nvar_OUT[k] > 0 && source->use[k]) {
-            if (!isnull(netCDFOut_src->reqOutputVars[k])) {
-                SW_NC_alloc_req(
-                    &netCDFOut_dest->reqOutputVars[k],
-                    source->nvar_OUT[k],
-                    LogInfo
-                );
-                if (LogInfo->stopRun) {
-                    return; // Exit function prematurely due to error
-                }
-
-                for (varNum = 0; varNum < source->nvar_OUT[k]; varNum++) {
-                    netCDFOut_dest->reqOutputVars[k][varNum] =
-                        netCDFOut_src->reqOutputVars[k][varNum];
-
-                    if (netCDFOut_dest->reqOutputVars[k][varNum]) {
-                        for (attNum = 0; attNum < NUM_OUTPUT_INFO; attNum++) {
-                            if (!isnull(netCDFOut_src->outputVarInfo[k][varNum]
-                                                                    [attNum])) {
-                                netCDFOut_dest
-                                    ->outputVarInfo[k][varNum][attNum] =
-                                    Str_Dup(
-                                        netCDFOut_src
-                                            ->outputVarInfo[k][varNum][attNum],
-                                        LogInfo
-                                    );
-                                if (LogInfo->stopRun) {
-                                    return; // Exit function prematurely due
-                                            // to error
-                                }
-                            }
-                        }
-
-                        netCDFOut_dest->units_sw[k][varNum] = Str_Dup(
-                            netCDFOut_src->units_sw[k][varNum], LogInfo
-                        );
-                        if (LogInfo->stopRun) {
-                            return; // Exit function prematurely due
-                                    // to error
-                        }
-                    }
-                }
-            }
-
-        } else {
-            netCDFOut_dest->reqOutputVars[k] = NULL;
-            netCDFOut_dest->outputVarInfo[k] = NULL;
-            netCDFOut_dest->units_sw[k] = NULL;
-            netCDFOut_dest->uconv[k] = NULL;
         }
 #endif
     }

@@ -63,6 +63,9 @@
 /** Relative position of coordinate values at right boundary of cells */
 #define COORDS_AT_RIGHTBOUND 1
 
+/** Number of string members of `SW_NETCDF_OUT` (see `get_str_members()`) */
+#define NUM_NCOUT_STRS 20
+
 const unsigned int outTimes[] = {
     MAX_DAYS - 1, MAX_WEEKS, MAX_MONTHS, MAX_SEASONS, 1
 };
@@ -241,6 +244,47 @@ static const char *const possKeys[SW_OUTNKEYS][SW_OUTNMAXVARS] = {
 /* =================================================== */
 /*             Local Function Definitions              */
 /* --------------------------------------------------- */
+
+/**
+@brief Collect the addresses of all string members of `SW_NETCDF_OUT`
+
+This is the single list of these members used to initialize,
+deconstruct, and copy them; a new string member must be added here
+(and #NUM_NCOUT_STRS increased).
+
+@param[in] SW_netCDFOut Constant netCDF output file information
+@param[out] strMembers Addresses of the #NUM_NCOUT_STRS string members
+*/
+static void get_str_members(
+    SW_NETCDF_OUT *SW_netCDFOut, char **strMembers[NUM_NCOUT_STRS]
+) {
+    int index = 0;
+
+    strMembers[index++] = &SW_netCDFOut->title;
+    strMembers[index++] = &SW_netCDFOut->author;
+    strMembers[index++] = &SW_netCDFOut->institution;
+    strMembers[index++] = &SW_netCDFOut->comment;
+    strMembers[index++] = &SW_netCDFOut->coordinate_system;
+
+    // geogsc does not use datum and units
+    strMembers[index++] = &SW_netCDFOut->crs_geogsc.long_name;
+    strMembers[index++] = &SW_netCDFOut->crs_geogsc.grid_mapping_name;
+    strMembers[index++] = &SW_netCDFOut->crs_geogsc.crs_wkt;
+    strMembers[index++] = &SW_netCDFOut->crs_geogsc.crs_name;
+
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.long_name;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.grid_mapping_name;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.crs_wkt;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.datum;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.units;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.crs_name;
+
+    strMembers[index++] = &SW_netCDFOut->geo_XAxisName;
+    strMembers[index++] = &SW_netCDFOut->geo_YAxisName;
+    strMembers[index++] = &SW_netCDFOut->proj_XAxisName;
+    strMembers[index++] = &SW_netCDFOut->proj_YAxisName;
+    strMembers[index] = &SW_netCDFOut->siteName;
+}
 
 /**
 @brief Convert a read-in key (<OUTKEY>__<SW2 Variable Name>) into
@@ -3194,32 +3238,9 @@ closeFile: { CloseFile(&f, LogInfo); }
 void SW_NCOUT_init_ptrs(SW_NETCDF_OUT *SW_netCDFOut) {
 
     int index;
-    const int numAllocVars = 20;
-    char **allocArr[] = {
-        &SW_netCDFOut->title,
-        &SW_netCDFOut->author,
-        &SW_netCDFOut->institution,
-        &SW_netCDFOut->comment,
-        &SW_netCDFOut->coordinate_system,
+    char **allocArr[NUM_NCOUT_STRS];
 
-        &SW_netCDFOut->crs_geogsc.long_name,
-        &SW_netCDFOut->crs_geogsc.grid_mapping_name,
-        &SW_netCDFOut->crs_geogsc
-             .crs_wkt, // geogsc does not use datum and units
-
-        &SW_netCDFOut->crs_projsc.long_name,
-        &SW_netCDFOut->crs_projsc.grid_mapping_name,
-        &SW_netCDFOut->crs_projsc.crs_wkt,
-        &SW_netCDFOut->crs_projsc.datum,
-        &SW_netCDFOut->crs_projsc.units,
-        &SW_netCDFOut->geo_XAxisName,
-        &SW_netCDFOut->geo_YAxisName,
-        &SW_netCDFOut->proj_XAxisName,
-        &SW_netCDFOut->proj_YAxisName,
-        &SW_netCDFOut->siteName,
-        &SW_netCDFOut->crs_geogsc.crs_name,
-        &SW_netCDFOut->crs_projsc.crs_name
-    };
+    get_str_members(SW_netCDFOut, allocArr);
 
     SW_netCDFOut->crs_projsc.standard_parallel[0] = NAN;
     SW_netCDFOut->crs_projsc.standard_parallel[1] = NAN;
@@ -3233,7 +3254,7 @@ void SW_NCOUT_init_ptrs(SW_NETCDF_OUT *SW_netCDFOut) {
     SW_netCDFOut->posTimeInBnds = 0;     /* default: centered */
     SW_netCDFOut->posVerticalInBnds = 1; /* default: bottom bound */
 
-    for (index = 0; index < numAllocVars; index++) {
+    for (index = 0; index < NUM_NCOUT_STRS; index++) {
         *allocArr[index] = NULL;
     }
 
@@ -3261,8 +3282,6 @@ void SW_NCOUT_init_ptrs(SW_NETCDF_OUT *SW_netCDFOut) {
         0,
         sizeof(size_t) * SW_OUTNKEYS * SW_OUTNPERIODS
     );
-
-    (void) allocArr; // Silence compiler
 }
 
 /**
@@ -4404,34 +4423,11 @@ void SW_NCOUT_write_output(
 void SW_NCOUT_deconstruct(SW_NETCDF_OUT *SW_netCDFOut) {
 
     int index;
-    const int numFreeVars = 20;
-    char **freeArr[] = {
-        &SW_netCDFOut->title,
-        &SW_netCDFOut->author,
-        &SW_netCDFOut->institution,
-        &SW_netCDFOut->comment,
-        &SW_netCDFOut->coordinate_system,
+    char **freeArr[NUM_NCOUT_STRS];
 
-        &SW_netCDFOut->crs_geogsc.long_name,
-        &SW_netCDFOut->crs_geogsc.grid_mapping_name,
-        &SW_netCDFOut->crs_geogsc
-             .crs_wkt, // geogsc does not use datum and units
+    get_str_members(SW_netCDFOut, freeArr);
 
-        &SW_netCDFOut->crs_projsc.long_name,
-        &SW_netCDFOut->crs_projsc.grid_mapping_name,
-        &SW_netCDFOut->crs_projsc.crs_wkt,
-        &SW_netCDFOut->crs_projsc.datum,
-        &SW_netCDFOut->crs_projsc.units,
-        &SW_netCDFOut->geo_XAxisName,
-        &SW_netCDFOut->geo_YAxisName,
-        &SW_netCDFOut->proj_XAxisName,
-        &SW_netCDFOut->proj_YAxisName,
-        &SW_netCDFOut->siteName,
-        &SW_netCDFOut->crs_geogsc.crs_name,
-        &SW_netCDFOut->crs_projsc.crs_name
-    };
-
-    for (index = 0; index < numFreeVars; index++) {
+    for (index = 0; index < NUM_NCOUT_STRS; index++) {
         if (!isnull(*(freeArr[index]))) {
             free(*(freeArr[index]));
             *(freeArr[index]) = NULL;
@@ -4440,11 +4436,33 @@ void SW_NCOUT_deconstruct(SW_NETCDF_OUT *SW_netCDFOut) {
 }
 
 /**
-@brief Deep copy a source instance of output netCDF information
+@brief Copy a source instance of output netCDF information
+
+This is not a complete deep copy:
+- Copied are all values (e.g., `strideOutYears`, `deflateLevel`,
+  `iOUToffset`, standard parallels) and all string members
+  (as new strings; see `get_str_members()`).
+- Not copied is the per-key information of output variables
+  (`reqOutputVars`, `outputVarInfo`, `units_sw`, `uconv`, `scaleFactors`,
+  `addOffsets`, `activeOutPeriod`); these pointers are `NULL` in the
+  destination. A source that holds any of them is an error.
+
+Reasons for not copying the per-key information:
+- The only caller, `SW_DOM_deepCopy()`, is used only by the unit-test fixture,
+  whose template domain frees the per-key information before it is copied;
+  simulation runs use one domain and never copy it.
+  A copy of the per-key information would therefore be code that never runs.
+- The unit converters (`uconv`) cannot be duplicated (udunits2 offers no
+  function that copies a `cv_converter`); they would have to be built anew
+  from the units and the unit system.
+
+An error is reported instead of silently leaving out the per-key information,
+so that a future caller does not receive an incomplete copy unnoticed.
 
 @param[in] source_output Source output netCDF information to copy
-@param[out] dest_output Destination output netCDF information to be copied
-into from it's source counterpart
+@param[out] dest_output Destination output netCDF information;
+    on error, its string and per-key pointers are `NULL` or point to its own
+    memory, i.e., it can be deconstructed safely
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_NCOUT_deepCopy(
@@ -4452,30 +4470,57 @@ void SW_NCOUT_deepCopy(
 ) {
 
     int index;
-    int numIndivCopy = 5;
+    int key;
+    char **srcStrs[NUM_NCOUT_STRS];
+    char **destStrs[NUM_NCOUT_STRS];
 
-    char *srcStrs[] = {
-        source_output->title,
-        source_output->author,
-        source_output->institution,
-        source_output->comment,
-        source_output->coordinate_system
-    };
+    memcpy(dest_output, source_output, sizeof(*dest_output));
 
-    char **destStrs[] = {
-        &dest_output->title,
-        &dest_output->author,
-        &dest_output->institution,
-        &dest_output->comment,
-        &dest_output->coordinate_system
-    };
+    /* Remove pointers to memory of the source from the destination */
+    get_str_members(source_output, srcStrs);
+    get_str_members(dest_output, destStrs);
 
-    SW_NCOUT_init_ptrs(dest_output);
+    for (index = 0; index < NUM_NCOUT_STRS; index++) {
+        *destStrs[index] = NULL;
+    }
 
-    for (index = 0; index < numIndivCopy; index++) {
-        *destStrs[index] = Str_Dup(srcStrs[index], LogInfo);
-        if (LogInfo->stopRun) {
-            return; // Exit function prematurely due to
+    ForEachOutKey(key) {
+        dest_output->reqOutputVars[key] = NULL;
+        dest_output->outputVarInfo[key] = NULL;
+        dest_output->units_sw[key] = NULL;
+        dest_output->uconv[key] = NULL;
+        dest_output->scaleFactors[key] = NULL;
+        dest_output->addOffsets[key] = NULL;
+        dest_output->activeOutPeriod[key] = NULL;
+    }
+
+    /* Per-key information of output variables is not copied (see above) */
+    ForEachOutKey(key) {
+        if (!isnull(source_output->reqOutputVars[key]) ||
+            !isnull(source_output->outputVarInfo[key]) ||
+            !isnull(source_output->units_sw[key]) ||
+            !isnull(source_output->uconv[key]) ||
+            !isnull(source_output->scaleFactors[key]) ||
+            !isnull(source_output->addOffsets[key]) ||
+            !isnull(source_output->activeOutPeriod[key])) {
+
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Copy of per-key netCDF output information "
+                "(output key '%s') is not supported.",
+                key2str[key]
+            );
+            return; // Exit function prematurely due to error
+        }
+    }
+
+    for (index = 0; index < NUM_NCOUT_STRS; index++) {
+        if (!isnull(*srcStrs[index])) {
+            *destStrs[index] = Str_Dup(*srcStrs[index], LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
         }
     }
 }

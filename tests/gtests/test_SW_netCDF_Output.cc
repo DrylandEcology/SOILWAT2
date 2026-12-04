@@ -1,11 +1,19 @@
 #if defined(SWNETCDF)
 #include "include/generic.h"             // for Bool, swFALSE, swTRUE
+#include "include/myMemory.h"            // for Str_Dup
+#include "include/SW_datastructs.h"      // for LOG_INFO, SW_NETCDF_OUT
 #include "include/SW_Defines.h"          // for OutPeriod, TimeInt, eSW_Day
+#include "include/SW_Main_lib.h"         // for sw_init_logs
+#include "include/SW_netCDF_General.h"   // for SW_NC_alloc_req
 #include "include/SW_netCDF_Output.h"    // for SW_NCOUT_calc_numTimeDays, ...
 #include "include/Times.h"               // for isleapyear, Time_get_lastdoy_y
 #include "tests/gtests/sw_testhelpers.h" // for sw_length
+#include "gmock/gmock.h"                 // for HasSubstr
 #include "gtest/gtest.h"                 // for Message, TestPartResult, Test
 #include <stdio.h>                       // for NULL, size_t
+#include <stdlib.h>                      // for free
+
+using ::testing::HasSubstr;
 
 namespace {
 /** Relative position of coordinate values at midpoint of cells
@@ -232,6 +240,99 @@ TEST(NCOutTest, NCOutTimeDaysBeforeSimulationStart) {
             }
         }
     }
+}
+
+// Test that the copy of netCDF output information copies values and strings
+TEST(NCOutTest, NCOutDeepCopyValuesAndStrings) {
+    LOG_INFO LogInfo;
+    SW_NETCDF_OUT src{};
+    SW_NETCDF_OUT dest{};
+    char *srcTitle = NULL;
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_NCOUT_init_ptrs(&src);
+
+    // Values that differ from the defaults set by `SW_NCOUT_init_ptrs()`
+    src.strideOutYears = 10;
+    src.deflateLevel = 5;
+    src.trimOutToSimTime = swFALSE;
+    src.enableExpSimTime = swTRUE;
+    src.expandFromPrevRun = swTRUE;
+    src.posTimeInBnds = 1;
+    src.posVerticalInBnds = 0;
+    src.crs_projsc.standard_parallel[0] = 29.5;
+    src.crs_projsc.standard_parallel[1] = 45.5;
+    src.fileTimeChunk[eSW_Temp][eSW_Day] = 7;
+    src.outPdHasActVar[eSW_Temp][eSW_Day] = swTRUE;
+
+    // Strings (`comment` remains NULL)
+    src.title = Str_Dup("title", &LogInfo);
+    src.crs_projsc.crs_wkt = Str_Dup("wkt", &LogInfo);
+    src.geo_XAxisName = Str_Dup("lon", &LogInfo);
+    src.siteName = Str_Dup("site", &LogInfo);
+    ASSERT_EQ(LogInfo.stopRun, swFALSE);
+    srcTitle = src.title;
+
+    SW_NCOUT_deepCopy(&src, &dest, &LogInfo);
+    EXPECT_EQ(LogInfo.stopRun, swFALSE);
+
+    EXPECT_EQ(dest.strideOutYears, 10);
+    EXPECT_EQ(dest.deflateLevel, 5);
+    EXPECT_EQ(dest.trimOutToSimTime, swFALSE);
+    EXPECT_EQ(dest.enableExpSimTime, swTRUE);
+    EXPECT_EQ(dest.expandFromPrevRun, swTRUE);
+    EXPECT_EQ(dest.posTimeInBnds, 1);
+    EXPECT_EQ(dest.posVerticalInBnds, 0);
+    EXPECT_DOUBLE_EQ(dest.crs_projsc.standard_parallel[0], 29.5);
+    EXPECT_DOUBLE_EQ(dest.crs_projsc.standard_parallel[1], 45.5);
+    EXPECT_EQ(dest.fileTimeChunk[eSW_Temp][eSW_Day], 7U);
+    EXPECT_EQ(dest.outPdHasActVar[eSW_Temp][eSW_Day], swTRUE);
+
+    // Strings are equal but owned by the destination
+    EXPECT_STREQ(dest.title, "title");
+    EXPECT_NE(dest.title, src.title);
+    EXPECT_STREQ(dest.crs_projsc.crs_wkt, "wkt");
+    EXPECT_NE(dest.crs_projsc.crs_wkt, src.crs_projsc.crs_wkt);
+    EXPECT_STREQ(dest.geo_XAxisName, "lon");
+    EXPECT_NE(dest.geo_XAxisName, src.geo_XAxisName);
+    EXPECT_STREQ(dest.siteName, "site");
+    EXPECT_NE(dest.siteName, src.siteName);
+    EXPECT_EQ(dest.comment, nullptr);
+
+    // Source is unchanged
+    EXPECT_EQ(src.title, srcTitle);
+    EXPECT_STREQ(src.title, "title");
+
+    SW_NCOUT_deconstruct(&dest);
+    SW_NCOUT_deconstruct(&src);
+}
+
+// Test that the copy of netCDF output information refuses per-key information
+TEST(NCOutTest, NCOutDeepCopyRefusesPerKeyInfo) {
+    LOG_INFO LogInfo;
+    SW_NETCDF_OUT src{};
+    SW_NETCDF_OUT dest{};
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_NCOUT_init_ptrs(&src);
+
+    src.title = Str_Dup("title", &LogInfo);
+    SW_NC_alloc_req(&src.reqOutputVars[eSW_Temp], 2, &LogInfo);
+    ASSERT_EQ(LogInfo.stopRun, swFALSE);
+
+    SW_NCOUT_deepCopy(&src, &dest, &LogInfo);
+    EXPECT_EQ(LogInfo.stopRun, swTRUE);
+    EXPECT_THAT(LogInfo.errorMsg, HasSubstr("is not supported"));
+
+    // Destination holds no pointer to memory of the source
+    EXPECT_EQ(dest.reqOutputVars[eSW_Temp], nullptr);
+    EXPECT_EQ(dest.title, nullptr);
+
+    SW_NCOUT_deconstruct(&dest);
+
+    free(src.reqOutputVars[eSW_Temp]);
+    src.reqOutputVars[eSW_Temp] = NULL;
+    SW_NCOUT_deconstruct(&src);
 }
 } // namespace
 
