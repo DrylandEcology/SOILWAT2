@@ -587,6 +587,9 @@ freeMem:
 @brief Interface function to get the starting day of the simulation from
 progress file
 
+The version of an existing cache file is checked first,
+because this is the first time that values are read from it.
+
 @param[in] cacheFileName Name of the program's generated cache file
 @param[out] startDay Start day value read from progress file
 @param[out] LogInfo Holds information dealing with logfile output
@@ -599,6 +602,9 @@ static void get_start_sim_day(
 
 #if defined(SWNETCDF)
     if (FileExists(cacheFileName)) {
+        SW_NCIN_validate_cache_version(cacheFileName, LogInfo);
+        checkReturn(LogInfo->stopRun);
+
         SW_NCIN_get_start_sim_day((char *) cacheFileName, startDay, LogInfo);
     }
 #else

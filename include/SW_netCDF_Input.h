@@ -111,6 +111,10 @@ void SW_NCIN_create_domain_template(
     SW_DOMAIN *SW_Domain, char *fileName, LOG_INFO *LogInfo
 );
 
+void SW_NCIN_validate_cache_version(
+    const char *cacheFileName, LOG_INFO *LogInfo
+);
+
 void SW_NCIN_get_start_sim_day(
     char *cacheFileName, IntU *startDay, LOG_INFO *LogInfo
 );

@@ -9571,7 +9571,7 @@ void SW_NCIN_get_start_sim_day(
     checkReturn(LogInfo->stopRun);
 
     SW_NC_get_var_identifier(cacheFileID, CACHE_DAY, &cacheVarID, LogInfo);
-    checkReturn(LogInfo->stopRun);
+    checkJumpToLabel(LogInfo->stopRun, closeFile);
 
     SW_NC_get_vals(
         cacheFileID,
@@ -9590,6 +9590,7 @@ void SW_NCIN_get_start_sim_day(
         (*startDay)++;
     }
 
+closeFile:
     nc_close(cacheFileID);
 }
 
@@ -10416,10 +10417,14 @@ freeMem:
 @brief Validate the cache file the user is providing to make sure
 it is compatible with the expected version
 
+Call this before any value is read from an existing cache file, because the
+variables of a cache file depend on its version
+(see `SW_DOM_SimSet()`).
+
 @param[in] cacheFileName Name of the cache file the program is reading
 @param[out] LogInfo Holds information dealing with logfile output
 */
-static void validate_cache_version(
+void SW_NCIN_validate_cache_version(
     const char *cacheFileName, LOG_INFO *LogInfo
 ) {
     IntU cacheVersion = 0;
@@ -12933,7 +12938,9 @@ void SW_NCIN_create_cache_file(
     char *cacheFileName = SW_Domain->SW_PathInputs.txtInFiles[eNCCache];
 
     if (FileExists(cacheFileName)) {
-        validate_cache_version(cacheFileName, main_LogInfo);
+        /* Backup check: SW_DOM_SimSet() checks the version before it
+           reads from the cache file */
+        SW_NCIN_validate_cache_version(cacheFileName, main_LogInfo);
 
         return;
     }
