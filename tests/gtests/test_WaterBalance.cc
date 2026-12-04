@@ -23,9 +23,14 @@ namespace {
 
     ii) Summarize checks added to debugging code of 'SW_SWC_water_flow' (which
    is compiled if flag 'SWDEBUG' is defined)
+
+   Only 'WaterBalanceExample1' simulates all example years (1980-2010) to check
+   water balance across many years and conditions; the other tests simulate
+   only as many years as they need (see `swtest_nYearsShort`) because
+   all example years are slow with sanitizers.
 */
 
-// default run == 'testing' example1
+// default run == 'testing' example1 (all example years)
 TEST_F(WaterBalanceFixtureTest, WaterBalanceExample1) {
     int i;
     const TimeInt n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
@@ -65,7 +70,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceExample1) {
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSoilTemperature) {
     int i;
-    const TimeInt n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     // Turn on soil temperature simulations
     SW_Run.SiteIn->use_soil_temp = swTRUE;
@@ -107,15 +114,20 @@ TEST_F(
     WaterBalanceFixtureTest, WaterBalanceWithDynamicSoilTemperatureBoundary
 ) {
     int i;
-    TimeInt const n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
+    // Short windows of running means; the full-window update of a running
+    // mean requires at least two years more than the window length
+    const TimeInt nYearsDynamicShort = 2;
+    const TimeInt nYearsDynamicLong = 3;
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, nYearsDynamicLong + 2);
 
     // Turn on soil temperature simulations
     SW_Run.SiteIn->use_soil_temp = swTRUE;
 
     // Turn on dynamic soil temperature boundary condition
     SW_Run.SiteIn->methodMaxDepthSoilTemperature = 1;
-    SW_Run.VegProdIn->nYearsDynamicShort = 3;
-    SW_Run.VegProdIn->nYearsDynamicLong = 10; // less than number of test years
+    SW_Run.VegProdIn->nYearsDynamicShort = nYearsDynamicShort;
+    SW_Run.VegProdIn->nYearsDynamicLong = nYearsDynamicLong;
 
     // Initialize variables for dynamic boundary
     SW_VPD_init_run_mem(
@@ -154,7 +166,9 @@ TEST_F(
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithPondedWaterRunonRunoff) {
     int i;
-    TimeInt const n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     // Turn on impermeability of first soil layer, runon, and runoff
     SW_Run.RunIn.SoilRunIn.impermeability[0] = 0.95;
@@ -200,7 +214,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithWeatherGeneratorOnly) {
 #endif
 
     int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -304,7 +320,9 @@ TEST_F(
 #endif
 
     int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -401,7 +419,9 @@ TEST_F(
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithHighGravelVolume) {
     int i;
     LyrIndex s;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -465,7 +485,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithHighGravelVolume) {
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOneSoilLayer) {
     int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -528,7 +550,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOneSoilLayer) {
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMaxSoilLayers) {
     int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -591,7 +615,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMaxSoilLayers) {
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithVegetationFromClimate1) {
     int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     // Select method to estimate vegetation from long-term climate
     SW_Run.VegProdIn->veg_method = VEG_METHOD_LONG_EST;
@@ -634,21 +660,26 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithVegetationFromClimate1) {
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithVegetationFromClimate2) {
     int i;
     double *tempVals = NULL;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Short windows of running means; the full-window update of a running
+    // mean requires at least two years more than the window length
+    const TimeInt nYearsDynamicShort = 2;
+    const TimeInt nYearsDynamicLong = 3;
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, nYearsDynamicLong + 2);
 
     // Select method to estimate vegetation dynamically
     // from short-term and long-term climate
     SW_Run.VegProdIn->veg_method = VEG_METHOD_DYN_EST;
-    SW_Run.VegProdIn->nYearsDynamicShort = 3;
-    SW_Run.VegProdIn->nYearsDynamicLong = 10; // less than number of test years
+    SW_Run.VegProdIn->nYearsDynamicShort = nYearsDynamicShort;
+    SW_Run.VegProdIn->nYearsDynamicLong = nYearsDynamicLong;
 
     // Turn on spinup simulation (including spinup of dynamic vegetation)
     // (see WaterBalanceFixtureTest.WaterBalanceWithSpinup)
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
-    // Set spinup variables
+    // Set spinup variables (scope must not exceed number of simulation years)
     SW_Run.ModelIn->SW_SpinUp.mode = 1;
     SW_Run.ModelIn->SW_SpinUp.duration = 5;
-    SW_Run.ModelIn->SW_SpinUp.scope = 8;
+    SW_Run.ModelIn->SW_SpinUp.scope = 3;
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -703,7 +734,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithVegetationFromClimate2) {
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOrganicMatter) {
     unsigned int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -754,10 +787,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOrganicMatter) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
-    // Two simulation years are sufficient
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
-
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -783,7 +812,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOrganicMatter) {
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCvanGenuchten1980) {
     int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -885,7 +916,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCvanGenuchten1980) {
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCFXW) {
     unsigned int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -1510,7 +1543,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype2) {
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSpinup) {
     int i;
     double *tempVals = NULL;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -1524,10 +1559,10 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSpinup) {
 
     // Turn on spinup simulation
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
-    // Set spinup variables
+    // Set spinup variables (scope must not exceed number of simulation years)
     SW_Run.ModelIn->SW_SpinUp.mode = 1;
     SW_Run.ModelIn->SW_SpinUp.duration = 5;
-    SW_Run.ModelIn->SW_SpinUp.scope = 8;
+    SW_Run.ModelIn->SW_SpinUp.scope = 3;
 
     // Run the spinup & deactivate
     SW_CTL_run_spinup(
@@ -1562,7 +1597,9 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSpinup) {
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDynamicAlbedo) {
     int i;
-    const TimeInt n_years = SW_Domain.endyr - SW_Domain.startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,

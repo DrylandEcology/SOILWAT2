@@ -20,6 +20,15 @@ extern SW_DOMAIN template_SW_Domain;
 static const double tol0 = 1e-0, tol1 = 1e-1, tol2 = 1e-2, tol3 = 1e-3,
                     tol6 = 1e-6, tol9 = 1e-9, tol12 = 1e-12;
 
+/* Number of years simulated by tests that do not need the full example
+   period (see swtest_shorten_simulation()):
+   first year 1980 is a leap year, followed by a change from leap to non-leap
+   year (1981) and a pair of non-leap years (1981-1982); three years are
+   sufficient for the same line and branch coverage as all example years
+   (1980-2010) except where a test requires more years (e.g., spinup scope or
+   window length of running means) */
+static const TimeInt swtest_nYearsShort = 3;
+
 /* SOILWAT2's macro `missing` uses `isfinite` which is C99; however,
    unit tests are compiled with C++ and the corresponding
    `std::isfinite` is C++11
@@ -50,6 +59,7 @@ void setup_SW_Site_for_tests(
 );
 
 void swtest_init_args(int argc, char **argv, int *printVersionOnly);
+TimeInt swtest_shorten_simulation(SW_MODEL_INPUTS *SW_ModelIn, TimeInt nYears);
 void swtest_deepCopy(
     SW_DOMAIN *SW_Domain,
     SW_RUN *src,

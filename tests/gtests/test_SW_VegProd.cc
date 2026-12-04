@@ -2312,9 +2312,10 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
     SW_CARBON_INPUTS vt2_carbon;
 
     const TimeInt startyr = SW_Run.ModelIn->startyr;
-    const TimeInt endyr = SW_Run.ModelIn->endyr;
 
-    const TimeInt n_years = endyr - startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
 
     // Store default cover of vt1 and vt2 combined
     tc = SW_Run.RunIn.VegProdRunIn.veg.cov[vt1].fCover +

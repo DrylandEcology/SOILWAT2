@@ -11,6 +11,7 @@
 #include "include/SW_Output_outarray.h" // for SW_OUT_calc_iOUToffset
 #include "include/SW_Site.h"    // for encode_str2ptf, encode_str2swrc, set...
 #include "include/SW_Weather.h" // for SW_WTH_finalize_all_weather
+#include "include/Times.h"      // for Time_get_lastdoy_y
 #include <stdio.h>              // for NULL, fprintf, stderr
 #include <stdlib.h>             // for exit
 #include <string.h>             // for strcpy
@@ -202,6 +203,31 @@ void setup_SW_Site_for_tests(
 
     SW_SiteIn->swrcpOM[0][3] = 2419.2;
     SW_SiteIn->swrcpOM[1][3] = 0.864;
+}
+
+/** Shorten the simulation period of a test to its first years
+
+The first simulation year remains unchanged; the last simulation year
+and its last day are adjusted. The domain, and the weather inputs
+it holds, remain unchanged, i.e., the simulation uses the inputs of the
+first `nYears` years.
+
+Call this function before SW_VPD_init_run_mem() and SW_VPD_init_run_calc()
+(and before reading weather inputs, if a test does so) to keep the number of
+years consistent.
+
+@param[in,out] SW_ModelIn Struct of type SW_MODEL_INPUTS holding basic
+    time information about the simulation
+@param[in] nYears Number of simulation years (must not exceed the number of
+    years of the current simulation period)
+
+@return Number of simulation years.
+*/
+TimeInt swtest_shorten_simulation(SW_MODEL_INPUTS *SW_ModelIn, TimeInt nYears) {
+    SW_ModelIn->endyr = SW_ModelIn->startyr + nYears - 1;
+    SW_ModelIn->endend = Time_get_lastdoy_y(SW_ModelIn->endyr);
+
+    return nYears;
 }
 
 /** Check command line arguments of sw_test
