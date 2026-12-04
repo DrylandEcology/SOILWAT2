@@ -450,7 +450,8 @@ int setup_testGlobalSoilwatTemplate() {
     nc_close(template_SW_Domain.SW_PathInputs.ncDomFileIDs[vNCprogStatus]);
 
     /* Turn off weather inputs if SWNETCDF and nc-weather is enabled */
-    if (template_SW_Domain.netCDFInput.readInVars[eSW_InWeather][0]) {
+    if (template_SW_Domain.netCDFInput.readInVars[eSW_InWeather][0] !=
+        swFALSE) {
         template_SW_Domain.netCDFInput.readInVars[eSW_InWeather][0] = swFALSE;
     }
 #endif
