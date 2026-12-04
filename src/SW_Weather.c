@@ -1824,8 +1824,8 @@ values
 @param[in] optLOCF_nMax Maximum number of missing days per year (e.g., 5)
     before imputation by `LOCF` throws an error.
     Days outside the output period (before `firstOutDoy` of `simStartYr`,
-    after `lastOutDoy` of `simEndYr`) are counted separately; if they exceed
-    the limit, they remain missing instead
+    after `lastOutDoy` of `simEndYr`) are counted separately; days beyond
+    the limit remain missing instead of causing an error
     (see fill_weather_blocks() of SW_Control.c).
 @param[in] simStartYr First year of the simulation
 @param[in] simEndYr Last year of the simulation
@@ -1863,6 +1863,7 @@ void generateMissingWeather(
     TimeInt firstOutDoyYr;
     TimeInt lastOutDoyYr;
     Bool isOutsideDay;
+    Bool isImputedDay;
 
 #if !defined(STEPWAT)
     double yesterdayPPT = SW_WeathSim->eoy_ppt;
@@ -2105,6 +2106,7 @@ void generateMissingWeather(
                 // Throw an error if too many missing values have
                 // been replaced with non-missing values by the LOCF
                 // method per calendar year
+                isImputedDay = swFALSE;
                 if ((missing_Tmax && !missing(yesterdayTempMax)) ||
                     (missing_Tmin && !missing(yesterdayTempMin)) ||
                     (missing_PPT && !missing(allHist[yearIndex].ppt[day])) ||
@@ -2113,6 +2115,7 @@ void generateMissingWeather(
                     (missing_RelHum && !missing(yesterdayRelHum)) ||
                     (missing_ShortWR && !missing(yesterdayShortWR)) ||
                     (missing_ActVP && !missing(yesterdayActVP))) {
+                    isImputedDay = swTRUE;
                     if (isOutsideDay) {
                         nFilledLOCFOutside++;
                     } else {
@@ -2120,10 +2123,14 @@ void generateMissingWeather(
                     }
                 }
 
-                if (isOutsideDay && nFilledLOCFOutside > optLOCF_nMax) {
-                    // Too many missing days outside the output period:
+                if (isImputedDay && isOutsideDay &&
+                    nFilledLOCFOutside > optLOCF_nMax) {
+                    // Too many imputed days outside the output period:
                     // keep the day missing (filled from a complete year
                     // if needed, see fill_weather_blocks() of SW_Control.c);
+                    // resetting mean air temperature suffices to mark the
+                    // day as missing (see SW_WTH_is_day_missing()), so other
+                    // variables are left as they are;
                     // temperature extremes are reset as well so that
                     // scaling does not re-calculate a non-missing average
                     allHist[yearIndex].temp_max[day] = SW_MISSING;

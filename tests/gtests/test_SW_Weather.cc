@@ -2233,6 +2233,104 @@ TEST_F(WeatherFixtureTest, WeatherLOCFKeepsMissingAfterOutsideReset) {
     deallocateAllWeather(&allHist);
 }
 
+TEST_F(WeatherFixtureTest, WeatherLOCFOutsideResetKeepsObservedDays) {
+    // Too many missing days before the output period (StartDoy 100):
+    // only days imputed beyond the limit are reset to missing; later
+    // observed days keep their values, also if a variable (here, shortwave
+    // radiation) is missing on every day
+    sw_init_logs(NULL, &LogInfo);
+
+    SW_WEATHER_HIST *allHist = NULL;
+    double ***tempWeatherHist = NULL;
+    Bool inputFlags[MAX_INPUT_COLUMNS];
+    Bool fixWeatherData[NFIXWEATHER];
+    int doy;
+    bool isGap;
+    int const firstGap = 9;   // base0
+    int const lastGap = 13;   // base0
+    int const doyStart0 = 99; // base0 of StartDoy 100
+    double const tmax = 25.;
+    double const tmin = 5.;
+    unsigned int const nDays = Time_get_lastdoy_y(1980);
+
+    initHumidityTestFlags(inputFlags, fixWeatherData);
+    inputFlags[ACTUAL_VP] = swTRUE;
+    inputFlags[CLOUD_COV] = swTRUE;
+    inputFlags[WIND_SPEED] = swTRUE;
+
+    SW_WTH_allocateAllWeather(&allHist, 1, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    allocate_temp_weather(1, 1, &tempWeatherHist, &LogInfo);
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    clear_hist_weather(1, &allHist[0], tempWeatherHist[0]);
+
+    for (doy = 0; doy < (int) nDays; doy++) {
+        isGap = doy >= firstGap && doy <= lastGap;
+        tempWeatherHist[0][TEMP_MAX][doy] = isGap ? SW_MISSING : tmax;
+        tempWeatherHist[0][TEMP_MIN][doy] = tmin;
+        tempWeatherHist[0][PPT][doy] = 0.;
+        tempWeatherHist[0][CLOUD_COV][doy] = 50.;
+        tempWeatherHist[0][WIND_SPEED][doy] = 2.;
+        tempWeatherHist[0][ACTUAL_VP][doy] = 1.;
+    }
+
+    SW_WTH_setWeatherValues(
+        1980,
+        1,
+        inputFlags,
+        fixWeatherData,
+        swFALSE,
+        tempWeatherHist,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        0,
+        allHist,
+        &LogInfo
+    );
+    deallocate_temp_weather(1, &tempWeatherHist);
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    generateMissingWeather(
+        &SW_Run.MarkovIn,
+        allHist,
+        &SW_Run.WeatherSim,
+        1980,
+        1,
+        swFALSE,
+        swFALSE,
+        wgLOCF,
+        3,
+        1980,
+        1980,
+        doyStart0 + 1,
+        366,
+        &LogInfo
+    );
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    // First three missing days are imputed, later ones remain missing
+    EXPECT_DOUBLE_EQ(allHist[0].temp_max[firstGap + 2], tmax);
+    EXPECT_TRUE(missing(allHist[0].temp_avg[firstGap + 3]));
+    EXPECT_TRUE(missing(allHist[0].temp_avg[lastGap]));
+
+    // Observed days after the gap keep their values
+    for (doy = lastGap + 1; doy < (int) nDays; doy++) {
+        EXPECT_DOUBLE_EQ(allHist[0].temp_max[doy], tmax) << "doy0 = " << doy;
+        EXPECT_DOUBLE_EQ(allHist[0].temp_avg[doy], (tmax + tmin) / 2.)
+            << "doy0 = " << doy;
+    }
+
+    deallocateAllWeather(&allHist);
+}
+
 TEST_F(WeatherFixtureTest, WeatherLOCFTemperaturePrecipitationOnly) {
     // LOCF imputes missing air temperature and precipitation (as 0) and
     // counts these days towards its limit also if all other daily
