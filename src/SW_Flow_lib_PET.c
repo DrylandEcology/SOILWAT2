@@ -1751,7 +1751,8 @@ deficit is not negative.
 @param[out] LogInfo Holds information on warnings and errors
 
 @return Potential evapotranspiration [cm / day], at least 0.01 cm / day;
-    NaN if the inputs result in NaN
+    \ref SW_MISSING (with an error) if cloud cover or actual vapor pressure
+    are missing or if the inputs result in a non-finite value
 */
 double petfunc(
     double H_g,
@@ -1830,6 +1831,12 @@ double petfunc(
         return SW_MISSING; // Exit function prematurely due to error
     }
 
+    if (missing(actualVaporPressure)) {
+        LogError(LogInfo, LOGERROR, "Actual vapor pressure is missing.");
+
+        return SW_MISSING; // Exit function prematurely due to error
+    }
+
     clrsky = 1. - cloudcov / 100.;
 
     // Wind speed (2 meters above ground)
@@ -1886,8 +1893,27 @@ double petfunc(
     //       these units cancel each other out. Thus, we use here [kPa / K]
     pet = (delta * Rn + gamma * Ea) / (delta + gamma);
 
-    // PET [cm / day]; at least 0.01 cm / day, but NaN is not masked
-    return isnan(pet) ? pet : fmax(0.1 * pet, 0.01);
+    if (!isfinite(pet)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Potential evapotranspiration is not finite (%g) with "
+            "H_g = %g, Tavg = %g, elev = %g, albedo = %g, e_a = %g, "
+            "wind = %g, cloud cover = %g.",
+            pet,
+            H_g,
+            avgtemp,
+            elev,
+            reflec,
+            actualVaporPressure,
+            windsp,
+            cloudcov
+        );
+
+        return SW_MISSING; // Exit function prematurely due to error
+    }
+
+    return fmax(0.1 * pet, 0.01); // PET [cm / day]
 }
 
 /**

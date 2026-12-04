@@ -1705,7 +1705,7 @@ TEST(AtmDemSimTest, PETpetfuncLimitsVaporPressure) {
     EXPECT_GT(petDry, petIce);
 }
 
-// Test that `petfunc()` returns at least 0.01 cm / day but does not mask NaN
+// Test that `petfunc()` returns at least 0.01 cm / day and errors on NaN
 TEST(AtmDemSimTest, PETpetfuncNaN) {
     LOG_INFO LogInfo;
     sw_init_logs(NULL, &LogInfo);
@@ -1726,10 +1726,16 @@ TEST(AtmDemSimTest, PETpetfuncNaN) {
     sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_DOUBLE_EQ(pet, 0.01);
 
-    // NaN input (wind speed) results in NaN
+    // NaN input (wind speed) results in an error
     pet = petfunc(H_gt, temp, elev, reflec, vp, NAN, cloudcov, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
-    EXPECT_TRUE(isnan(pet));
+    EXPECT_EQ(LogInfo.stopRun, swTRUE);
+    EXPECT_DOUBLE_EQ(pet, SW_MISSING);
+
+    // NaN actual vapor pressure results in an error
+    sw_init_logs(NULL, &LogInfo);
+    pet = petfunc(H_gt, temp, elev, reflec, NAN, 0., cloudcov, &LogInfo);
+    EXPECT_EQ(LogInfo.stopRun, swTRUE);
+    EXPECT_DOUBLE_EQ(pet, SW_MISSING);
 }
 
 // Test `petfunc()`

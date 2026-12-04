@@ -116,13 +116,15 @@ void SW_MDL_init_run(SW_MODEL_SIM *SW_ModelSim, TimeInt startYr) {
 void SW_MDL_deconstruct(void) {}
 
 /**
-@brief Validate latitude, slope and aspect, error if they do not fall within
-range
+@brief Validate latitude, elevation, slope and aspect, error if they do not
+fall within range
 
-Ranges are inclusive, i.e., latitude in [-90, 90], slope in [0, 90], and
+Ranges are inclusive, i.e., latitude in [-90, 90] degrees,
+elevation in [-500, 9000] m, slope in [0, 90] degrees, and
 aspect in [-180, 180] degrees.
 
 @param[in] latitude Latitude of the site [radians].
+@param[in] elevation Elevation of the site [m a.s.l.].
 @param[in] slope Slope of a site
     between 0 (horizontal) and pi / 2 (vertical) [radians].
 @param[in] aspect Surface aspect of the site [radians].
@@ -132,11 +134,19 @@ aspect in [-180, 180] degrees.
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_MDL_validate_spatial_info(
-    double latitude, double slope, double aspect, LOG_INFO *LogInfo
+    double latitude,
+    double elevation,
+    double slope,
+    double aspect,
+    LOG_INFO *LogInfo
 ) {
     // Limits [degrees]
     const double maxLat = 90.0;
     const double minLat = -90.0;
+
+    // Limits [m a.s.l.]
+    const double maxElev = 9000.0;
+    const double minElev = -500.0;
 
     const double maxSlope = 90.0;
     const double minSlope = 0.0;
@@ -154,6 +164,16 @@ void SW_MDL_validate_spatial_info(
             minLat,
             maxLat,
             latitude * rad_to_deg
+        );
+    } else if (!isfinite(elevation) || LT(elevation, minElev) ||
+               GT(elevation, maxElev)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Input for elevation is outside [%.1f, %.1f] m range (%f).",
+            minElev,
+            maxElev,
+            elevation
         );
     } else if (!isfinite(slope) || LT(slope, minSlope * deg_to_rad) ||
                GT(slope, maxSlope * deg_to_rad)) {
@@ -278,7 +298,11 @@ void SW_MDL_read(
     }
 
     SW_MDL_validate_spatial_info(
-        ModelRunIn->latitude, ModelRunIn->slope, ModelRunIn->aspect, LogInfo
+        ModelRunIn->latitude,
+        ModelRunIn->elevation,
+        ModelRunIn->slope,
+        ModelRunIn->aspect,
+        LogInfo
     );
 
 closeFile: { CloseFile(&f, LogInfo); }

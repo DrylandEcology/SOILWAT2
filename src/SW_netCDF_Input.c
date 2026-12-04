@@ -7504,6 +7504,7 @@ static void read_spatial_topo_climate_site_inputs(
 
         SW_MDL_validate_spatial_info(
             SW_Runs[site].RunIn.ModelRunIn.latitude,
+            SW_Runs[site].RunIn.ModelRunIn.elevation,
             SW_Runs[site].RunIn.ModelRunIn.slope,
             SW_Runs[site].RunIn.ModelRunIn.aspect,
             LogInfo
