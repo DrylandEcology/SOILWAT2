@@ -6,12 +6,16 @@
 #include "include/SW_Main_lib.h"         // for sw_init_logs
 #include "include/SW_netCDF_General.h"   // for SW_NC_alloc_req
 #include "include/SW_netCDF_Output.h"    // for SW_NCOUT_calc_numTimeDays, ...
+#include "include/SW_Output.h"           // for ForEachOutKey
 #include "include/Times.h"               // for isleapyear, Time_get_lastdoy_y
 #include "tests/gtests/sw_testhelpers.h" // for sw_length
 #include "gmock/gmock.h"                 // for HasSubstr
 #include "gtest/gtest.h"                 // for Message, TestPartResult, Test
-#include <stdio.h>                       // for NULL, size_t
+#include <netcdf.h>                      // for nc_create, NC_FILL_DOUBLE
+#include <stdio.h>                       // for NULL, size_t, remove
 #include <stdlib.h>                      // for free
+#include <string>                        // for string, to_string
+#include <vector>                        // for vector
 
 using ::testing::HasSubstr;
 
@@ -19,6 +23,12 @@ namespace {
 /** Relative position of coordinate values at midpoint of cells
     (see `COORDS_AT_MIDPOINT` in "SW_netCDF_Output.c") */
 const int posTimeAtMidpoint = 0;
+
+#if !defined(SWMPI)
+/** Index of the data type among the information of an output variable
+    (see `OUTPUT_TYPE` in "SW_netCDF_Output.c") */
+const int outputTypeIndex = 5;
+#endif
 
 // Years with a non-leap century year, leap years, and non-leap years
 const TimeInt testYears[] = {1900, 1980, 1981, 2000};
@@ -404,6 +414,209 @@ TEST(NCOutTest, NCOutDeepCopyRefusesPerKeyInfo) {
     src.reqOutputVars[eSW_Temp] = NULL;
     SW_NCOUT_deconstruct(&src);
 }
+
+#if !defined(SWMPI)
+/**
+@brief Write daily values of one variable and one site in time chunks of
+    `nRows` rows to new netCDF files, mimicking the daily loop of a
+    simulation, and read all time steps of the files back
+
+The value of time step `i` is `100 + i`.
+
+@param[in] nFiles Number of output files
+@param[in] nFileSteps Number of time steps per file
+@param[in] nRows Number of rows (time steps) of a time chunk
+@param[in] nSimSteps Number of simulated time steps
+@param[in] endsWithPeriod Does the simulation end with the last time step?
+    Otherwise, it ends later, within a period that is not output.
+@param[out] values Values of all time steps of all files
+*/
+void writeOutputInTimeChunks(
+    unsigned int nFiles,
+    size_t nFileSteps,
+    size_t nRows,
+    size_t nSimSteps,
+    Bool endsWithPeriod,
+    std::vector<double> &values
+) {
+    const int key = eSW_Temp;
+    const OutPeriod pd = eSW_Day;
+    const size_t nCalls = nSimSteps + ((endsWithPeriod != swFALSE) ? 0 : 1);
+
+    LOG_INFO LogInfo;
+    std::vector<SW_OUT_DOM> outDoms(1); // zero-initialized (large struct)
+    SW_OUT_DOM *OutDom = outDoms.data();
+    SW_NETCDF_OUT *netCDFOut = &OutDom->netCDFOutput;
+
+    // Information about the one output variable
+    Bool reqOutputVars[1] = {swTRUE};
+    Bool activePeriods[SW_OUTNPERIODS] = {swFALSE};
+    Bool *activeOutPeriod[1] = {activePeriods};
+    char typeDouble[] = "double";
+    char *varInfo[NUM_OUTPUT_INFO] = {NULL};
+    char **outputVarInfo[1] = {varInfo};
+    sw_converter_t *uconv[1] = {NULL}; // no unit conversion
+    int varIDs[SW_OUTNPERIODS] = {0};
+    int *keyVarIDs[1] = {varIDs};
+    int **outVarIDs[SW_OUTNKEYS] = {NULL};
+
+    // Output files
+    std::vector<std::string> names(nFiles);
+    std::vector<char *> namePtrs(nFiles);
+    std::vector<size_t> fileSizes(nFiles, nFileSteps);
+    char **fileNames[SW_OUTNKEYS][SW_OUTNPERIODS] = {{NULL}};
+    size_t *timeSizes[SW_OUTNPERIODS] = {NULL};
+    int openOutFileIDs[SW_OUTNKEYS][SW_OUTNPERIODS];
+    int ncFileID = -1;
+    int dimIDs[2] = {0};
+
+    // Output buffer (with one additional element, see `SW_OUT_construct()`)
+    std::vector<double> buffer(nRows + 1, NC_FILL_DOUBLE);
+    double *p_OUT[SW_OUTNKEYS][SW_OUTNPERIODS] = {{NULL}};
+    size_t irow_OUT[SW_OUTNKEYS][SW_OUTNPERIODS] = {{0}};
+    Bool writeit[SW_OUTNPERIODS] = {swFALSE};
+
+    size_t spatialStarts[NC_DIMS] = {0, 0};
+    size_t spatialCounts[NC_DIMS] = {1, 0}; // one site
+    size_t step;
+    unsigned int file;
+    int k;
+    OutPeriod p;
+
+    sw_init_logs(NULL, &LogInfo);
+
+    ForEachOutKey(k) {
+        ForEachOutPeriod(p) { openOutFileIDs[k][p] = -1; }
+    }
+
+    for (file = 0; file < nFiles; file++) {
+        names[file] = "ncout_time_chunks_";
+        names[file].append(std::to_string(file)).append(".nc");
+        namePtrs[file] = names[file].data();
+
+        ASSERT_EQ(
+            nc_create(names[file].c_str(), NC_NETCDF4 | NC_CLOBBER, &ncFileID),
+            NC_NOERR
+        );
+        ASSERT_EQ(nc_def_dim(ncFileID, "time", nFileSteps, &dimIDs[0]), 0);
+        ASSERT_EQ(nc_def_dim(ncFileID, "site", 1, &dimIDs[1]), 0);
+        ASSERT_EQ(
+            nc_def_var(ncFileID, "x", NC_DOUBLE, 2, dimIDs, &varIDs[pd]), 0
+        );
+        ASSERT_EQ(nc_close(ncFileID), NC_NOERR);
+    }
+
+    varInfo[outputTypeIndex] = typeDouble;
+    activePeriods[pd] = swTRUE;
+
+    OutDom->use[key] = swTRUE;
+    OutDom->nvar_OUT[key] = 1;
+    OutDom->nrow_OUT[key][pd] = nRows;
+    netCDFOut->outPdHasActVar[key][pd] = swTRUE;
+    netCDFOut->reqOutputVars[key] = reqOutputVars;
+    netCDFOut->activeOutPeriod[key] = activeOutPeriod;
+    netCDFOut->outputVarInfo[key] = outputVarInfo;
+    netCDFOut->uconv[key] = uconv;
+
+    outVarIDs[key] = keyVarIDs;
+    fileNames[key][pd] = namePtrs.data();
+    timeSizes[pd] = fileSizes.data();
+    p_OUT[key][pd] = buffer.data();
+
+    for (step = 0; step < nCalls; step++) {
+        writeit[pd] = (step < nSimSteps) ? swTRUE : swFALSE;
+        if (writeit[pd] != swFALSE) {
+            buffer[irow_OUT[key][pd]] = 100. + (double) step;
+        }
+
+        SW_NCOUT_write_output(
+            OutDom,
+            p_OUT,
+            nFiles,
+            1, // nSites
+            1, // nActiveSites
+            spatialStarts,
+            spatialCounts,
+            NULL, // no packed output
+            NULL,
+            openOutFileIDs,
+            fileNames,
+            outVarIDs,
+            swTRUE,                                  // site domain
+            (step == nCalls - 1) ? swTRUE : swFALSE, // forced final write
+            writeit,
+            irow_OUT,
+            timeSizes,
+            &LogInfo
+        );
+        ASSERT_EQ(LogInfo.stopRun, swFALSE) << LogInfo.errorMsg;
+
+        // Row counter as in `finalize_sites_day()`
+        if (writeit[pd] != swFALSE) {
+            irow_OUT[key][pd] = (irow_OUT[key][pd] + 1) % nRows;
+        }
+    }
+
+    if (openOutFileIDs[key][pd] > -1) {
+        ASSERT_EQ(nc_close(openOutFileIDs[key][pd]), NC_NOERR);
+    }
+
+    values.assign(nFiles * nFileSteps, 0.);
+    for (file = 0; file < nFiles; file++) {
+        ASSERT_EQ(
+            nc_open(names[file].c_str(), NC_NOWRITE, &ncFileID), NC_NOERR
+        );
+        ASSERT_EQ(
+            nc_get_var_double(
+                ncFileID, varIDs[pd], values.data() + (file * nFileSteps)
+            ),
+            NC_NOERR
+        );
+        ASSERT_EQ(nc_close(ncFileID), NC_NOERR);
+        EXPECT_EQ(remove(names[file].c_str()), 0);
+    }
+}
+
+// Test that a partly filled last time chunk writes no values of earlier chunks
+TEST(NCOutTest, NCOutWritePartlyFilledTimeChunk) {
+    const size_t nRows = 3;
+    const size_t nTotalSteps = 12; // more than simulated (untrimmed output)
+    const unsigned int testNFiles[] = {1, 3};
+    std::vector<double> values;
+    size_t nSimSteps;
+    size_t step;
+    unsigned int k;
+    int endsWithPeriod;
+
+    for (k = 0; k < sw_length(testNFiles); k++) {
+        for (endsWithPeriod = 0; endsWithPeriod <= 1; endsWithPeriod++) {
+            // Simulation ends on the first row of the third chunk, or
+            // after two complete chunks within a period that is not output
+            nSimSteps = (endsWithPeriod != 0) ? 7 : 6;
+
+            writeOutputInTimeChunks(
+                testNFiles[k],
+                nTotalSteps / testNFiles[k],
+                nRows,
+                nSimSteps,
+                (endsWithPeriod != 0) ? swTRUE : swFALSE,
+                values
+            );
+            ASSERT_FALSE(HasFatalFailure());
+            ASSERT_EQ(values.size(), nTotalSteps);
+
+            for (step = 0; step < nTotalSteps; step++) {
+                EXPECT_DOUBLE_EQ(
+                    values[step],
+                    (step < nSimSteps) ? 100. + (double) step : NC_FILL_DOUBLE
+                ) << "step = "
+                  << step << ", files = " << testNFiles[k]
+                  << ", ends with period = " << endsWithPeriod;
+            }
+        }
+    }
+}
+#endif // !SWMPI
 } // namespace
 
 #endif // SWNETCDF

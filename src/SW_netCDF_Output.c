@@ -4050,8 +4050,9 @@ output netCDF files
 
 @param[in] OutDom Struct of type SW_OUT_DOM that holds output
     information that do not change throughout simulation runs
-@param[in] p_OUT Array of accumulated output values throughout
-    simulation years
+@param[in,out] p_OUT Array of accumulated output values throughout
+    simulation years; written values are converted to the output units
+    and then reset to the fill value
 @param[in] numFilesPerKey Number of output netCDFs each output key will
     have (same amount for each key)
 @param[in] nSites Total number of sites in the process' subdomain that will
@@ -4145,10 +4146,7 @@ void SW_NCOUT_write_output(
 #endif
 
     size_t numElem;
-
-#if defined(SWUDUNITS)
     size_t valNum;
-#endif
 
     ForEachOutPeriod(pd) {
         if (!writeit[pd] && !forceWriteOut) {
@@ -4371,6 +4369,16 @@ void SW_NCOUT_write_output(
                     */
                     nc_sync(*currFileID);
                     checkReturn(LogInfo->stopRun);
+
+                    /* Reset written values: a later time chunk that is only
+                       partly filled at the end of a run is written entirely
+                       (forced write), i.e., it must not hold values of this
+                       chunk */
+                    if (nActiveSites > 0) {
+                        for (valNum = 0; valNum < numElem; valNum++) {
+                            p_OUTValPtr[valNum] = NC_FILL_DOUBLE;
+                        }
+                    }
                 }
 
                 if (startFile != finalFile) {
