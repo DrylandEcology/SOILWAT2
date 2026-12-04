@@ -2847,9 +2847,27 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     #--- ..** inWeather sw2 ------
     vars_weather <- c("temp_max", "temp_min", "ppt")
     desc_rsds <- 0L # daily global horizontal irradiation
+
+    # Weather in one file (default) or in files of several years
+    weatherStrideYears <- listTestRuns[k0, "weatherStrideYears"]
+    useWeatherStride <- isTRUE(is.finite(weatherStrideYears))
+    valuesStrideTSV <- if (useWeatherStride) {
+      list(
+        ncFileName = "Input_nc/inWeather/weather_%4d-%4d.nc",
+        ncStrideYears = weatherStrideYears,
+        ncStrideStart = listTestRuns[k0, "weatherStrideStart"],
+        ncStridePattern = "%4d-%4d"
+      )
+    }
+
     weatherValuesInputTSV <- do.call(
       what = rbind,
-      args = lapply(seq_along(vars_weather), function(k) valuesInputTSV)
+      args = lapply(
+        seq_along(vars_weather),
+        function(k) {
+          c(valuesInputTSV, valuesStrideTSV)
+        }
+      )
     )
 
     if (identical(calendar, "365_day")) {
@@ -2983,6 +3001,40 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       )
 
       RNetCDF::close.nc(nc)
+
+      #--- ....*** inWeather sw2: split into files of several years ------
+      # File names follow the stride; the last file ends with the last
+      # simulation year (see generate_weather_filenames() of SOILWAT2);
+      # files contain only years with weather data, e.g., the first file
+      # may start later than its name suggests
+      if (useWeatherStride) {
+        yearsWeather <- sweather[[calendarForcing]][, "Year", drop = TRUE]
+        endYearWeather <- listTestRuns[k0, "simEndYear"]
+        startYearsFiles <- seq(
+          from = listTestRuns[k0, "weatherStrideStart"],
+          to = endYearWeather,
+          by = weatherStrideYears
+        )
+
+        for (yr1 in startYearsFiles) {
+          yr2 <- min(yr1 + weatherStrideYears - 1L, endYearWeather)
+
+          stopifnot(
+            copyTimeSubsetNC(
+              filename = file.path(
+                dir_weather,
+                sprintf("weather_%4d-%4d.nc", yr1, yr2)
+              ),
+              template = fname_weather,
+              idsTime = which(yearsWeather >= yr1 & yearsWeather <= yr2),
+              timeName = "time"
+            )
+          )
+        }
+
+        # Recreated (and split again) if script runs again
+        unlink(fname_weather)
+      }
     }
   }
 

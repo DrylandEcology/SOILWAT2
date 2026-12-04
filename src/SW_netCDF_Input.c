@@ -10221,6 +10221,7 @@ static void read_weather_input(
     size_t writeIndex = 0;
     size_t inIdx;
     TimeInt startYr;
+    TimeInt firstUsedYrIdx;
     TimeInt yearIdx;
     Bool spinup = SW_Domain->SW_SpinUp.spinup;
     Bool useIndexFile = SW_Domain->netCDFInput.useIndexFile[eSW_InWeather];
@@ -10276,9 +10277,14 @@ static void read_weather_input(
 
         varName = inVarInfo[varNum][INNCVARNAME];
 
+        /* `weatherIndices[file][0]` is the position of the first day of the
+           first used year of the file; `numDaysInYears[]` is indexed by
+           simulation year (base0, relative to `SW_Domain->startyr`) */
         startYr = weathStartEndYrs[weathFileIndex][0];
+        firstUsedYrIdx =
+            (startYr > SW_Domain->startyr) ? startYr - SW_Domain->startyr : 0;
         start[timeIndex] = weatherIndices[weathFileIndex][0];
-        for (yearIdx = 0; yearIdx < year - startYr; yearIdx++) {
+        for (yearIdx = firstUsedYrIdx; yearIdx < yearIndex; yearIdx++) {
             start[timeIndex] += numDaysInYears[yearIdx];
         }
 

@@ -83,6 +83,44 @@ copyInputTemplateNC <- function(filename, template, crsType, list_xyvars) {
   }
 }
 
+#' Copy a netCDF with a contiguous subset of time steps
+#'
+#' @param filename Path to the new netCDF (overwritten if it exists).
+#' @param template Path to the netCDF that is subset.
+#' @param idsTime Contiguous indices (base1) of the time steps to copy.
+#' @param timeName Name of the time dimension.
+#'
+#' @return A logical value: `TRUE` if the netCDF was created.
+#' @noRd
+copyTimeSubsetNC <- function(filename, template, idsTime, timeName = "time") {
+  stopifnot(
+    length(idsTime) > 0L,
+    all(diff(idsTime) == 1L)
+  )
+
+  res <- system2(
+    command = "ncks",
+    # -O = overwrite output file
+    # -h = do not write to the history global attribute
+    # -d = hyperslab of a dimension (indices are base0)
+    args = paste(
+      "-O -h",
+      "-d",
+      paste0(
+        timeName,
+        ",",
+        idsTime[[1L]] - 1L,
+        ",",
+        idsTime[[length(idsTime)]] - 1L
+      ),
+      template,
+      filename
+    )
+  )
+
+  identical(res, 0L) && file.exists(filename)
+}
+
 #' Rewrite a netCDF so that a variable has the requested storage layout
 #'
 #' @param filename Path to the netCDF; the file is replaced.
