@@ -351,6 +351,9 @@ external weather datasets.
 One site/grid cell in the simulation domain is set up to correspond
 to the reference run (which, by default, is equivalent to `tests/example`);
 the output of that site/grid cell is compared against the reference output.
+Runs with inputs of type `NC_FLOAT` are compared against the reference
+for structure only, and their values against a copy of the same run
+with inputs converted to `NC_DOUBLE`.
 
 ```{.sh}
     tools/check_ncTestRuns.sh --help                    # Display a help page

@@ -33,7 +33,8 @@ Options:
                         is selected as reference and output is missing, then
                         SOILWAT2 will be run to create the reference outputs.
                         Default is 'tests/ncTestRuns/results/referenceRuns' with
-                        'example/Output/' and 'example-wGen/Output/'
+                        one folder per reference run (e.g., 'example/Output/'
+                        and 'example-wGen/Output/')
 
     -t, --testRun <test number>
     --testRun=<test number>

@@ -15,6 +15,10 @@
 #       "reference" run match the values and/or structure of the outputs
 #       of the "reference" run? If the test run differs in weather source
 #       or weather calendar, then only structure but not values are compared.
+#     * Do test runs with inputs of type NC_FLOAT produce the same output as
+#       the same test run with inputs converted to NC_DOUBLE? (Their outputs
+#       are compared against the "reference" for structure only, because
+#       rounding to single precision can flip thresholds.)
 #     * Do daily minimum and maximum air temperature and daily precipitation
 #       amount match between inputs and outputs? Only the first 365 days of the
 #       simulation runs are compared.
@@ -143,6 +147,7 @@ locateExampleSite <- NULL
 valueEarlyEndDate <- NULL
 appendToMessage <- NULL
 compareEqualityNCs <- NULL
+convertFloatInputsToDouble <- NULL
 compareDomainMask <- NULL
 compareNC <- NULL
 compareNCWeather <- NULL
@@ -329,29 +334,38 @@ for (k0 in seq_len(nTestRuns)) {
     getSitesFromTxt()
 
   #--- * Execute testRun ------
-  res <- runSW2(
-    sw2 = fname_sw2,
-    path_inputs = dir_testRun,
-    mode = swMode,
-    # don't use more processes than sites in the simulation domain
-    nTasks = min(nDomain, nTasks),
-    mpiExecutor = mpiExecutor,
-    stopRestart = identical(listTestRuns[k0, "StopRestart"], "yes"),
-    # Stop after "restartAfterDays" (see "metadata_testRuns.csv") so that
-    # the first day after the restart ends one or more time periods:
-    #   * 1642 days: 1984-06-30 (doy 182) ends a heptad week and a month
-    #   * 1795 days: 1984-11-30 (doy 335) ends a pentad week, a month,
-    #     and a season
-    #   * 1826 days: 1984-12-31 (doy 366) ends a year (and thus a week)
-    #     and a month
-    # or continues partial time periods:
-    #   * 45 days: 1980-02-15 (doy 46) continues a week, a month, and
-    #     the incomplete first DJF season (which is not output)
-    stopRestartAfterDays = listTestRuns[k0, "restartAfterDays"],
-    stopExtend = if (!identical(listTestRuns[k0, "StopExtend"], "no")) {
-      listTestRuns[k0, "StopExtend"]
-    }
+  hasFloatInputs <- identical(
+    tolower(listTestRuns[k0, "inputVarType"]),
+    "float"
   )
+
+  runTestRun <- function(path) {
+    runSW2(
+      sw2 = fname_sw2,
+      path_inputs = path,
+      mode = swMode,
+      # don't use more processes than sites in the simulation domain
+      nTasks = min(nDomain, nTasks),
+      mpiExecutor = mpiExecutor,
+      stopRestart = identical(listTestRuns[k0, "StopRestart"], "yes"),
+      # Stop after "restartAfterDays" (see "metadata_testRuns.csv") so that
+      # the first day after the restart ends one or more time periods:
+      #   * 1642 days: 1984-06-30 (doy 182) ends a heptad week and a month
+      #   * 1795 days: 1984-11-30 (doy 335) ends a pentad week, a month,
+      #     and a season
+      #   * 1826 days: 1984-12-31 (doy 366) ends a year (and thus a week)
+      #     and a month
+      # or continues partial time periods:
+      #   * 45 days: 1980-02-15 (doy 46) continues a week, a month, and
+      #     the incomplete first DJF season (which is not output)
+      stopRestartAfterDays = listTestRuns[k0, "restartAfterDays"],
+      stopExtend = if (!identical(listTestRuns[k0, "StopExtend"], "no")) {
+        listTestRuns[k0, "StopExtend"]
+      }
+    )
+  }
+
+  res <- runTestRun(dir_testRun)
 
   hasSW2Error <- !is.null(res[["msg"]])
 
@@ -469,20 +483,20 @@ for (k0 in seq_len(nTestRuns)) {
 
     #--- Comparison of values at the reference/example site ------
     if (identical(resTestRuns[k0, "CheckRun"], "ok")) {
+      # Tolerance of value comparisons (mean relative difference)
+      #   * Default: square root of the machine epsilon of double precision
+      #     (as default of `all.equal()`); this includes testRuns with inputs
+      #     of type NC_FLOAT because their values are compared against the
+      #     same testRun with inputs converted to NC_DOUBLE (see below)
+      #   * Packed output: square root of the machine epsilon of single
+      #     precision (FLT_EPSILON = 2^-23), i.e., about 3.5e-4;
+      #     this is about ten times the largest expected packing error
+      #     (16-bit packed tasmax: half a packing step of 4.6e-4 C relative
+      #     to mean absolute tasmax of about 13 C, i.e., about 3.5e-5)
       testTolerance <- if (
-        any(
-          identical(
-            tolower(listTestRuns[k0, "inputVarType"]),
-            "float"
-          ),
-          identical(tolower(listTestRuns[k0, "packOutput"]), "yes")
-        )
+        identical(tolower(listTestRuns[k0, "packOutput"]), "yes")
       ) {
-        sqrt(
-          0.5 *
-            .Machine[["double.base"]]^(0.5 *
-              .Machine[["double.ulp.digits"]])
-        )
+        sqrt(2.0^-23.0)
       } else {
         sqrt(.Machine[["double.eps"]])
       }
@@ -519,6 +533,14 @@ for (k0 in seq_len(nTestRuns)) {
           }
         } else {
           "structure" # compare structure of data but not values
+        }
+
+        if (hasFloatInputs) {
+          # Rounding inputs to single precision can flip a threshold
+          # (e.g., rain vs. snow) and propagate to large differences:
+          # compare structure against the reference and values against the
+          # same testRun with inputs converted to NC_DOUBLE (see below)
+          checkMethod <- "structure"
         }
 
         if (
@@ -587,21 +609,18 @@ for (k0 in seq_len(nTestRuns)) {
         }
 
         #--- ....**** Compare select runs for equality to references ------
-        # testRun01 corresponds to "referenceRuns/example"
-        # testRun02 corresponds to "referenceRuns/example-wGen"
-        # testRun03 corresponds to "referenceRuns/example-spinup"
-        # testRun04 corresponds to "referenceRuns/example-spinup-slowDyn"
-        # testRun05 corresponds to
-        #   "referenceRuns/example-spinup-slowDyn-unlimitedTime"
-        # testRun06 corresponds to "referenceRuns/example-spinup-startDoy100"
-        k0rtr <- as.integer(
-          sub("testRun-", "", resTestRuns[k0, "TestNameShort"])
+        # Each reference run has a corresponding single-site testRun whose
+        # outputs are compared in full; they are matched by name:
+        # the testRun tag is "dom-s-1-geog_in-s-geog-1" followed by the
+        # name of the reference run without the leading "example",
+        # e.g., the testRun with the tag ending in "-wGen" corresponds to the
+        # reference run "example-wGen"
+        isRefTestRun <- identical(
+          listTestRuns[k0, "tag"],
+          paste0("dom-s-1-geog_in-s-geog-1", sub("^example", "", refName))
         )
 
-        if (
-          k0rtr <= length(dir_refOutput) &&
-            grepl("dom-s-1-geog_in-s-geog-1", testRunTags[[k0]], fixed = TRUE)
-        ) {
+        if (isRefTestRun) {
           msg <- compareEqualityNCs(
             dir1 = dir_refOutput[[refName]],
             dir2 = dir_testRunOutput,
@@ -617,9 +636,52 @@ for (k0 in seq_len(nTestRuns)) {
           }
         }
 
+        #--- ....**** Compare inputs of type NC_FLOAT with NC_DOUBLE ------
+        # The same testRun, but with all inputs of type NC_FLOAT converted to
+        # NC_DOUBLE (an exact conversion), must produce equal output
+        if (hasFloatInputs) {
+          dir_testRunDouble <- paste0(dir_testRun, "-inputsAsDouble")
+          unlink(dir_testRunDouble, recursive = TRUE)
+
+          stopifnot(
+            copyDir(
+              from = testRunsTemplates[[kt]],
+              to = dir_testRunDouble
+            ),
+            convertFloatInputsToDouble(dir_testRunDouble)
+          )
+
+          resDouble <- runTestRun(dir_testRunDouble)
+
+          msg <- if (is.null(resDouble[["msg"]])) {
+            compareEqualityNCs(
+              dir1 = file.path(dir_testRunDouble, "Output"),
+              dir2 = dir_testRunOutput,
+              tolerance = testTolerance
+            )
+          } else {
+            resDouble[["msg"]]
+          }
+
+          if (!isTRUE(msg)) {
+            resTestRuns[k0, "MessageRun"] <- appendToMessage(
+              hasMsg = resTestRuns[k0, "MessageRun"],
+              newMsg = paste(
+                "Inputs as NC_DOUBLE:",
+                toString(unlist(msg))
+              )
+            )
+            ok <- FALSE
+          }
+        }
+
         #--- Update test results
         resTestRuns[k0, "CompToRef"] <- paste(
-          paste0(checkMethod, ":"),
+          paste0(
+            checkMethod,
+            if (hasFloatInputs) "+asDouble",
+            ":"
+          ),
           if (ok) "ok" else "failed"
         )
       } else {

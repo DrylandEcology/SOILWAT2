@@ -159,22 +159,37 @@ setStorageNC <- function(filename, variable, storage) {
   invisible(TRUE)
 }
 
+#' Copy a directory
+#'
+#' The directory `from` is copied into a temporary directory inside
+#' `dirname(to)` (i.e., on the same file system, which `file.rename()`
+#' requires) and then renamed to `to`; thus, a directory in `dirname(to)`
+#' with the same basename as `from` is neither used nor modified.
+#'
+#' @param from Path to an existing directory.
+#' @param to Path of the copy; it must not exist, but its parent must exist.
+#'
+#' @return A logical value: `TRUE` if `to` exists after copying.
 copyDir <- function(from, to) {
+  stopifnot(dir.exists(from), dir.exists(dirname(to)), !file.exists(to))
+
+  tmp <- tempfile(pattern = "copyDir_", tmpdir = dirname(to))
+  dir.create(tmp)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+
   file.copy(
     from = from,
-    to = dirname(to),
+    to = tmp,
     overwrite = FALSE,
     recursive = TRUE,
     copy.mode = TRUE,
     copy.date = TRUE
   )
 
-  if (!dir.exists(to)) {
-    file.rename(
-      from = file.path(dirname(to), basename(from)),
-      to = to
-    )
-  }
+  file.rename(
+    from = file.path(tmp, basename(from)),
+    to = to
+  )
 
   dir.exists(to)
 }
@@ -206,6 +221,208 @@ convertUnits <- function(x, hasUnits = "1", newUnits = "1") {
   }
 
   x
+}
+
+
+#' Convert variables of type `NC_FLOAT` of a netCDF to type `NC_DOUBLE`
+#'
+#' The conversion is exact (every single-precision value is a
+#' double-precision value) and values are copied without any conversion of
+#' missing values. Attributes of type `NC_FLOAT` that describe values of a
+#' converted variable (e.g., `_FillValue`) are converted as well.
+#' Dimensions, other variables and attributes, chunking, and compression
+#' are copied. Groups and user-defined types are not supported.
+#'
+#' @param filename File name of a netCDF; the file is replaced
+#'   if it contains at least one variable of type `NC_FLOAT`.
+#'
+#' @return A logical value: `TRUE` if the file was converted.
+convertFloatToDoubleNC <- function(filename) {
+  stopifnot(requireNamespace("RNetCDF"))
+
+  valueAtts <- c(
+    "_FillValue",
+    "missing_value",
+    "valid_min",
+    "valid_max",
+    "valid_range",
+    "actual_range"
+  )
+
+  fnameTmp <- paste0(filename, ".tmp")
+
+  doConvert <- function() {
+    ncin <- RNetCDF::open.nc(filename)
+    on.exit(RNetCDF::close.nc(ncin), add = TRUE)
+
+    inq <- RNetCDF::file.inq.nc(ncin)
+
+    varInfo <- lapply(
+      seq_len(inq[["nvars"]]) - 1L,
+      function(i) {
+        RNetCDF::var.inq.nc(ncin, i)
+      }
+    )
+
+    isFloat <- vapply(
+      varInfo,
+      function(v) identical(v[["type"]], "NC_FLOAT"),
+      FUN.VALUE = NA
+    )
+
+    if (!any(isFloat)) {
+      return(FALSE)
+    }
+
+    isNC4 <- identical(inq[["format"]], "netcdf4")
+
+    ncout <- RNetCDF::create.nc(
+      fnameTmp,
+      clobber = TRUE,
+      format = inq[["format"]]
+    )
+    on.exit(RNetCDF::close.nc(ncout), add = TRUE)
+
+    copyAttributes <- function(variable, natts, convertFloat = FALSE) {
+      for (ka in seq_len(natts) - 1L) {
+        att <- RNetCDF::att.inq.nc(ncin, variable, ka)
+        RNetCDF::att.put.nc(
+          ncout,
+          variable = variable,
+          name = att[["name"]],
+          type = if (
+            convertFloat &&
+              identical(att[["type"]], "NC_FLOAT") &&
+              att[["name"]] %in% valueAtts
+          ) {
+            "NC_DOUBLE"
+          } else {
+            att[["type"]]
+          },
+          value = RNetCDF::att.get.nc(ncin, variable, ka)
+        )
+      }
+    }
+
+    #--- Global attributes
+    copyAttributes("NC_GLOBAL", inq[["ngatts"]])
+
+    #--- Dimensions
+    dimInfo <- lapply(
+      seq_len(inq[["ndims"]]) - 1L,
+      function(i) {
+        RNetCDF::dim.inq.nc(ncin, i)
+      }
+    )
+    dimNames <- vapply(dimInfo, `[[`, "name", FUN.VALUE = NA_character_)
+    dimLengths <- vapply(dimInfo, `[[`, "length", FUN.VALUE = NA_real_)
+    dimIDs <- vapply(dimInfo, `[[`, "id", FUN.VALUE = NA_integer_)
+
+    for (di in dimInfo) {
+      RNetCDF::dim.def.nc(
+        ncout,
+        dimname = di[["name"]],
+        dimlength = di[["length"]],
+        unlim = di[["unlim"]]
+      )
+    }
+
+    #--- Variables: definitions and attributes
+    for (k in seq_along(varInfo)) {
+      varInf <- varInfo[[k]]
+      ids <- match(varInf[["dimids"]], dimIDs)
+      hasChunks <- isNC4 &&
+        varInf[["ndims"]] > 0L &&
+        !is.null(varInf[["chunksizes"]])
+
+      RNetCDF::var.def.nc(
+        ncout,
+        varname = varInf[["name"]],
+        vartype = if (isFloat[[k]]) "NC_DOUBLE" else varInf[["type"]],
+        dimensions = if (varInf[["ndims"]] > 0L) dimNames[ids] else NA,
+        chunking = if (isNC4 && varInf[["ndims"]] > 0L) hasChunks else NA,
+        chunksizes = if (hasChunks) varInf[["chunksizes"]],
+        deflate = if (hasChunks) varInf[["deflate"]] else NA,
+        shuffle = hasChunks && isTRUE(varInf[["shuffle"]])
+      )
+
+      copyAttributes(
+        varInf[["name"]],
+        varInf[["natts"]],
+        convertFloat = isFloat[[k]]
+      )
+    }
+
+    #--- Variables: values (without conversion of missing values)
+    for (k in seq_along(varInfo)) {
+      varInf <- varInfo[[k]]
+      isChar <- identical(varInf[["type"]], "NC_CHAR")
+
+      if (varInf[["ndims"]] == 0L) {
+        RNetCDF::var.put.nc(
+          ncout,
+          variable = varInf[["name"]],
+          data = RNetCDF::var.get.nc(
+            ncin,
+            varInf[["name"]],
+            rawchar = isChar,
+            na.mode = 3L
+          ),
+          na.mode = 3L
+        )
+      } else {
+        counts <- dimLengths[match(varInf[["dimids"]], dimIDs)]
+
+        if (all(counts > 0L)) {
+          RNetCDF::var.put.nc(
+            ncout,
+            variable = varInf[["name"]],
+            data = RNetCDF::var.get.nc(
+              ncin,
+              varInf[["name"]],
+              collapse = FALSE,
+              rawchar = isChar,
+              na.mode = 3L
+            ),
+            start = rep(1L, length(counts)),
+            count = counts,
+            na.mode = 3L
+          )
+        }
+      }
+    }
+
+    TRUE
+  }
+
+  isConverted <- doConvert()
+
+  if (isConverted) {
+    stopifnot(file.rename(from = fnameTmp, to = filename))
+  }
+
+  isConverted
+}
+
+
+#' Convert netCDF inputs of type `NC_FLOAT` of a simulation run to `NC_DOUBLE`
+#'
+#' @param path Path to a simulation run (with netCDF inputs in `"Input_nc/"`).
+#'
+#' @return A logical value: `TRUE` if at least one netCDF was converted.
+#'
+#' @seealso [convertFloatToDoubleNC()]
+convertFloatInputsToDouble <- function(path) {
+  fnames <- list.files(
+    path = file.path(path, "Input_nc"),
+    pattern = "\\.nc$",
+    recursive = TRUE,
+    full.names = TRUE
+  )
+
+  res <- vapply(fnames, convertFloatToDoubleNC, FUN.VALUE = NA)
+
+  any(res)
 }
 
 
@@ -1304,7 +1521,7 @@ printColoredDF <- function(x, vars) {
 }
 
 printReportRow <- function(x, colored = FALSE) {
-  x <- do.call(sprintf, args = c(fmt = "%13s%12s%9s%23s%14s", as.list(x)))
+  x <- do.call(sprintf, args = c(fmt = "%13s%12s%9s%27s%14s", as.list(x)))
   cat(msg = if (isTRUE(colored)) colorTestReport(x) else x, fill = TRUE)
 }
 
