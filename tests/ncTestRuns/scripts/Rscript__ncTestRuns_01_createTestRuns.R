@@ -677,12 +677,16 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   }
 
   #--- Spinup
+  # Same spin-up settings as reference runs (script 00)
   if (identical(listTestRuns[k0, "spinup"], "yes")) {
-    setTxtInput(
-      filename = fname,
-      tag = "SpinupDuration",
-      value = 2L
-    )
+    spinupParam <- getSpinupParam()
+    for (tag in names(spinupParam)) {
+      setTxtInput(
+        filename = fname,
+        tag = tag,
+        value = spinupParam[[tag]]
+      )
+    }
   }
 
   #--- Early end date
@@ -2848,15 +2852,25 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     vars_weather <- c("temp_max", "temp_min", "ppt")
     desc_rsds <- 0L # daily global horizontal irradiation
 
-    # Weather in one file (default) or in files of several years
+    # Weather in one file (default), in yearly files (file names with one
+    # year), or in files of several years (file names with first/last year)
     weatherStrideYears <- listTestRuns[k0, "weatherStrideYears"]
     useWeatherStride <- isTRUE(is.finite(weatherStrideYears))
+    weatherStridePattern <- if (isTRUE(weatherStrideYears == 1L)) {
+      "%4d"
+    } else {
+      "%4d-%4d"
+    }
     valuesStrideTSV <- if (useWeatherStride) {
       list(
-        ncFileName = "Input_nc/inWeather/weather_%4d-%4d.nc",
+        ncFileName = paste0(
+          "Input_nc/inWeather/weather_",
+          weatherStridePattern,
+          ".nc"
+        ),
         ncStrideYears = weatherStrideYears,
         ncStrideStart = listTestRuns[k0, "weatherStrideStart"],
-        ncStridePattern = "%4d-%4d"
+        ncStridePattern = weatherStridePattern
       )
     }
 
@@ -3018,13 +3032,15 @@ for (k0 in seq_len(nrow(listTestRuns))) {
 
         for (yr1 in startYearsFiles) {
           yr2 <- min(yr1 + weatherStrideYears - 1L, endYearWeather)
+          fname_weatherFile <- if (identical(weatherStridePattern, "%4d")) {
+            sprintf("weather_%4d.nc", yr1)
+          } else {
+            sprintf("weather_%4d-%4d.nc", yr1, yr2)
+          }
 
           stopifnot(
             copyTimeSubsetNC(
-              filename = file.path(
-                dir_weather,
-                sprintf("weather_%4d-%4d.nc", yr1, yr2)
-              ),
+              filename = file.path(dir_weather, fname_weatherFile),
               template = fname_weather,
               idsTime = which(yearsWeather >= yr1 & yearsWeather <= yr2),
               timeName = "time"

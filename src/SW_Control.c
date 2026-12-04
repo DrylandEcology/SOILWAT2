@@ -2580,6 +2580,9 @@ void SW_CTL_run_spinup(
 #if defined(SWNETCDF)
         SW_Domain->SW_ConstInfo.ModelSim.inputYearIdx = 0;
         SW_Domain->SW_PathInputs.weathStartFileIndex = 0;
+        /* Weather files are re-opened only if the file index changes;
+           close the files of the previous year because the index was reset */
+        SW_NCIN_close_in_files(SW_Domain->SW_PathInputs.openInWeathFileID);
 #else
         SW_Domain->SW_ConstInfo.ModelSim.inputYearIdx =
             *cur_yr - SW_Domain->startyr;
@@ -2634,6 +2637,8 @@ reSet: {
 
 #if defined(SWNETCDF)
     SW_Domain->SW_PathInputs.weathStartFileIndex = prevWeathStartIndex;
+    /* Close the weather files of the last spin-up year (see above) */
+    SW_NCIN_close_in_files(SW_Domain->SW_PathInputs.openInWeathFileID);
 #endif
 
     SW_Domain->SW_ConstInfo.ModelSim.inSpinup = swFALSE;

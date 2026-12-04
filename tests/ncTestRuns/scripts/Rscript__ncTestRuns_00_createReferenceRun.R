@@ -182,14 +182,18 @@ for (k0 in seq_along(dir_refRuns)) {
   }
 
   #--- * Turn on spinup ------
+  # Same spin-up settings as testRuns (script 01)
   if (grepl("spinup", basename(dir_refRuns[[k0]]), fixed = TRUE)) {
     fname <- file.path(dir_refRuns[[k0]], "Input", "domain.in")
-    setTxtInput(
-      filename = fname,
-      tag = "SpinupDuration",
-      value = 2L,
-      classic = FALSE
-    )
+    spinupParam <- getSpinupParam()
+    for (tag in names(spinupParam)) {
+      setTxtInput(
+        filename = fname,
+        tag = tag,
+        value = spinupParam[[tag]],
+        classic = FALSE
+      )
+    }
   }
 
   #--- * Delay start (and output) to day of year 100 ------

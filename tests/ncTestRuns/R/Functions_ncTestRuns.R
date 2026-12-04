@@ -485,6 +485,20 @@ appendToMessage <- function(hasMsg, newMsg) {
 #' Arbitrarily chosen value to test feature to end simulation on any day of year
 valueEarlyEndDate <- function() c(year = 2010L, doy = 25L)
 
+#' Spin-up parameters of reference runs and testRuns with spin-up
+#'
+#' Used by the scripts that create reference runs (script 00) and testRuns
+#' (script 01) so that their spin-up settings agree.
+#' A scope of several years samples spin-up years from several weather files
+#' of testRuns with weather in files of several years; with seed 11 (default of
+#' `SpinupSeed`), a duration of 3 years includes a year after the first file
+#' of 3-year files that start in 1979 (a duration of 2 years does not).
+#'
+#' @return A named list of values by tag of `domain.in`.
+getSpinupParam <- function() {
+  list(SpinupScope = 5L, SpinupDuration = 3L)
+}
+
 
 #--- * SOILWAT2-related functions ------
 
