@@ -242,6 +242,76 @@ TEST(NCOutTest, NCOutTimeDaysBeforeSimulationStart) {
     }
 }
 
+// Test that trimmed monthly and seasonal time sizes count only complete
+// time steps (also January) and that time sizes of files add up
+TEST(NCOutTest, NCOutTimeSizeTrimmedLastYear) {
+    SW_DOMAIN SW_Domain;
+    TimeInt numDaysInMonth[MAX_MONTHS] = {0};
+    TimeInt cumDaysInMonth[MAX_MONTHS] = {0};
+    // Last day: end of January, February 1, mid-February, end of February
+    const TimeInt testEndDoys[] = {31, 32, 50, 59};
+    // Stride 1 and 2: the last year starts a new file; stride 3: one file
+    const unsigned int testStrides[] = {1, 2, 3};
+    const OutPeriod testPds[] = {eSW_Month, eSW_Season};
+    unsigned int k;
+    unsigned int s;
+    unsigned int p;
+    unsigned int rangeStart;
+    unsigned int rangeEnd;
+    size_t expTimeSize;
+    size_t sumTimeSize;
+    OutPeriod pd;
+
+    SW_Domain.startyr = 1984;
+    SW_Domain.endyr = 1986; // not a leap year: February ends on day 59
+
+    for (k = 0; k < sw_length(testEndDoys); k++) {
+        SW_Domain.endend = testEndDoys[k];
+
+        for (p = 0; p < sw_length(testPds); p++) {
+            pd = testPds[p];
+
+            if (pd == eSW_Month) {
+                // 1984-1985 and January (February) of 1986 if complete
+                expTimeSize = 24U + ((SW_Domain.endend >= 31) ? 1U : 0U) +
+                              ((SW_Domain.endend >= 59) ? 1U : 0U);
+            } else {
+                // Spring 1984 to autumn 1985 and winter 1985/86 if complete
+                expTimeSize = 7U + ((SW_Domain.endend >= 59) ? 1U : 0U);
+            }
+
+            for (s = 0; s < sw_length(testStrides); s++) {
+                // Year ranges of files as in `SW_NCOUT_create_output_files()`
+                sumTimeSize = 0;
+                rangeStart = SW_Domain.startyr;
+                while (rangeStart <= SW_Domain.endyr) {
+                    rangeEnd = rangeStart + testStrides[s];
+                    if (rangeEnd > SW_Domain.endyr) {
+                        rangeEnd = SW_Domain.endyr + 1;
+                    }
+
+                    sumTimeSize += SW_NCOUT_calc_timeSize(
+                        &SW_Domain,
+                        rangeStart,
+                        rangeEnd,
+                        outTimes[pd],
+                        swTRUE,
+                        pd,
+                        numDaysInMonth,
+                        cumDaysInMonth
+                    );
+
+                    rangeStart = rangeEnd;
+                }
+
+                EXPECT_EQ(sumTimeSize, expTimeSize)
+                    << "period = " << pd << ", endend = " << SW_Domain.endend
+                    << ", stride = " << testStrides[s];
+            }
+        }
+    }
+}
+
 // Test that the copy of netCDF output information copies values and strings
 TEST(NCOutTest, NCOutDeepCopyValuesAndStrings) {
     LOG_INFO LogInfo;

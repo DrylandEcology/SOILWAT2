@@ -2322,6 +2322,10 @@ For example, a simulation with 300 as the last day of year produces a
 monthly output that does not contain November (incomplete) and December
 in the last year.
 
+A winter season (December to February) belongs to the year of its December;
+if the simulation ends before the end of February, then the incomplete winter
+is removed from the file that contains the year before the last year.
+
 Time axes start on January 1 of the first year (seasons: March 1) also with
 a delayed simulation start; time steps before the first output day hold fill
 values (see SW_NCOUT_init_write_positions()).
@@ -2355,7 +2359,8 @@ unsigned int SW_NCOUT_calc_timeSize(
     TimeInt cumDaysInMonth[]
 ) {
     const TimeInt endYr = SW_Domain->endyr;
-    const TimeInt lastMonSeason[] = {May, Aug, Nov, Feb};
+    // Last month of spring, summer, and autumn
+    const TimeInt lastMonSeason[] = {May, Aug, Nov};
     const TimeInt nLastMonSeasons = 3;
     unsigned int numPdInDays = 0;
 
@@ -2367,9 +2372,7 @@ unsigned int SW_NCOUT_calc_timeSize(
     Bool fullLastWeek;
     TimeInt lastDoy;
     TimeInt nUnusedSeasons = 0;
-    TimeInt month;
-    TimeInt monSeason = 0;
-    TimeInt endMon;
+    TimeInt monSeason;
 
     if (pd == eSW_Day) {
         singleYr = (Bool) (SW_Domain->startyr == endYr && rangeStart == endYr);
@@ -2383,37 +2386,33 @@ unsigned int SW_NCOUT_calc_timeSize(
 
         // The time axis starts on 1 January (also with a delayed start)
         timeSize = Time_years_to_days(rangeStart, lastYr, 1, lastDoy);
-    } else if (rangeEnd - 1 == endYr && trimTime) {
+    } else if (trimTime && (rangeEnd - 1 == endYr ||
+                            (pd == eSW_Season && rangeEnd == endYr))) {
+        // The file contains the last year,
+        // or (seasons) the year before the last year
         if (pd == eSW_Season) {
-            nUnusedSeasons++;
-
             Time_init_model(numDaysInMonth);
             Time_new_year(endYr, numDaysInMonth, cumDaysInMonth);
 
-            month = doy2month(SW_Domain->endend, cumDaysInMonth);
-
-            if (month <= Feb) {
-                // Last year's Spring through Winter is not simulated
-                // plus the winter going into the last year is not
-                // completed
-                nUnusedSeasons += (SW_Domain->endend < cumDaysInMonth[Feb] &&
-                                   (rangeEnd - 1) - rangeStart > 0) ?
-
-                                      (TimeInt) MAX_SEASONS :
-                                      nLastMonSeasons;
-            } else {
-                monSeason = nLastMonSeasons - 1;
-                while (monSeason > 0 && month < lastMonSeason[monSeason]) {
-                    monSeason--;
-                    nUnusedSeasons++;
+            if (rangeEnd - 1 == endYr) {
+                // Seasons of the last year: winter (December to February of
+                // the next year) is never complete; spring, summer, and
+                // autumn are complete if the last day reaches the end of
+                // May, August, and November, respectively
+                nUnusedSeasons = MAX_SEASONS;
+                for (monSeason = 0; monSeason < nLastMonSeasons; monSeason++) {
+                    if (SW_Domain->endend >=
+                        cumDaysInMonth[lastMonSeason[monSeason]]) {
+                        nUnusedSeasons--;
+                    }
                 }
+            }
 
-                endMon = lastMonSeason[monSeason];
-                if ((month == endMon || monSeason == 0) &&
-                    SW_Domain->endend < cumDaysInMonth[endMon]) {
-
-                    nUnusedSeasons++;
-                }
+            if (rangeStart < endYr && SW_Domain->endend < cumDaysInMonth[Feb]) {
+                // The winter that ends in the last year is incomplete;
+                // it belongs to the year of its December, i.e., to the file
+                // that contains the year before the last year
+                nUnusedSeasons++;
             }
 
             numPdInDays = nUnusedSeasons;
@@ -2451,18 +2450,17 @@ unsigned int SW_NCOUT_calc_timeSize(
                 numPdInDays -= nWeeks;
                 break;
             case eSW_Month:
-                numPdInDays = MAX_MONTHS;
                 Time_init_model(numDaysInMonth);
                 Time_new_year(endYr, numDaysInMonth, cumDaysInMonth);
-                while (numPdInDays - 1 > 0 &&
-                       cumDaysInMonth[numPdInDays - 1] > SW_Domain->endend) {
 
-                    numPdInDays--;
+                // Count complete months of the last year
+                numPdInDays = 0;
+                while (numPdInDays < MAX_MONTHS &&
+                       cumDaysInMonth[numPdInDays] <= SW_Domain->endend) {
+
+                    numPdInDays++;
                 }
 
-                fullTStep = (Bool) (SW_Domain->endend ==
-                                    cumDaysInMonth[numPdInDays - 1]);
-                numPdInDays -= (numPdInDays - 1 == 0 && !fullTStep) ? 1 : 0;
                 numPdInDays = MAX_MONTHS - numPdInDays;
                 break;
 
