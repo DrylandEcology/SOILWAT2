@@ -89,12 +89,30 @@ status=$?
 process_clangtidy_results $status "$res"
 
 
+# Flags that enable optional test code
+test_extra_flags='-DSW2_SpinupEvaluation -DSW2_PET_Test__petfunc_by_temps -DSW2_SolarPosition_Test__hourangles_by_lat_and_doy -DSW2_SolarPosition_Test__hourangles_by_lats'
+
 echo $'\n'\
 --------------------------------------------------$'\n'\
-"Tidy SOILWAT2 tests with all extra flags"$'\n'\
+"Tidy text-based SOILWAT2 tests with all extra flags"$'\n'\
 --------------------------------------------------
 
-res=$(make CPPFLAGS='-DSW2_SpinupEvaluation -DSW2_PET_Test__petfunc_by_temps -DSW2_SolarPosition_Test__hourangles_by_lat_and_doy -DSW2_SolarPosition_Test__hourangles_by_lats' tidy-test 2>/dev/null)
+res=$(make CPPFLAGS="${test_extra_flags}" tidy-test 2>/dev/null)
+status=$?
+process_clangtidy_results $status "$res"
+
+
+# nc mode without the extra flags:
+# running clang-tidy in nc-mode with the extra flags is currently not worth
+# the time because the optional test code that is enabled by the extra flags
+# has currently no nc-specific code that is not already checked without
+# the extra flags
+echo $'\n'\
+--------------------------------------------------$'\n'\
+"Tidy nc-based SOILWAT2 tests"$'\n'\
+--------------------------------------------------
+
+res=$(make CPPFLAGS='-DSWNC' tidy-test 2>/dev/null)
 status=$?
 process_clangtidy_results $status "$res"
 
