@@ -65,7 +65,7 @@
 #include <netcdf.h> // for NC_NOWRITE, nc_close
 
 #if defined(SWMPI)
-#include "include/SW_MPI.h" // for SW_MPI_setup_fail, SW_MPI_Bcast
+#include "include/SW_MPI.h" // for SW_MPI_Allreduce, SW_MPI_setup_fail, ...
 #endif
 #endif
 
@@ -382,6 +382,27 @@ interrupts (SIGINT, commonly CTRL+C on the keyboard)
 static void handle_interrupt(int signal) {
     (void) signal; /* Silence compiler */
     runSims = 0;
+}
+
+/**
+@brief Determine if the program was asked to stop (see handle_interrupt())
+
+With SWMPI, all processes must call this function at the same point, and
+all receive the same answer, i.e., true if any process was asked to stop.
+
+@return swTRUE if the simulation should stop
+*/
+static Bool stop_requested(void) {
+    int stop = (runSims) ? 0 : 1;
+
+#if defined(SWMPI)
+    int anyStop = 0;
+
+    SW_MPI_Allreduce(&stop, &anyStop, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+    stop = anyStop;
+#endif
+
+    return (Bool) (stop != 0);
 }
 
 /**
@@ -1394,7 +1415,7 @@ handleLogs:
 @brief Attempt to output values if necessary (SWNETCDF mode only)
 
 @param[in] forceOutput A flag specifying if output should be forced due to it
-being the last day of the simulation
+    being the last simulated day (end of simulation or requested stop)
 @param[in] tempShortVals An allocated space to store temporary packed output
 variables of type short
 @param[in] tempIntVals An allocated space to store temporary packed output
@@ -1447,8 +1468,7 @@ static void finalize_sites_day(
     WallTimeSpec tsr;
     Bool ok_tsr = swFALSE;
 
-    Bool forceWriteOut =
-        (Bool) (forceOutput || !runSims || main_LogInfo->stopRun);
+    Bool forceWriteOut = (Bool) (forceOutput || main_LogInfo->stopRun);
 
     if (!inSpinup && doOutput) {
         formatLogStage(
@@ -1631,6 +1651,11 @@ void SW_CTL_sim_sites(
 @brief Run through all daily time steps requested by the user, simulating
 every site at once per daily time step
 
+The loop ends early if the program was asked to stop (after the current day,
+see stop_requested()) or on an error; a day that could not be prepared is not
+counted as simulated. With SWMPI, all processes must call this function with
+the same days.
+
 @param[in] sw_template Template SW_RUN for the function to use as a
 reference for local versions of SW_RUN
 @param[in] startDay Start day of the simulation
@@ -1673,13 +1698,18 @@ void SW_CTL_run_daily_timesteps(
 
     TimeInt day;
     Bool initYear = swFALSE;
+    Bool stop;
 
 #if defined(SWNETCDF)
     WallTimeSpec tsr;
     Bool ok_tsr = swFALSE;
 #endif
 
-    for (day = startDay; day <= endDay && runSims; day++) {
+    /* A request to stop takes effect only between days, i.e., a day that was
+       started is prepared, simulated, and output completely */
+    stop = stop_requested();
+
+    for (day = startDay; day <= endDay && !stop; day++) {
         initYear = (Bool) (day == startDay);
         prepare_next_day(
             sw_template,
@@ -1692,44 +1722,36 @@ void SW_CTL_run_daily_timesteps(
             SW_WallTime,
             main_LogInfo
         );
-        checkJumpToLabel(
-            (Bool) (main_LogInfo->stopRun || !runSims), handleOutput
-        );
+        /* The day was not simulated: don't count it */
+        checkReturn(main_LogInfo->stopRun);
 
-        if (runSims) {
 #if defined(SWNETCDF)
-            if (doIOPlusTiming) {
-                set_walltime(&tsr, &ok_tsr);
-            }
+        if (doIOPlusTiming) {
+            set_walltime(&tsr, &ok_tsr);
+        }
 #endif
-            SW_CTL_sim_sites(
-                sw_template,
-                SW_Domain,
-                SW_Runs,
-                initYear,
-                siteLogs,
-                main_LogInfo
-            );
+        SW_CTL_sim_sites(
+            sw_template, SW_Domain, SW_Runs, initYear, siteLogs, main_LogInfo
+        );
 #if defined(SWNETCDF)
-            if (doIOPlusTiming) {
-                SW_WT_TimeRun(tsr, ok_tsr, TIME_COMPUTE, SW_WallTime);
-            }
+        if (doIOPlusTiming) {
+            SW_WT_TimeRun(tsr, ok_tsr, TIME_COMPUTE, SW_WallTime);
+        }
 #endif
 
 #ifdef SWDEBUG
-            if (debug) {
-                sw_printf(
-                    "Day (Y-j) %d-%3d completed.\n",
-                    SW_Domain->SW_ConstInfo.ModelSim.year,
-                    SW_Domain->SW_ConstInfo.ModelSim.doy
-                );
-            }
-#endif
+        if (debug) {
+            sw_printf(
+                "Day (Y-j) %d-%3d completed.\n",
+                SW_Domain->SW_ConstInfo.ModelSim.year,
+                SW_Domain->SW_ConstInfo.ModelSim.doy
+            );
         }
+#endif
 
-    handleOutput:
+        stop = stop_requested();
         finalize_sites_day(
-            (Bool) (day == endDay),
+            (Bool) (day == endDay || stop),
             tempShortVals,
             tempIntVals,
             sw_template,
@@ -2608,9 +2630,8 @@ void SW_CTL_run_spinup(
             SW_WallTime,
             main_LogInfo
         );
-        if (main_LogInfo->stopRun) {
-            goto reSet; // Exit function prematurely due to error
-        }
+        /* Collective with SWMPI: all processes leave if any has an error */
+        checkJumpToLabel(main_LogInfo->stopRun, reSet);
     }
 
     // Last sampled year: source of weather for days outside the output

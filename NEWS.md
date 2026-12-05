@@ -18,6 +18,9 @@
 * An interrupted simulation can now be restarted from a cache-state netCDF.
   The cached state contains intermediate values that are written to disk when
   SOILWAT2 is interrupted or a restart is requested (#502; @N1ckP3rsl3y).
+  An interrupt (`SIGINT` or `SIGTERM`) takes effect after the current day
+  has been simulated, i.e., stopping may take as long as reading one year of
+  weather inputs and simulating one day, before output and cache are written.
 
 * A completed simulation can now be restarted with an extended simulation
   end date. An extension requires that output files have been created such that,

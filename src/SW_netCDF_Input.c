@@ -5,7 +5,6 @@
 #include "include/filefuncs.h"         // for LogError, FileExists, sw_message
 #include "include/generic.h"           // for Bool, LOGERROR, swFALSE, isnull
 #include "include/myMemory.h"          // for Mem_Malloc, Str_Dup, sw_memcc...
-#include "include/SW_Control.h"        // for runSims
 #include "include/SW_datastructs.h"    // for LOG_INFO, eSW_InWeather, eSW_...
 #include "include/SW_Defines.h"        // for MAX_FILENAMESIZE, NVEGTYPES
 #include "include/SW_Domain.h"         // for SW_DOM_calc_ncSuid
@@ -7388,10 +7387,6 @@ static void read_spatial_topo_climate_site_inputs(
                                 (!twoDSpat && !isInDomDiscrete));
 
             for (site = 0; site < numDomSites; site++) {
-                if (!runSims) {
-                    return;
-                }
-
                 siteIdx = keyInIdx[site];
 
                 double *values[][5] = {
@@ -8310,10 +8305,6 @@ static void read_veg_inputs(
         stride = calc_read_offset(timeIndex, 4, count);
 
         for (site = 0; site < numSites; site++) {
-            if (!runSims) {
-                return; // Exit function prematurely due to error
-            }
-
             inIdx = actSiteIdx[site];
 
             /* Set values pointer to correct inputs.
@@ -8822,10 +8813,6 @@ static void read_soil_inputs(
             checkJumpToLabel(mainLogInfo->stopRun, freeMem);
         }
         for (site = 0; site < numSites; site++) {
-            if (!runSims) {
-                goto freeMem;
-            }
-
             inIdx = actSiteIdx[site];
             soils = (hasConstSoilDepths) ? &SW_Runs[site].RunIn.SoilRunIn :
                                            &newSoilBuff[site];
@@ -10345,10 +10332,6 @@ static void read_weather_input(
         stride = calc_read_offset(timeIndex, 3, count);
 
         for (site = 0; site < SW_Domain->nActiveSuidsProc; site++) {
-            if (!runSims) {
-                return;
-            }
-
             inIdx = actSiteIdx[site];
 
             if (!useIndexFile && lonIndex > -1 && lonIndex < latIndex) {
@@ -10574,10 +10557,6 @@ void SW_NCIN_read_inputs(
         (Bool) (SW_Domain->SW_ConstInfo.WeatherIn.use_cloudCoverMonthly ||
                 SW_Domain->SW_ConstInfo.WeatherIn.use_humidityMonthly ||
                 SW_Domain->SW_ConstInfo.WeatherIn.use_windSpeedMonthly);
-
-    if (!runSims) {
-        return;
-    }
 
     if (!readConstInfo && readWeather) {
         /* Daily weather of the current year (in the same order as in txt mode,
