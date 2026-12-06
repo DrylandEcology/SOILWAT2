@@ -170,6 +170,9 @@ on your side.
   * Additional notes on SOILWAT2
     * \subpage doc/additional_pages/SOILWAT2_Notes.md "SOILWAT2 Notes"
 
+  * Spin-up, cache files, and restarts of nc-based simulations
+    * \subpage doc/additional_pages/SOILWAT2_Restarts.md "SOILWAT2 Spin-up, cache files, and restarts"
+
   * Additional documentation for the mpi-based SOILWAT2
     * \subpage doc/additional_pages/SOILWAT2_Parallelization.md "SOILWAT2 Parallelization"
 

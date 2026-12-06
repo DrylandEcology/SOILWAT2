@@ -2417,6 +2417,22 @@ void SW_CTL_run_current_day(SW_RUN *sw, SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
 
   A spin-up duration of 0 returns immediately (no spin-up).
 
+  Stop signals and restarts (nc and mpi mode): a stop request
+  (`SIGINT`, `SIGTERM`) takes effect after the current day (see
+  SW_CTL_run_daily_timesteps()); the remaining spin-up years are then skipped
+  and the simulation stops before its first day. The cache file, which is
+  written at the end of the run, records simulation day 1 as the next day, so
+  the next run is a fresh run (\ref SW_DOMAIN.startSimDay is 1) that repeats
+  the whole spin-up; the state of the interrupted spin-up in the cache is not
+  read. A run whose cache file records a next day later than 1
+  (\ref SW_DOMAIN.startSimDay > 1) is a restart and does not call this
+  function: its state, including the effect of the spin-up, comes from the
+  cache file. A stop during the days before `StartDoy` of the first year
+  (the spin-up "bridge", see SW_DOM_calc_firstSimDoy()) is a stop of the
+  simulation itself: these days are counted, and the next run continues from
+  the cache.
+  See also \ref spinup_restarts.
+
   This function makes use of the template instance of SW_RUN to copy
   text weather information (if text mode) due to the finalization of weather.
   The instance will be modified but important information that is not reset
