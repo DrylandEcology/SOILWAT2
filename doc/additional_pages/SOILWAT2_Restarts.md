@@ -64,6 +64,18 @@ signal to one SOILWAT2 process stops all processes after the same day; a
 signal to `mpirun` may terminate the processes before they write the cache
 file, so send the signal to the SOILWAT2 processes.
 
+A signal during setup (before the simulation) takes effect after the current
+setup step, e.g., after the output file that is being created; the run then
+ends with the message "stopped on request before the simulation". The files
+that were created are complete; the next run creates the missing files (and
+the cache file) and starts the simulation from the beginning. A signal during
+the reading of the inputs of the simulation units or during spin-up takes
+effect before the first simulation day (see "Special case: stopping during
+spin-up" below). A process that is killed (e.g., with `SIGKILL` at the end of
+the grace period of a job scheduler) can leave an incomplete output file that
+makes later runs fail; remove that file (or all output files) before the next
+run.
+
 A stopped run ends with exit status 0 (as does a complete run).
 For a stop during spin-up, see "Special case: stopping during spin-up" below.
 

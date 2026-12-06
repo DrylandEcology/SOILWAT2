@@ -21,6 +21,8 @@
   An interrupt (`SIGINT` or `SIGTERM`) takes effect after the current day
   has been simulated, i.e., stopping may take as long as reading one year of
   weather inputs and simulating one day, before output and cache are written.
+  An interrupt during setup takes effect between the setup steps that create
+  files (e.g., between two output files), so that no incomplete file remains.
 
 * A completed simulation can now be restarted with an extended simulation
   end date. An extension requires that output files have been created such that,

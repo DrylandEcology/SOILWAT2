@@ -35,6 +35,10 @@ extern volatile sig_atomic_t runSims;
 /* =================================================== */
 /*             Global Function Declarations            */
 /* --------------------------------------------------- */
+void SW_CTL_handle_interrupt(int signal);
+
+Bool SW_CTL_stop_requested(void);
+
 void SW_CTL_init_ptrs(SW_DOMAIN *SW_Domain, SW_RUN *sw);
 
 void SW_CTL_run_single_site(

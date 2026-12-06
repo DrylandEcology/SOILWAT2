@@ -5,6 +5,7 @@
 #include "include/filefuncs.h"          // for LogError, FileExists, sw_strtod
 #include "include/generic.h"            // for swFALSE, swTRUE, Bool, isnull
 #include "include/myMemory.h"           // for Str_Dup, Mem_Malloc, sw_memc...
+#include "include/SW_Control.h"         // for SW_CTL_stop_requested
 #include "include/SW_datastructs.h"     // for LOG_INFO, eSW_Estab, SW_NETC...
 #include "include/SW_Defines.h"         // for MAX_FILENAMESIZE, OutPeriod
 #include "include/SW_Files.h"           // for eNCInAtt, eNCOutVars
@@ -3838,6 +3839,13 @@ void SW_NCOUT_create_output_files(
                             fileID = -1;
                         }
                     } else {
+                        /* A file that is not completed (e.g., the program is
+                           killed or crashes, or the disk is full) remains
+                           and fails SW_NC_check() in all later runs until it
+                           is removed by hand. Possible improvement: create
+                           the file under a temporary name and rename it
+                           when complete (with SWMPI by the root process
+                           before the barrier). */
                         if (SW_Domain->rank == ROOT_PROC && timeSize > 0) {
                             create_output_file(
                                 &SW_Domain->OutDom,
@@ -3879,6 +3887,13 @@ void SW_NCOUT_create_output_files(
                     checkReturn(LogInfo->stopRun);
 
                     rangeStart = rangeEnd;
+
+                    /* Honor a stop request between files (each file is
+                       complete; a later run creates the missing files);
+                       the caller checks again and stops */
+                    if (SW_CTL_stop_requested()) {
+                        goto freeMem;
+                    }
                 }
 
                 if (isnull(SW_PathOutputs->outTimeSizes[pd])) {

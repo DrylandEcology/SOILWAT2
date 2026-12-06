@@ -51,7 +51,7 @@
 #include "include/SW_VegProd.h"      // for SW_VPD_co...
 #include "include/SW_Weather.h"      // for SW_WTH_co...
 #include "include/Times.h"           // for Time_get_sim_doys, diff_wallt...
-#include <signal.h>                  // for signal, SIGINT, SIGTERM
+#include <signal.h>                  // for sig_atomic_t
 #include <stdio.h>                   // for NULL, snprintf
 #include <stdlib.h>                  // for free
 #include <string.h>                  // for memcpy, NULL
@@ -369,40 +369,6 @@ static void handle_sim_structs_mem(
             }
         }
     }
-}
-
-/**
-@brief Handle an interrupt provided by the OS to stop the program;
-the current supported interrupts are terminations (SIGTERM) and
-interrupts (SIGINT, commonly CTRL+C on the keyboard)
-
-@param[in] signal Numerical value of the signal that was recieved
-(currently not used)
-*/
-static void handle_interrupt(int signal) {
-    (void) signal; /* Silence compiler */
-    runSims = 0;
-}
-
-/**
-@brief Determine if the program was asked to stop (see handle_interrupt())
-
-With SWMPI, all processes must call this function at the same point, and
-all receive the same answer, i.e., true if any process was asked to stop.
-
-@return swTRUE if the simulation should stop
-*/
-static Bool stop_requested(void) {
-    int stop = (runSims) ? 0 : 1;
-
-#if defined(SWMPI)
-    int anyStop = 0;
-
-    SW_MPI_Allreduce(&stop, &anyStop, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
-    stop = anyStop;
-#endif
-
-    return (Bool) (stop != 0);
 }
 
 /**
@@ -1559,6 +1525,46 @@ static void finalize_sites_day(
 /* --------------------------------------------------- */
 
 /**
+@brief Handle a signal provided by the OS to stop the program;
+the currently supported signals are terminations (SIGTERM) and
+interrupts (SIGINT, commonly CTRL+C on the keyboard)
+
+The handler only records the request (see SW_CTL_stop_requested());
+main() installs it at the start of the program, so that a signal during
+setup does not end the program while it writes files.
+
+@param[in] signal Numerical value of the signal that was received
+(currently not used)
+*/
+void SW_CTL_handle_interrupt(int signal) {
+    (void) signal; /* Silence compiler */
+    runSims = 0;
+}
+
+/**
+@brief Determine if the program was asked to stop
+(see SW_CTL_handle_interrupt())
+
+With SWMPI, all processes must call this function at the same point, and
+all receive the same answer, i.e., true if any process was asked to stop.
+A request is never withdrawn: a later call returns true as well.
+
+@return swTRUE if the program should stop
+*/
+Bool SW_CTL_stop_requested(void) {
+    int stop = (runSims) ? 0 : 1;
+
+#if defined(SWMPI)
+    int anyStop = 0;
+
+    SW_MPI_Allreduce(&stop, &anyStop, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+    stop = anyStop;
+#endif
+
+    return (Bool) (stop != 0);
+}
+
+/**
 @brief Calls 'SW_CTL_run_current_day' for each day in
 the simulation start/end dates
 
@@ -1652,9 +1658,9 @@ void SW_CTL_sim_sites(
 every site at once per daily time step
 
 The loop ends early if the program was asked to stop (after the current day,
-see stop_requested()) or on an error; a day that could not be prepared is not
-counted as simulated. With SWMPI, all processes must call this function with
-the same days.
+see SW_CTL_stop_requested()) or on an error; a day that could not be prepared
+is not counted as simulated. With SWMPI, all processes must call this function
+with the same days.
 
 @param[in] sw_template Template SW_RUN for the function to use as a
 reference for local versions of SW_RUN
@@ -1707,7 +1713,7 @@ void SW_CTL_run_daily_timesteps(
 
     /* A request to stop takes effect only between days, i.e., a day that was
        started is prepared, simulated, and output completely */
-    stop = stop_requested();
+    stop = SW_CTL_stop_requested();
 
     for (day = startDay; day <= endDay && !stop; day++) {
         initYear = (Bool) (day == startDay);
@@ -1749,7 +1755,7 @@ void SW_CTL_run_daily_timesteps(
         }
 #endif
 
-        stop = stop_requested();
+        stop = SW_CTL_stop_requested();
         finalize_sites_day(
             (Bool) (day == endDay || stop),
             tempShortVals,
@@ -1832,9 +1838,6 @@ void SW_CTL_RunSimSet(
     MPI_Barrier(MPI_COMM_WORLD);
 #endif
 #endif
-
-    (void) signal(SIGINT, handle_interrupt);
-    (void) signal(SIGTERM, handle_interrupt);
 
     handle_sim_structs_mem(
         alloc,
