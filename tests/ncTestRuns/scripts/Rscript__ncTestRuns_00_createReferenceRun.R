@@ -37,10 +37,11 @@ stopifnot(swMode %in% c("nc", "mpi"))
 
 ids <- grepl("--ntasks", args, fixed = TRUE)
 nTasks <- if (any(ids)) {
-  sub("--ntasks", "", args[ids], fixed = TRUE) |>
+  tmp <- sub("--ntasks", "", args[ids], fixed = TRUE) |>
     sub("=", "", x = _, fixed = TRUE) |>
-    trimws() |>
-    tolower()
+    trimws()
+  # An empty value (option not set) means "unspecified"
+  if (nzchar(tmp)) as.integer(tmp)
 }
 
 

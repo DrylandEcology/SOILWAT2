@@ -44,8 +44,10 @@ Options:
     -m, --mode <nc|mpi> Compile and execute <mpi>-mode or <nc>-mode SOILWAT2
     --mode=<nc|mpi>     (default is <nc>-mode).
 
-    -n,-np <number>     Number of parallel processes in mpi-mode SOILWAT2.
-    --ntasks=<number>
+    -n,-np <number>     Number of parallel processes in mpi-mode SOILWAT2
+    --ntasks=<number>   (never more than sites in a simulation domain).
+                        If not provided, the MPI executor chooses the number
+                        (e.g., 'mpirun' uses all available slots).
 
     -h, --help          Display this help page.
 
