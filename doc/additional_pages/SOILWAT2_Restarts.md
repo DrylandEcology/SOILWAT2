@@ -85,6 +85,18 @@ The signal must reach the SOILWAT2 processes:
     30 seconds), which may be too short to complete the day and to write
     output and cache file.
 
+    The grace period `<seconds>` must be longer than the time that a run
+    needs from the signal to its end, which is dominated by writing the
+    cache file (and output held in memory) and therefore **depends on the size
+    of the project** (number of simulation units, output variables). Measure
+    it for your project instead of assuming a value: e.g., for a domain with
+    about 476,000 active sites run with 128 MPI processes on one node, the
+    stop took about 350 s (range 290 s to 450 s) irrespective of when the
+    signal arrived (setup, spin-up, or simulation), and we recommend
+    `--signal=15@600` there (a grace period of 60 s would have been far too
+    short). Small projects need only a few seconds. Slurm may send the
+    signal up to 60 s earlier than requested, never later.
+
 A signal during setup (before the simulation) takes effect after the current
 setup step, e.g., after the output file that is being created; the run then
 ends with the message "stopped on request before the simulation". The files
