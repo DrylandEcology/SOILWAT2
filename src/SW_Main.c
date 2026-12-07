@@ -35,7 +35,7 @@
 #include "include/SW_Model.h"       // for SW_MDL_get_ModelRun
 #include "include/SW_Output.h"      // for SW_OUT_close_files, SW_OUT_cre...
 #include "include/Times.h"          // for SW_WT_ReportTime, SW_WT_StartTime
-#include <signal.h>                 // for sigaction, SIGINT, SIGTERM
+#include <signal.h>                 // for sigaction, SIGINT, SIGTERM, SIGUSR1
 #include <stdio.h>                  // for NULL, FILENAME_MAX, size_t, stdout
 #include <string.h>                 // for memset
 
@@ -55,7 +55,13 @@
 /* --------------------------------------------------- */
 
 /**
-@brief Install SW_CTL_handle_interrupt() as handler of SIGINT and SIGTERM
+@brief Install SW_CTL_handle_interrupt() as handler of SIGINT, SIGTERM,
+and SIGUSR1
+
+SIGUSR1 provides a stop request that reaches the SOILWAT2 processes through
+Open MPI's `mpirun`, which forwards SIGUSR1 to all processes, whereas it
+ends the processes itself (without a cache file) when it receives SIGINT or
+SIGTERM.
 
 The handler is installed at the start of the program, so that a signal
 during setup does not end the program while it creates files (e.g., an
@@ -69,8 +75,8 @@ system calls that a signal interrupted (`SA_RESTART`).
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void install_signal_handlers(LOG_INFO *LogInfo) {
-    const int stopSignals[] = {SIGINT, SIGTERM};
-    const int nStopSignals = 2;
+    const int stopSignals[] = {SIGINT, SIGTERM, SIGUSR1};
+    const int nStopSignals = 3;
 
     struct sigaction action;
     int sig;

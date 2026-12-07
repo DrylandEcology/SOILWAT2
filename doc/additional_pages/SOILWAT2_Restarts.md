@@ -52,17 +52,31 @@ the cache file is kept after completion so that a later run can extend
 
 A run stops before the last simulation day if
   * option `-s <n>` is used: the run simulates the next `n` days, or
-  * the program receives `SIGINT` (e.g., `CTRL+C`) or `SIGTERM`
+  * the program receives `SIGINT` (e.g., `CTRL+C`), `SIGTERM`
     (e.g., from a job scheduler before the time limit of a job;
-    see `"templateProject/scripts/run-sw2_hpc.sh"`).
+    see `"templateProject/scripts/run-sw2_hpc.sh"`), or `SIGUSR1`.
 
 A signal takes effect after the current day is completed for all simulation
 units, i.e., after the day is prepared (including the reading of weather
 inputs for a new year), simulated, and its output is stored. The run then
 writes the output that it holds in memory and the cache file. With mpi, a
-signal to one SOILWAT2 process stops all processes after the same day; a
-signal to `mpirun` may terminate the processes before they write the cache
-file, so send the signal to the SOILWAT2 processes.
+signal to one SOILWAT2 process stops all processes after the same day.
+
+The signal must reach the SOILWAT2 processes:
+  * Open MPI's `mpirun` kills the processes if it receives `SIGINT` or
+    `SIGTERM` (including `CTRL+C`): no cache file is written and the next run
+    starts again from the first day. Instead, send `SIGUSR1` to `mpirun`
+    (`kill -USR1 <pid of mpirun>`), which forwards it to all processes, or
+    send `SIGTERM` to one SOILWAT2 process (`kill -TERM <pid>`).
+  * Slurm: start the processes with `srun` (as in
+    `"templateProject/scripts/run-sw2_hpc.sh"`); then
+    `#SBATCH --signal=15@<seconds>` signals the SOILWAT2 processes. Do not
+    use `--signal=B:...`, which signals only the batch script. To stop a job
+    by hand, use `scancel --signal=TERM <job id>`: the processes stop after
+    the current day and the job then ends. A plain
+    `scancel <job id>` kills the processes after Slurm's `KillWait` (often
+    30 seconds), which may be too short to complete the day and to write
+    output and cache file.
 
 A signal during setup (before the simulation) takes effect after the current
 setup step, e.g., after the output file that is being created; the run then

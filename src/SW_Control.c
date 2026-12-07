@@ -1526,8 +1526,9 @@ static void finalize_sites_day(
 
 /**
 @brief Handle a signal provided by the OS to stop the program;
-the currently supported signals are terminations (SIGTERM) and
-interrupts (SIGINT, commonly CTRL+C on the keyboard)
+the currently supported signals are terminations (SIGTERM),
+interrupts (SIGINT, commonly CTRL+C on the keyboard), and SIGUSR1
+(forwarded by `mpirun` to all processes)
 
 The handler only records the request (see SW_CTL_stop_requested());
 main() installs it at the start of the program, so that a signal during
@@ -2421,7 +2422,7 @@ void SW_CTL_run_current_day(SW_RUN *sw, SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
   A spin-up duration of 0 returns immediately (no spin-up).
 
   Stop signals and restarts (nc and mpi mode): a stop request
-  (`SIGINT`, `SIGTERM`) takes effect after the current day (see
+  (`SIGINT`, `SIGTERM`, `SIGUSR1`) takes effect after the current day (see
   SW_CTL_run_daily_timesteps()); the remaining spin-up years are then skipped
   and the simulation stops before its first day. The cache file, which is
   written at the end of the run, records simulation day 1 as the next day, so

@@ -18,9 +18,11 @@
 * An interrupted simulation can now be restarted from a cache-state netCDF.
   The cached state contains intermediate values that are written to disk when
   SOILWAT2 is interrupted or a restart is requested (#502; @N1ckP3rsl3y).
-  An interrupt (`SIGINT` or `SIGTERM`) takes effect after the current day
-  has been simulated, i.e., stopping may take as long as reading one year of
-  weather inputs and simulating one day, before output and cache are written.
+  An interrupt (`SIGINT`, `SIGTERM`, or `SIGUSR1`) takes effect after the
+  current day has been simulated, i.e., stopping may take as long as reading
+  one year of weather inputs and simulating one day, before output and cache
+  are written. With Open MPI, send `SIGUSR1` to `mpirun`, which forwards it
+  to all processes; `mpirun` kills the processes on `SIGINT` or `SIGTERM`.
   An interrupt during setup takes effect between the setup steps that create
   files (e.g., between two output files), so that no incomplete file remains.
 
