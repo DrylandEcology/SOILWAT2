@@ -82,103 +82,118 @@ static const char *const expectedColNames[] = {
 /** Values of the column "SW2 units" of the tsv nc-input file */
 static const char *const swInVarUnits[SW_NINKEYSNC][SW_INNMAXVARS] = {
     /* inDomain */
-    {"1", "1"},
+    {"1",  // domain
+     "1"}, // progress_status
 
     /* inSpatial */
-    {"1", "radian", "radian"},
+    {"1",       // indexSpatial
+     "radian",  // latitude
+     "radian"}, // longitude
 
     /* inTopo */
-    {"1", "m", "radian", "radian"},
+    {"1",       // indexSpatial
+     "m",       // elevation
+     "radian",  // slope
+     "radian"}, // aspect
 
     /* inSoil */
-    {"1",
-     "cm",
-     "cm",
-     "g cm-3",
-     "cm3 cm-3",
-     "g g-1",
-     "g g-1",
-     "g g-1",
-     "cm3 cm-3",
-     "1",
-     "degC",
-     "1",
+    {"1",        // indexSpatial
+     "cm",       // layerDepth
+     "cm",       // layerWidth
+     "g cm-3",   // soilDensityInput
+     "cm3 cm-3", // fractionVolBulk_gravel
+     "g g-1",    // fractionWeightMatric_sand
+     "g g-1",    // fractionWeightMatric_clay
+     "g g-1",    // fractionWeightMatric_silt
+     "cm3 cm-3", // fractionWeight_om
+     "1",        // impermeability
+     "degC",     // avgLyrTempInit
+     "1",        // evap_coeff
      /* NVEGTYPES x trco: */
-     "1",
-     "1",
-     "1",
-     "1",
-     "1",
-     "1",
+     "1", // transp_coeff (vegetation type 1)
+     "1", // transp_coeff (vegetation type 2)
+     "1", // transp_coeff (vegetation type 3)
+     "1", // transp_coeff (vegetation type 4)
+     "1", // transp_coeff (vegetation type 5)
+     "1", // transp_coeff (vegetation type 6)
      /* SWRC_PARAM_NMAX x parameter: */
-     "NA",
-     "NA",
-     "NA",
-     "NA",
-     "NA",
-     "NA"},
+     "NA",  // swrcpMineralSoil[1]
+     "NA",  // swrcpMineralSoil[2]
+     "NA",  // swrcpMineralSoil[3]
+     "NA",  // swrcpMineralSoil[4]
+     "NA",  // swrcpMineralSoil[5]
+     "NA"}, // swrcpMineralSoil[6]
 
     /* inSite */
-    {"1", "degC", "1", "1", "1"},
+    {"1",    // indexSpatial
+     "degC", // Tsoil_constant
+     "1",    // alpha_soil_dry
+     "1",    // alpha_soil_sat
+     "1"},   // paramSoilAlbedoDarkening
 
     /*inVeg*/
-    {"1",
-     "m2 m-2",
+    {"1",      // indexSpatial
+     "m2 m-2", // bareGround.fCover
      /* NVEGTYPES x fcover: */
-     "m2 m-2",
-     "m2 m-2",
-     "m2 m-2",
-     "m2 m-2",
-     "m2 m-2",
-     "m2 m-2",
+     "m2 m-2", // fCover (vegetation type 1)
+     "m2 m-2", // fCover (vegetation type 2)
+     "m2 m-2", // fCover (vegetation type 3)
+     "m2 m-2", // fCover (vegetation type 4)
+     "m2 m-2", // fCover (vegetation type 5)
+     "m2 m-2", // fCover (vegetation type 6)
      /* NVEGTYPES x litter: */
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
+     "g m-2", // litter (vegetation type 1)
+     "g m-2", // litter (vegetation type 2)
+     "g m-2", // litter (vegetation type 3)
+     "g m-2", // litter (vegetation type 4)
+     "g m-2", // litter (vegetation type 5)
+     "g m-2", // litter (vegetation type 6)
      /* NVEGTYPES x biomass: */
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
+     "g m-2", // biomass (vegetation type 1)
+     "g m-2", // biomass (vegetation type 2)
+     "g m-2", // biomass (vegetation type 3)
+     "g m-2", // biomass (vegetation type 4)
+     "g m-2", // biomass (vegetation type 5)
+     "g m-2", // biomass (vegetation type 6)
      /* NVEGTYPES x pct_live: */
-     "1",
-     "1",
-     "1",
-     "1",
-     "1",
-     "1",
+     "1", // pct_live (vegetation type 1)
+     "1", // pct_live (vegetation type 2)
+     "1", // pct_live (vegetation type 3)
+     "1", // pct_live (vegetation type 4)
+     "1", // pct_live (vegetation type 5)
+     "1", // pct_live (vegetation type 6)
      /* NVEGTYPES x LAI_conv: */
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2"},
+     "g m-2",  // lai_conv (vegetation type 1)
+     "g m-2",  // lai_conv (vegetation type 2)
+     "g m-2",  // lai_conv (vegetation type 3)
+     "g m-2",  // lai_conv (vegetation type 4)
+     "g m-2",  // lai_conv (vegetation type 5)
+     "g m-2"}, // lai_conv (vegetation type 6)
 
     /* inWeather */
-    {"1",
-     "degC",
-     "degC",
-     "cm",
-     "%",
-     "m s-1",
-     "m s-1",
-     "m s-1",
-     "%",
-     "%",
-     "%",
-     "%",
-     "degC",
-     "kPa",
-     "NA"},
+    {"1",      // indexSpatial
+     "degC",   // temp_max
+     "degC",   // temp_min
+     "cm",     // ppt
+     "%",      // cloudcov
+     "m s-1",  // windspeed
+     "m s-1",  // windspeed_east
+     "m s-1",  // windspeed_north
+     "%",      // r_humidity
+     "%",      // rmax_humidity
+     "%",      // rmin_humidity
+     "g kg-1", // spec_humidity
+     "degC",   // temp_dewpoint
+     "kPa",    // actualVaporPressure
+     "NA"},    // shortWaveRad
 
     /* inClimate */
-    {"1", "%", "m s-1", "%", "kg m-3", "1"}
+    {"1",      // indexSpatial
+     "%",      // cloudcov
+     "m s-1",  // windspeed
+     "%",      // r_humidity
+     "kg m-3", // snow_density
+     "1"}      // n_rain_per_day
 };
 
 /** Values of the column "SW2 variable" of the tsv nc-input file.
