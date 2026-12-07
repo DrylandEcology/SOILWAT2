@@ -246,6 +246,13 @@ on your side.
         * In mpi-mode, the error message of the first (lowest rank) process
           with an error is printed to the console (unless run quietly).
 
+  * The exit status is 3 if the program stops on request (signal `SIGINT`,
+    `SIGTERM`, or `SIGUSR1`) before the end of the simulation; in nc-mode and
+    mpi-mode, the next run continues the simulation
+    (see \ref spinup_restarts).
+    The exit status is 0 if the run completes the requested days,
+    including a partial run with option `-s <n>`.
+
   * Simulation outputs are written to `Output/`.
         * In text-mode, the output files are in `.csv` format
         * In nc-mode and mpi-mode, the output files are in `.nc` format

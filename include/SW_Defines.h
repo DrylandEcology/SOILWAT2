@@ -396,6 +396,16 @@ typedef cv_converter sw_converter_t; /* udunits unit converter */
 typedef int sw_converter_t;
 #endif
 
+/**
+ * @brief Exit status of SOILWAT2 if a stop request (signal) ended the run
+ * before the end of the requested simulation
+ *
+ * A complete run ends with `EXIT_SUCCESS` (0) and a run that stops because
+ * of an error with `EXIT_FAILURE` (1). In nc and mpi mode, the next run
+ * continues the simulation from the cache file.
+ */
+#define SW_EXIT_STOPPED 3
+
 /* =================================================== */
 /*                   Parallel Support                  */
 /* --------------------------------------------------- */

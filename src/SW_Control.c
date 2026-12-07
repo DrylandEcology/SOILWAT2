@@ -661,6 +661,7 @@ void SW_CTL_run_single_site(
         SW_Run,
         LogInfo,
         wt,
+        NULL,
         LogInfo
     );
 }
@@ -1683,6 +1684,10 @@ will be used for holding all information for the simulation
 will be used to store site log information through all daily runs
 @param[out] SW_WallTime Struct of type SW_WALLTIME that holds timing
 information for the program run
+@param[out] stoppedEarly Set to swTRUE if a stop request ended the loop before
+`endDay` was simulated, i.e., the requested days are incomplete; swFALSE
+otherwise, including if a request arrived during the last day or if an error
+ended the loop (may be NULL)
 @param[out] main_LogInfo Holds information on warnings and errors
 */
 void SW_CTL_run_daily_timesteps(
@@ -1697,6 +1702,7 @@ void SW_CTL_run_daily_timesteps(
     SW_RUN *SW_Runs,
     LOG_INFO *siteLogs,
     SW_WALLTIME *SW_WallTime,
+    Bool *stoppedEarly,
     LOG_INFO *main_LogInfo
 ) {
 #ifdef SWDEBUG
@@ -1711,6 +1717,10 @@ void SW_CTL_run_daily_timesteps(
     WallTimeSpec tsr;
     Bool ok_tsr = swFALSE;
 #endif
+
+    if (!isnull(stoppedEarly)) {
+        *stoppedEarly = swFALSE;
+    }
 
     /* A request to stop takes effect only between days, i.e., a day that was
        started is prepared, simulated, and output completely */
@@ -1768,6 +1778,11 @@ void SW_CTL_run_daily_timesteps(
         );
         checkReturn(main_LogInfo->stopRun);
     }
+
+    /* `day` is the next day: a request during the last day completed it */
+    if (!isnull(stoppedEarly)) {
+        *stoppedEarly = (Bool) (stop && day <= endDay);
+    }
 }
 
 /**
@@ -1784,6 +1799,9 @@ active sites
     temporal/spatial information for a set of simulation runs
 @param[out] SW_WallTime Struct of type SW_WALLTIME that holds timing
     information for the program run
+@param[out] stoppedEarly Set to swTRUE if a stop request ended the
+    simulation before its last requested day (see
+    SW_CTL_run_daily_timesteps()); swFALSE otherwise
 @param[out] main_LogInfo Holds information on warnings and errors
 */
 void SW_CTL_RunSimSet(
@@ -1792,6 +1810,7 @@ void SW_CTL_RunSimSet(
     SW_RUN *sw_template,
     SW_DOMAIN *SW_Domain,
     SW_WALLTIME *SW_WallTime,
+    Bool *stoppedEarly,
     LOG_INFO *main_LogInfo
 ) {
     const Bool alloc = swTRUE;
@@ -1824,6 +1843,7 @@ void SW_CTL_RunSimSet(
     Bool fullFinalYear = swFALSE;
     Bool cacheAtEnd = swFALSE;
     Bool failBeforeSim = swTRUE;
+    Bool progError = swFALSE;
     TimeInt *year = &SW_Domain->SW_ConstInfo.ModelSim.year;
     TimeInt nYears;
     TimeInt *doy = &SW_Domain->SW_ConstInfo.ModelSim.doy;
@@ -1839,6 +1859,8 @@ void SW_CTL_RunSimSet(
     MPI_Barrier(MPI_COMM_WORLD);
 #endif
 #endif
+
+    *stoppedEarly = swFALSE;
 
     handle_sim_structs_mem(
         alloc,
@@ -1930,6 +1952,7 @@ void SW_CTL_RunSimSet(
         siteRuns,
         siteLogs,
         SW_WallTime,
+        stoppedEarly,
         main_LogInfo
     );
 
@@ -1960,23 +1983,35 @@ freeMem:
         finalSpinUpYr
     );
 
-    cacheAtEnd = (Bool) ((
-        *year != SW_Domain->endyr || !fullFinalYear ||
-        SW_Domain->OutDom.netCDFOutput.enableExpSimTime
-    ));
-    if (validAllocation) {
-        SW_NCIN_write_cache(
-            SW_Domain,
-            sw_template,
-            siteRuns,
-            siteLogs,
-            cacheAtEnd,
-            failBeforeSim,
-            main_LogInfo
-        );
-    }
+    /* A program-level error during the simulation leaves the cache and
+       progress files as they were at the start of the run: the cached state
+       and the output of the last day(s) may be incomplete, and the next run
+       simulates again from the unchanged cache (all processes agree) */
+#if defined(SWMPI)
+    progError = SW_MPI_setup_fail(main_LogInfo->stopRun, MPI_COMM_WORLD);
+#else
+    progError = main_LogInfo->stopRun;
+#endif
 
-    SW_NCIN_update_progress_status(SW_Domain, setComp, main_LogInfo);
+    if (!progError || failBeforeSim) {
+        cacheAtEnd = (Bool) ((
+            *year != SW_Domain->endyr || !fullFinalYear ||
+            SW_Domain->OutDom.netCDFOutput.enableExpSimTime
+        ));
+        if (validAllocation) {
+            SW_NCIN_write_cache(
+                SW_Domain,
+                sw_template,
+                siteRuns,
+                siteLogs,
+                cacheAtEnd,
+                failBeforeSim,
+                main_LogInfo
+            );
+        }
+
+        SW_NCIN_update_progress_status(SW_Domain, setComp, main_LogInfo);
+    }
 
     SW_NCIN_handle_temp_inputs(
         dealloc, SW_Domain, &tempVals, &newSoils, main_LogInfo
@@ -2648,6 +2683,7 @@ void SW_CTL_run_spinup(
             sw,
             siteLogs,
             SW_WallTime,
+            NULL,
             main_LogInfo
         );
         /* Collective with SWMPI: all processes leave if any has an error */

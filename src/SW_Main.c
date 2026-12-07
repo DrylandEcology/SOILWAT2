@@ -28,7 +28,7 @@
 #include "include/generic.h"        // for Bool, swFALSE, swTRUE
 #include "include/SW_Control.h"     // for SW_CTL_RunSimSet, SW_CTL_clear...
 #include "include/SW_datastructs.h" // for LOG_INFO, SW_DOMAIN, SW_RUN
-#include "include/SW_Defines.h"     // for ROOT_PROC
+#include "include/SW_Defines.h"     // for ROOT_PROC, SW_EXIT_STOPPED
 #include "include/SW_Domain.h"      // for SW_DOM_deconstruct, SW_DOM_ini...
 #include "include/SW_Files.h"       // for eFirst
 #include "include/SW_Main_lib.h"    // for sw_fail_on_error, sw_init_args
@@ -37,6 +37,7 @@
 #include "include/Times.h"          // for SW_WT_ReportTime, SW_WT_StartTime
 #include <signal.h>                 // for sigaction, SIGINT, SIGTERM, SIGUSR1
 #include <stdio.h>                  // for NULL, FILENAME_MAX, size_t, stdout
+#include <stdlib.h>                 // for EXIT_SUCCESS
 #include <string.h>                 // for memset
 
 
@@ -116,6 +117,7 @@ int main(int argc, char **argv) {
     Bool prepareFiles = swFALSE;
     Bool endQuietly = swFALSE;
     Bool stopInSetup = swFALSE;
+    Bool stoppedEarly = swFALSE;
     TimeInt runSimDayLen = 0;
 
     int rank = 0;
@@ -262,7 +264,13 @@ int main(int argc, char **argv) {
 
     // run simulations: loop over simulation set
     SW_CTL_RunSimSet(
-        size, EchoInits, &sw_template, &SW_Domain, &SW_WallTime, &LogInfo
+        size,
+        EchoInits,
+        &sw_template,
+        &SW_Domain,
+        &SW_WallTime,
+        &stoppedEarly,
+        &LogInfo
     );
 
 closeFiles: {
@@ -271,10 +279,6 @@ closeFiles: {
 }
 
 finishProgram: {
-    if (stopInSetup && LogInfo.printProgressMsg) {
-        SW_MSG_ROOT("stopped on request before the simulation.", rank);
-    }
-
     formatLogStage(LogInfo.logStage, sizeof LogInfo.logStage, "wrapup");
 
     // de-allocate all memory
@@ -290,12 +294,32 @@ finishProgram: {
         endQuietly,
         &LogInfo
     );
+    /* Reached only without an error: sw_finalize_program() exits with
+       EXIT_FAILURE after an error (with SWMPI, after an error of any process);
+       a stop request is known to all processes */
     if (!endQuietly && LogInfo.printProgressMsg) {
+        if (stopInSetup) {
+            SW_MSG_ROOT("stopped on request before the simulation.", rank);
+        } else if (stoppedEarly) {
+#if defined(SWNETCDF)
+            SW_MSG_ROOT(
+                "stopped on request before the end of the simulation; "
+                "the next run continues from the cache file.",
+                rank
+            );
+#else
+            SW_MSG_ROOT(
+                "stopped on request before the end of the simulation; "
+                "output is incomplete.",
+                rank
+            );
+#endif
+        }
         SW_MSG_ROOT("ended.", rank);
     }
 }
 
-    return 0;
+    return (stopInSetup || stoppedEarly) ? SW_EXIT_STOPPED : EXIT_SUCCESS;
 }
 
 /*********** End of Main() *******************/

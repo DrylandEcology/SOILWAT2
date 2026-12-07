@@ -48,6 +48,13 @@ simulation (unless all simulation units failed) and removed when the simulation 
 the cache file is kept after completion so that a later run can extend
 `"EndYear"`.
 
+A run that stops because of a program-level error (exit status 1) after the
+start of the simulation leaves the cache file and the progress file as they
+were at the start of the run, because the state of the last day and the
+output held in memory may be incomplete. After the cause of the error is
+fixed, the next run simulates again from the unchanged cache file and
+overwrites the output of the days that the failed run had written.
+
 ### Stopping a run
 
 A run stops before the last simulation day if
@@ -90,7 +97,12 @@ the grace period of a job scheduler) can leave an incomplete output file that
 makes later runs fail; remove that file (or all output files) before the next
 run.
 
-A stopped run ends with exit status 0 (as does a complete run).
+A run that stops on a signal before the end of the simulation (also during
+setup) prints a message that it "stopped on request" and ends with exit
+status 3. A run that completes the requested days ends with exit status 0
+(also with option `-s <n>`) and a run that stops because of an error with
+exit status 1. A script can therefore start the next run while the exit
+status is 3.
 For a stop during spin-up, see "Special case: stopping during spin-up" below.
 
 ### Continuing a simulation

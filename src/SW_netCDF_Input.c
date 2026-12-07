@@ -13495,6 +13495,10 @@ This is all or nothing, meaning if a single process writes out cache values,
 then all processes with participate, but if no processes have anything to
 store, then no writing will be done
 
+After a program-level error during the simulation, SW_CTL_RunSimSet() does
+not call this function: the cache file stays as it was at the start of the
+run (SW_NCIN_handle_cache_vals() requires that `stopRun` is not set).
+
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
 temporal/spatial information for a set of simulation runs
 @param[in] sw_template Template SW_RUN for the function to use as a

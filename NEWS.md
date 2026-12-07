@@ -25,6 +25,8 @@
   to all processes; `mpirun` kills the processes on `SIGINT` or `SIGTERM`.
   An interrupt during setup takes effect between the setup steps that create
   files (e.g., between two output files), so that no incomplete file remains.
+  A run that stops on an interrupt before the end of the simulation reports
+  this and ends with exit status 3 (complete run: 0; error: 1).
 
 * A completed simulation can now be restarted with an extended simulation
   end date. An extension requires that output files have been created such that,

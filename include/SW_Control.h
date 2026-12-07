@@ -101,6 +101,7 @@ void SW_CTL_run_daily_timesteps(
     SW_RUN *SW_Runs,
     LOG_INFO *siteLogs,
     SW_WALLTIME *SW_WallTime,
+    Bool *stoppedEarly,
     LOG_INFO *main_LogInfo
 );
 
@@ -110,6 +111,7 @@ void SW_CTL_RunSimSet(
     SW_RUN *sw_template,
     SW_DOMAIN *SW_Domain,
     SW_WALLTIME *SW_WallTime,
+    Bool *stoppedEarly,
     LOG_INFO *main_LogInfo
 );
 
