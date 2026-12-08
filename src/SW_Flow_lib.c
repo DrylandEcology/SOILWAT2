@@ -1599,10 +1599,15 @@ void lyrTemp_to_lyrSoil_temperature(
         temperatureRange[j] = 0.0;
         acc = 0.0;
         n = 0;
-        while (LT(acc, width_Soil[j]) && i <= nlyrTemp + 1) {
+        while (LT(acc, width_Soil[j]) && i <= nlyrTemp) {
             if (EQ(cor[i][j], 0.0)) {
                 // zero cor values indicate next soil temperature layer
                 i++;
+
+                if (i > nlyrTemp) {
+                    // no soil temperature layer left to interpolate with
+                    break;
+                }
             }
 
             if (GT(cor[i][j], 0.0)) {
