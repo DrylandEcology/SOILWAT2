@@ -1684,15 +1684,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
         ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
     );
 
-    SW_SKY_new_year(
-        ModelSim,
-        0,
-        SkyRunIn,
-        SW_Run.WeatherIn,
-        &SW_Run.RunIn.ModelRunIn,
-        &SW_Run.AtmDemSim,
-        &LogInfo
-    );
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
@@ -1757,15 +1749,17 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
     for (month = 0; month < MAX_MONTHS; month++) {
         SW_Run.WeatherIn->scale_shortWaveRad[month] = 1.2;
     }
-    SW_SKY_new_year(
-        ModelSim,
-        0,
+    // Scaling is applied when a run is initialized
+    SW_SKY_init_run(
         SkyRunIn,
         SW_Run.WeatherIn,
         &SW_Run.RunIn.ModelRunIn,
+        1999,
         &SW_Run.AtmDemSim,
         &LogInfo
     );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
@@ -1780,15 +1774,16 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
         SW_Run.WeatherIn->scale_shortWaveRad[month] =
             (month % 2 == 0) ? 0.8 : 1.2;
     }
-    SW_SKY_new_year(
-        ModelSim,
-        0,
+    SW_SKY_init_run(
         SkyRunIn,
         SW_Run.WeatherIn,
         &SW_Run.RunIn.ModelRunIn,
+        1999,
         &SW_Run.AtmDemSim,
         &LogInfo
     );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (month = 0; month < MAX_MONTHS; month++) {
@@ -1813,7 +1808,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
     );
 
     // Scaling that leads to a clearness index larger than 1 is an error
-    // (without fix) at the start of a run and in each re-calculation
+    // (without fix) at the start of a run
     for (month = 0; month < MAX_MONTHS; month++) {
         SW_Run.WeatherIn->scale_shortWaveRad[month] = 3.;
     }
@@ -1827,20 +1822,8 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
     );
     EXPECT_TRUE(LogInfo.stopRun);
 
-    sw_init_logs(NULL, &LogInfo);
-    SW_SKY_new_year(
-        ModelSim,
-        0,
-        SkyRunIn,
-        SW_Run.WeatherIn,
-        &SW_Run.RunIn.ModelRunIn,
-        &SW_Run.AtmDemSim,
-        &LogInfo
-    );
-    EXPECT_TRUE(LogInfo.stopRun);
-
     // With fix: reset to 1 with warnings at the start of a run;
-    // re-calculations do not repeat the warnings
+    // interpolations to daily values do not repeat the warnings
     sw_init_logs(NULL, &LogInfo);
     SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS] = swTRUE;
     SW_SKY_init_run(
@@ -1855,15 +1838,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
     EXPECT_GT(LogInfo.numWarnings, 0);
 
     sw_init_logs(NULL, &LogInfo);
-    SW_SKY_new_year(
-        ModelSim,
-        0,
-        SkyRunIn,
-        SW_Run.WeatherIn,
-        &SW_Run.RunIn.ModelRunIn,
-        &SW_Run.AtmDemSim,
-        &LogInfo
-    );
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
     sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_EQ(LogInfo.numWarnings, 0);
 
@@ -1899,6 +1874,206 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
         &LogInfo
     );
     EXPECT_TRUE(LogInfo.stopRun);
+}
+
+TEST_F(WeatherFixtureTest, WeatherSkyNewYearFollowsCalendar) {
+    // Daily values of snow density and clearness index (from mean monthly
+    // shortwave radiation) depend on the calendar of the simulated year
+    // and are re-interpolated if and only if the calendar changes
+    sw_init_logs(NULL, &LogInfo);
+
+    SW_MODEL_SIM *ModelSim = SW_Run.ModelSim;
+    SW_SKY_INPUTS *SkyRunIn = &SW_Run.RunIn.SkyRunIn;
+    const TimeInt yearNonLeap = 1991;
+    const TimeInt yearLeap = 1984;
+    double refSnow[2][MAX_DAYS + 1];
+    double refK[2][MAX_DAYS + 1];
+    double shortWaveRadScaled[MAX_MONTHS];
+    double K_monthly[MAX_MONTHS];
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    TimeInt doy;
+    unsigned int month;
+    int isLeap;
+    int numWarnings;
+
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    SW_Run.WeatherIn->desc_rsds = 0;
+    SW_PET_init_run(&SW_Run.AtmDemSim);
+
+    // Reference values: first year of a run, non-leap and leap year
+    for (isLeap = 0; isLeap < 2; isLeap++) {
+        SW_SKY_init_run(
+            SkyRunIn,
+            SW_Run.WeatherIn,
+            &SW_Run.RunIn.ModelRunIn,
+            1980,
+            &SW_Run.AtmDemSim,
+            &LogInfo
+        );
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        EXPECT_EQ(SkyRunIn->calendarIsLeap, -1);
+
+        ModelSim->year = (isLeap == 1) ? yearLeap : yearNonLeap;
+        Time_new_year(
+            ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
+        );
+        SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        EXPECT_EQ(SkyRunIn->calendarIsLeap, isLeap);
+
+        for (doy = 1; doy <= MAX_DAYS; doy++) {
+            refSnow[isLeap][doy] = SkyRunIn->snow_density_daily[doy];
+            refK[isLeap][doy] = SkyRunIn->clearnessIndex_daily[doy];
+        }
+    }
+
+    // Leap and non-leap calendars differ after February
+    doy = 100;
+    EXPECT_NE(refSnow[0][doy], refSnow[1][doy]);
+    EXPECT_NE(refK[0][doy], refK[1][doy]);
+
+    // Leap year followed by a non-leap year that does not follow a leap year
+    // (e.g., random spinup years): values of the non-leap calendar
+    ModelSim->year = yearNonLeap;
+    Time_new_year(
+        ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
+    );
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_EQ(SkyRunIn->calendarIsLeap, 0);
+
+    for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
+        EXPECT_DOUBLE_EQ(SkyRunIn->snow_density_daily[doy], refSnow[0][doy])
+            << "doy = " << doy;
+        EXPECT_DOUBLE_EQ(SkyRunIn->clearnessIndex_daily[doy], refK[0][doy])
+            << "doy = " << doy;
+    }
+
+    // Year with the same calendar (also in a restarted run):
+    // daily values are not re-interpolated
+    doy = 100;
+    SkyRunIn->snow_density_daily[doy] = -1.;
+    SkyRunIn->clearnessIndex_daily[doy] = -1.;
+    ModelSim->progRestarted = swTRUE;
+    ModelSim->year = yearNonLeap + 2;
+    Time_new_year(
+        ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
+    );
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_DOUBLE_EQ(SkyRunIn->snow_density_daily[doy], -1.);
+    EXPECT_DOUBLE_EQ(SkyRunIn->clearnessIndex_daily[doy], -1.);
+
+    // Restarted run (re-initialized): interpolated in its first year
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1980,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_DOUBLE_EQ(SkyRunIn->snow_density_daily[doy], refSnow[0][doy]);
+    EXPECT_DOUBLE_EQ(SkyRunIn->clearnessIndex_daily[doy], refK[0][doy]);
+    ModelSim->progRestarted = swFALSE;
+
+    // Stored mean monthly clearness index equals the value calculated
+    // for the respective calendar
+    Time_init_model(days_in_month);
+    for (isLeap = 0; isLeap < 2; isLeap++) {
+        Time_new_year(
+            (isLeap == 1) ? yearLeap : yearNonLeap, days_in_month, cum_monthdays
+        );
+        clearnessindex_monthly(
+            &SW_Run.AtmDemSim,
+            SW_Run.RunIn.ModelRunIn.latitude,
+            SW_Run.RunIn.ModelRunIn.elevation,
+            SW_Run.RunIn.ModelRunIn.slope,
+            SW_Run.RunIn.ModelRunIn.aspect,
+            SkyRunIn->shortWaveRad,
+            SW_Run.WeatherIn->desc_rsds,
+            swFALSE,
+            swFALSE,
+            cum_monthdays,
+            K_monthly,
+            &LogInfo
+        );
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+        for (month = 0; month < MAX_MONTHS; month++) {
+            EXPECT_DOUBLE_EQ(
+                SkyRunIn->clearnessIndexByCalendar[isLeap][month],
+                K_monthly[month]
+            ) << "isLeap = "
+              << isLeap << ", month = " << month + 1;
+        }
+    }
+
+    // Warnings are reported once, i.e., for the calendar of the
+    // first simulation year only
+    SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS] = swTRUE;
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] = 3.;
+        shortWaveRadScaled[month] = 3. * SkyRunIn->shortWaveRad[month];
+    }
+
+    Time_new_year(yearLeap, days_in_month, cum_monthdays);
+    clearnessindex_monthly(
+        &SW_Run.AtmDemSim,
+        SW_Run.RunIn.ModelRunIn.latitude,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        SW_Run.RunIn.ModelRunIn.slope,
+        SW_Run.RunIn.ModelRunIn.aspect,
+        shortWaveRadScaled,
+        SW_Run.WeatherIn->desc_rsds,
+        swTRUE,
+        swTRUE,
+        cum_monthdays,
+        K_monthly,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    numWarnings = LogInfo.numWarnings;
+    EXPECT_GT(numWarnings, 0);
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        yearLeap,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, numWarnings);
+
+    for (isLeap = 0; isLeap < 2; isLeap++) {
+        for (month = 0; month < MAX_MONTHS; month++) {
+            EXPECT_LE(SkyRunIn->clearnessIndexByCalendar[isLeap][month], 1.);
+        }
+    }
+
+    // Mean monthly shortwave radiation is not used: only snow density
+    sw_init_logs(NULL, &LogInfo);
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swFALSE;
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1980,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swFALSE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_DOUBLE_EQ(SkyRunIn->snow_density_daily[doy], refSnow[0][doy]);
+    EXPECT_TRUE(missing(SkyRunIn->clearnessIndex_daily[doy]));
 }
 
 TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiationOverridesDaily) {
@@ -2750,9 +2925,7 @@ TEST_F(WeatherFixtureTest, WeatherLOCFTemperaturePrecipitationOnly) {
             EXPECT_FALSE(LogInfo.stopRun);
             EXPECT_DOUBLE_EQ(allHist[0].ppt[firstGap], 0.);
             EXPECT_DOUBLE_EQ(allHist[0].ppt[firstGap + 1], ppt);
-            EXPECT_FALSE(
-                SW_WTH_is_day_missing(&allHist[0], firstGap, swFALSE)
-            );
+            EXPECT_FALSE(SW_WTH_is_day_missing(&allHist[0], firstGap, swFALSE));
         } else {
             EXPECT_TRUE(LogInfo.stopRun);
             EXPECT_THAT(

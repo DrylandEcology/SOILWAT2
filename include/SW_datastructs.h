@@ -1609,6 +1609,20 @@ typedef struct {
         scaled by #SW_WEATHER_INPUTS.scale_shortWaveRad
         (only if #SW_WEATHER_INPUTS.use_shortWaveRadMonthly) */
     double clearnessIndex_daily[MAX_DAYS + 1];
+
+    /** Mean monthly clearness index [0-1] for the calendar of a non-leap
+        year (first index 0) and of a leap year (first index 1),
+        derived from #SW_SKY_INPUTS.shortWaveRad
+        scaled by #SW_WEATHER_INPUTS.scale_shortWaveRad;
+        calculated by SW_SKY_init_run()
+        (only if #SW_WEATHER_INPUTS.use_shortWaveRadMonthly) */
+    double clearnessIndexByCalendar[2][MAX_MONTHS];
+
+    /** Calendar of the current daily values
+        (#SW_SKY_INPUTS.snow_density_daily,
+        #SW_SKY_INPUTS.clearnessIndex_daily): 0, non-leap year;
+        1, leap year; -1, not yet interpolated (set by SW_SKY_init_run()) */
+    int calendarIsLeap;
 } SW_SKY_INPUTS;
 
 /* =================================================== */

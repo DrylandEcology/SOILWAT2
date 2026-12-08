@@ -257,112 +257,102 @@ closeFile: { CloseFile(&f, LogInfo); }
 
 /**
 @brief Interpolate monthly input values to daily records
-(depends on "current" year)
+(depends on the calendar of the "current" year)
 
 Mean monthly snow density is interpolated to daily values.
 
 If mean monthly shortwave radiation is requested
-(#SW_WEATHER_INPUTS.use_shortWaveRadMonthly), then it is converted to a
-mean monthly clearness index (see clearnessindex_monthly())
-after multiplication with the monthly scaling parameters
-#SW_WEATHER_INPUTS.scale_shortWaveRad; the mean monthly clearness index
-is then interpolated to daily values,
+(#SW_WEATHER_INPUTS.use_shortWaveRadMonthly), then the mean monthly
+clearness index of the calendar of the current year
+(see #SW_SKY_INPUTS.clearnessIndexByCalendar, calculated by
+SW_SKY_init_run()) is interpolated to daily values,
 see #SW_SKY_INPUTS.clearnessIndex_daily.
-Errors are reported, but warnings are not
-(warnings are reported once per run by SW_SKY_init_run()).
+
+Daily values depend only on the calendar, i.e., leap or non-leap year;
+they are interpolated only if the calendar of the current year differs from
+the calendar of the current daily values (#SW_SKY_INPUTS.calendarIsLeap),
+e.g., in the first simulated year of a run (including a restarted run),
+or if the current year and the year simulated before differ in their
+leap status (simulated years are not consecutive during spinup).
 
 @param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
     time information about the simulation run
-@param[in] yearIdxSpinSim Index of current year across spinup and simulation
-    period
 @param[in,out] SkyRunIn Struct of type SW_SKY_INPUTS which describes sky
     conditions of the simulated site
-@param[in] WeatherIn Struct of type SW_WEATHER_INPUTS holding
-    meteorological input settings
-@param[in] ModelRunIn Struct of type SW_MODEL_RUN_INPUTS holding
-    site location (latitude, elevation, slope, aspect)
-@param[in,out] SW_AtmDem Memoized variables pertaining to atmospheric demand
+@param[in] use_shortWaveRadMonthly Flag indicating that mean monthly
+    shortwave radiation is used,
+    see #SW_WEATHER_INPUTS.use_shortWaveRadMonthly
 @param[out] LogInfo Holds information on warnings and errors
 
 Note: time must be set with SW_MDL_new_year() or Time_new_year()
-prior to this function.
+prior to this function; SW_SKY_init_run() must be called before the
+first call of this function of a run.
 */
 void SW_SKY_new_year(
     SW_MODEL_SIM *SW_ModelSim,
-    int yearIdxSpinSim,
     SW_SKY_INPUTS *SkyRunIn,
-    const SW_WEATHER_INPUTS *WeatherIn,
-    const SW_MODEL_RUN_INPUTS *ModelRunIn,
-    SW_ATMD_SIM *SW_AtmDem,
+    Bool use_shortWaveRadMonthly,
     LOG_INFO *LogInfo
 ) {
 
     Bool interpAsBase1 = swTRUE;
-    TimeInt year = SW_ModelSim->year;
+    int isLeap = isleapyear(SW_ModelSim->year) ? 1 : 0;
     TimeInt doy;
-    Bool firstDayMissing =
-        (Bool) (SkyRunIn->snow_density_daily[0] == SW_MISSING);
-    Bool inSpinup = SW_ModelSim->inSpinup;
-    double clearnessIndex[MAX_MONTHS];
 
-    /* We only need to re-calculate values if this is first year or
-       if previous year was different from current year in leap/noleap status
-    */
-    if (yearIdxSpinSim == 0 || (!inSpinup && SW_ModelSim->yearIdx == 0) ||
-        isleapyear(year) != isleapyear(year - 1) ||
-        (SW_ModelSim->progRestarted && firstDayMissing)) {
+    if (isLeap == SkyRunIn->calendarIsLeap) {
+        return; // Daily values are those of the current calendar
+    }
+
+    interpolate_monthlyValues(
+        SkyRunIn->snow_density,
+        interpAsBase1,
+        SW_ModelSim->cum_monthdays,
+        SW_ModelSim->days_in_month,
+        SkyRunIn->snow_density_daily
+    );
+
+    if (use_shortWaveRadMonthly) {
+        // Guard against call-order errors: SW_SKY_init_run() calculates
+        // the mean monthly clearness index if it is used
+        if (missing(SkyRunIn->clearnessIndexByCalendar[isLeap][0])) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Mean monthly clearness index (from mean monthly "
+                "shortwave radiation) is missing; "
+                "the run was not initialized with SW_SKY_init_run()."
+            );
+            return; // Exit function prematurely due to error
+        }
 
         interpolate_monthlyValues(
-            SkyRunIn->snow_density,
+            SkyRunIn->clearnessIndexByCalendar[isLeap],
             interpAsBase1,
             SW_ModelSim->cum_monthdays,
             SW_ModelSim->days_in_month,
-            SkyRunIn->snow_density_daily
+            SkyRunIn->clearnessIndex_daily
         );
 
-        if (WeatherIn->use_shortWaveRadMonthly) {
-            // Warnings were reported by SW_SKY_init_run()
-            clearnessIndex_from_monthlyInputs(
-                SkyRunIn,
-                WeatherIn,
-                ModelRunIn,
-                swFALSE,
-                SW_ModelSim->cum_monthdays,
-                SW_AtmDem,
-                clearnessIndex,
-                LogInfo
-            );
-            if (LogInfo->stopRun) {
+        // Linear interpolation of values in [0, 1] stays in [0, 1];
+        // this check guards against unexpected values
+        for (doy = 1; doy <= MAX_DAYS; doy++) {
+            if (!isfinite(SkyRunIn->clearnessIndex_daily[doy]) ||
+                SkyRunIn->clearnessIndex_daily[doy] < 0. ||
+                GT(SkyRunIn->clearnessIndex_daily[doy], 1.)) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Daily clearness index (%f) from mean monthly "
+                    "shortwave radiation is not in [0, 1] on day %u.",
+                    SkyRunIn->clearnessIndex_daily[doy],
+                    doy
+                );
                 return; // Exit function prematurely due to error
-            }
-
-            interpolate_monthlyValues(
-                clearnessIndex,
-                interpAsBase1,
-                SW_ModelSim->cum_monthdays,
-                SW_ModelSim->days_in_month,
-                SkyRunIn->clearnessIndex_daily
-            );
-
-            // Linear interpolation of values in [0, 1] stays in [0, 1];
-            // this check guards against unexpected values
-            for (doy = 1; doy <= MAX_DAYS; doy++) {
-                if (!isfinite(SkyRunIn->clearnessIndex_daily[doy]) ||
-                    SkyRunIn->clearnessIndex_daily[doy] < 0. ||
-                    GT(SkyRunIn->clearnessIndex_daily[doy], 1.)) {
-                    LogError(
-                        LogInfo,
-                        LOGERROR,
-                        "Daily clearness index (%f) from mean monthly "
-                        "shortwave radiation is not in [0, 1] on day %u.",
-                        SkyRunIn->clearnessIndex_daily[doy],
-                        doy
-                    );
-                    return; // Exit function prematurely due to error
-                }
             }
         }
     }
+
+    SkyRunIn->calendarIsLeap = isLeap;
 }
 
 /**
@@ -432,11 +422,16 @@ void checkSky(
 Mean monthly inputs are validated, see checkSky().
 If mean monthly shortwave radiation is used
 (#SW_WEATHER_INPUTS.use_shortWaveRadMonthly), then the mean monthly
-clearness index is calculated and checked for the calendar of the
-first simulation year (see clearnessindex_monthly()); this reports
-errors and warnings before a simulation starts and only once per run.
-(SW_SKY_new_year() re-calculates the clearness index for each calendar
-type, i.e., leap or non-leap year, without reporting warnings.)
+clearness index is calculated and checked for the calendar of a non-leap
+and of a leap year (see clearnessindex_monthly()) and stored
+(#SW_SKY_INPUTS.clearnessIndexByCalendar);
+SW_SKY_new_year() interpolates the values of the calendar of each
+simulated year. Errors are reported for both calendars before a simulation
+starts; warnings are reported once per run, for the calendar of the
+first simulation year.
+
+Daily values are reset to missing and marked as not yet interpolated
+(#SW_SKY_INPUTS.calendarIsLeap).
 
 @param[in,out] SkyRunIn Struct of type SW_SKY_INPUTS which describes sky
     conditions of the simulated site
@@ -459,7 +454,23 @@ void SW_SKY_init_run(
     TimeInt day;
     TimeInt days_in_month[MAX_MONTHS];
     TimeInt cum_monthdays[MAX_MONTHS];
-    double clearnessIndex[MAX_MONTHS];
+    TimeInt calendarYear = startyr;
+    int isLeap;
+    int k;
+    unsigned int month;
+
+    SkyRunIn->calendarIsLeap = -1;
+
+    for (day = 0; day < MAX_DAYS + 1; day++) {
+        SkyRunIn->snow_density_daily[day] = SW_MISSING;
+        SkyRunIn->clearnessIndex_daily[day] = SW_MISSING;
+    }
+
+    for (k = 0; k < 2; k++) {
+        for (month = 0; month < MAX_MONTHS; month++) {
+            SkyRunIn->clearnessIndexByCalendar[k][month] = SW_MISSING;
+        }
+    }
 
     checkSky(SkyRunIn, WeatherIn->use_shortWaveRadMonthly, LogInfo);
     if (LogInfo->stopRun) {
@@ -467,29 +478,34 @@ void SW_SKY_init_run(
     }
 
     if (WeatherIn->use_shortWaveRadMonthly) {
-        // Check only (report errors and warnings once before the simulation
-        // starts); the values are discarded: SW_SKY_new_year() calculates
-        // the clearness index for the calendar of each simulated year
         Time_init_model(days_in_month);
-        Time_new_year(startyr, days_in_month, cum_monthdays);
 
-        clearnessIndex_from_monthlyInputs(
-            SkyRunIn,
-            WeatherIn,
-            ModelRunIn,
-            swTRUE,
-            cum_monthdays,
-            SW_AtmDem,
-            clearnessIndex,
-            LogInfo
-        );
-        if (LogInfo->stopRun) {
-            return; // Exit function prematurely due to error
+        // Calendar of the first simulation year (reports warnings),
+        // then the other calendar (reports errors only), represented by
+        // the next year with the other leap status
+        for (k = 0; k < 2; k++) {
+            if (k == 1) {
+                do {
+                    calendarYear++;
+                } while (isleapyear(calendarYear) == isleapyear(startyr));
+            }
+
+            isLeap = isleapyear(calendarYear) ? 1 : 0;
+            Time_new_year(calendarYear, days_in_month, cum_monthdays);
+
+            clearnessIndex_from_monthlyInputs(
+                SkyRunIn,
+                WeatherIn,
+                ModelRunIn,
+                (Bool) (k == 0),
+                cum_monthdays,
+                SW_AtmDem,
+                SkyRunIn->clearnessIndexByCalendar[isLeap],
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
         }
-    }
-
-    for (day = 0; day < MAX_DAYS + 1; day++) {
-        SkyRunIn->snow_density_daily[day] = SW_MISSING;
-        SkyRunIn->clearnessIndex_daily[day] = SW_MISSING;
     }
 }

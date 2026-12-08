@@ -553,11 +553,8 @@ static void begin_year_site(SW_RUN *sw, LOG_INFO *siteLog) {
     // SW_SKY_new_year(): Update daily climate variables from monthly values
     SW_SKY_new_year(
         sw->ModelSim,
-        sw->ModelSim->yearIdxSpinSim,
         &sw->RunIn.SkyRunIn,
-        sw->WeatherIn,
-        &sw->RunIn.ModelRunIn,
-        &sw->AtmDemSim,
+        sw->WeatherIn->use_shortWaveRadMonthly,
         siteLog
     );
     if (siteLog->stopRun) {

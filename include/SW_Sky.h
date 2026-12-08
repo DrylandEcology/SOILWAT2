@@ -41,11 +41,8 @@ void SW_SKY_read(
 );
 void SW_SKY_new_year(
     SW_MODEL_SIM *SW_ModelSim,
-    int yearIdxSpinSim,
     SW_SKY_INPUTS *SkyRunIn,
-    const SW_WEATHER_INPUTS *WeatherIn,
-    const SW_MODEL_RUN_INPUTS *ModelRunIn,
-    SW_ATMD_SIM *SW_AtmDem,
+    Bool use_shortWaveRadMonthly,
     LOG_INFO *LogInfo
 );
 void SW_SKY_init_run(

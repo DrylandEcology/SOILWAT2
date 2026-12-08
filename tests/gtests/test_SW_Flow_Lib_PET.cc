@@ -1833,7 +1833,7 @@ TEST(AtmDemSimTest, SolarRadiationClearnessIndexMonthlyLimits) {
             // Clearness index of 0.12 (below clear-sky values at low sun)
             // for months with sufficient sun;
             // radiation input of 5 MJ m-2 d-1 for other months
-            rsds[month] = isDefined[month] ?
+            rsds[month] = (isDefined[month] != swFALSE) ?
                               0.12 * sumH_oh[month] / days_in_month[month] :
                               5.;
         }
@@ -1864,7 +1864,7 @@ TEST(AtmDemSimTest, SolarRadiationClearnessIndexMonthlyLimits) {
 
         // Inputs of months with little sun do not affect results
         for (month = 0; month < MAX_MONTHS; month++) {
-            if (!isDefined[month]) {
+            if (isDefined[month] == swFALSE) {
                 rsds[month] = 1000.;
             }
         }

@@ -7,6 +7,7 @@
 #include "include/SW_Main_lib.h"         // for sw_fail_on_error
 #include "include/SW_Markov.h"           // for SW_MKV_setup
 #include "include/SW_Site.h"             // for SW_SIT_init_run, SW_SWRC_read
+#include "include/SW_Sky.h"              // for SW_SKY_init_run
 #include "include/SW_SoilWater.h"        // for SW_SWC_init_run
 #include "include/SW_VegProd.h"          // for SW_VPD_init_run
 #include "include/SW_Weather.h"          // for SW_WTH_finalize_yearly_weather
@@ -1658,6 +1659,19 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMonthlyShortwaveRadiation) {
     SW_Run.WeatherIn->use_cloudCoverMonthly = swFALSE;
     SW_Run.WeatherIn->dailyInputFlags[CLOUD_COV] = swFALSE;
     SW_Run.WeatherIn->dailyInputFlags[SHORT_WR] = swFALSE;
+
+    // Mean monthly clearness index is calculated when a run is initialized
+    SW_SKY_init_run(
+        &SW_Run.RunIn.SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        SW_Run.ModelIn->startyr,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(
+        ROOT_PROC, &LogInfo
+    ); // exit test program if unexpected error
 
     // Prepare weather data (without cloud cover)
     SW_WTH_read(
