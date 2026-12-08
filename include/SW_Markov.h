@@ -64,6 +64,18 @@ void SW_MKV_today(
 );
 
 
+#ifdef SWDEBUG
+// Test hooks: function pointers to static functions, defined in the source
+// file (declared here so that the compiler checks the signatures)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+extern void (*test_temp_correct_wetdry)(
+    double *, double *, double, double, double, double, double
+);
+extern void (*test_mvnorm)(double *, double *, double, double, double, double, double, sw_random_t *, LOG_INFO *);
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
+
+
 #ifdef __cplusplus
 }
 #endif

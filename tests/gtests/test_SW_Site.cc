@@ -13,12 +13,6 @@
 using ::testing::HasSubstr;
 using ::testing::Not;
 
-// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-extern double (*test_soilLayerWeightRange)(double, double, double, double);
-
-// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
-
-
 namespace {
 // List SWRC Campbell1974: all PTFs
 const char *const ns_ptfca2C1974[] = {

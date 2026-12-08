@@ -13,14 +13,6 @@
 
 using ::testing::HasSubstr;
 
-// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-extern void (*test_mvnorm)(double *, double *, double, double, double, double, double, sw_random_t *, LOG_INFO *);
-extern void (*test_temp_correct_wetdry)(
-    double *, double *, double, double, double, double, double
-);
-
-// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
-
 namespace {
 // Test the SW_MARKOV_INPUTS constructor 'SW_MKV_construct'
 TEST(WeatherGeneratorTest, WeatherGeneratorConstructor) {
