@@ -23,6 +23,8 @@
 extern "C" {
 #endif
 
+#define SW2_WET_LIMIT_CM 0.0
+
 /* =================================================== */
 /*             Global Function Declarations            */
 /* --------------------------------------------------- */
@@ -59,6 +61,9 @@ void SW_MKV_est_weath_gen_coeff(
     SW_RUN *SW_Runs,
     double *tempVals,
     size_t nActiveSites,
+    double wetLimitCM,
+    char *typeCFTemp,
+    Bool propMissing,
     LOG_INFO *siteLogs,
     LOG_INFO *mainLogInfo
 );

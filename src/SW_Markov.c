@@ -1017,7 +1017,7 @@ static double get_covar_offset(
 @brief Helper function to `SW_MKV_est_weath_gen_coeff()` to calculate the
 relevant information per-day found within `mkv_covar.in`
 
-@param[in] type_cftemp Temperature correction selection: `none`, `all`, `wet`,
+@param[in] typeCFTemp Temperature correction selection: `none`, `all`, `wet`,
                         or `dry`
 @param[in] coeffInfo Accumulated weather-generation coefficient information
 @param[out] cfxw Wet-day maximum-temperature offsets for each week
@@ -1030,7 +1030,7 @@ relevant information per-day found within `mkv_covar.in`
                   and minimum temperature, respectively
 */
 static void calc_markov_covar_info(
-    char *type_cftemp,
+    char *typeCFTemp,
     SW_WGEN_COEFF_INFO *coeffInfo,
     double *cfxw,
     double *cfxd,
@@ -1039,10 +1039,10 @@ static void calc_markov_covar_info(
     double u_cov[][2],
     double v_cov[][2][2]
 ) {
-    Bool noneType = (Bool) (Str_CompareI(type_cftemp, "none") == 0);
-    Bool allType = (Bool) (Str_CompareI(type_cftemp, "all") == 0);
-    Bool wetType = (Bool) (Str_CompareI(type_cftemp, "wet") == 0);
-    Bool dryType = (Bool) (Str_CompareI(type_cftemp, "dry") == 0);
+    Bool noneType = (Bool) (Str_CompareI(typeCFTemp, "none") == 0);
+    Bool allType = (Bool) (Str_CompareI(typeCFTemp, "all") == 0);
+    Bool wetType = (Bool) (Str_CompareI(typeCFTemp, "wet") == 0);
+    Bool dryType = (Bool) (Str_CompareI(typeCFTemp, "dry") == 0);
 
     double weekMaxAvg;
     double weekMinAvg;
@@ -1373,8 +1373,8 @@ void SW_MKV_today(
             prop = probability that it precipitates today depending on whether
        it was wet (precipitated) yesterday `wetprob` or whether it was dry
        yesterday `dryprob` */
-    prob = (GT(*rain, 0.0)) ? SW_MarkovIn->wetprob[doy0] :
-                              SW_MarkovIn->dryprob[doy0];
+    prob = (GT(*rain, SW2_WET_LIMIT_CM)) ? SW_MarkovIn->wetprob[doy0] :
+                                           SW_MarkovIn->dryprob[doy0];
 
     p = RandUni(&SW_MarkovIn->markov_rng);
     if (LE(p, prob)) {
@@ -1388,7 +1388,7 @@ void SW_MKV_today(
         *rain = 0.;
     }
 
-    if (GT(*rain, 0.)) {
+    if (GT(*rain, SW2_WET_LIMIT_CM)) {
         SW_MarkovIn->ppt_events++;
     }
 
@@ -1932,12 +1932,14 @@ void SW_MKV_setup(
 }
 
 /**
-@brief Estimate weather generator coefficients from observed weather.
+@brief Estimate weather-generator coefficients from observed weather.
 
-Processes precipitation from each simulation year to estimate the daily
-probability of a wet day following a wet or dry day, and wet-day precipitation
-means and standard deviations. The estimated values are written to each active
-site's `MarkovIn` structure.
+Processes precipitation and daily maximum/minimum temperatures for each
+simulation year to estimate wet/dry transition probabilities, precipitation
+statistics, weekly temperature means and covariance, and wet/dry temperature
+correction offsets. Writes estimates to each active site's `MarkovIn`
+structure. In netCDF mode, weather is read one year at a time and the domain's
+weather-input state may be updated.
 
 @param[in,out] SW_Domain Domain and simulation state used to access weather
     inputs; netCDF weather-input state may be updated during reading.
@@ -1946,9 +1948,18 @@ site's `MarkovIn` structure.
 @param[in] tempVals Temporary buffer passed to the netCDF weather reader;
     unused in text-input mode.
 @param[in] nActiveSites Number of active sites to process.
-@param[out] siteLogs Per-site log states used to skip sites with errors and
+@param[in] wetLimitCM Precipitation threshold (cm) for classifying a day as wet.
+    (default to 0.0, see SW2_WET_LIMIT_CM in SOILWAT2, rSOILWAT2 will have
+     it's own user-provided value)
+@param[in] typeCFTemp Temperature correction selection: `none`, `all`, `wet`,
+    or `dry`. (default to "all" in SOILWAT2, rSOILWAT2 will have it's own
+    user-provided value)
+@param[in] propMissing Whether missing weather observations propagate to the
+    estimated coefficients; if false, missing observations are excluded.
+    (swFALSE for SOILWAT2, rSOILWAT2 will have it's own user-provided value)
+@param[in,out] siteLogs Per-site log states used to skip sites with errors and
     record site-specific read errors.
-@param[out] mainLogInfo Main log state used to record allocation and input
+@param[in,out] mainLogInfo Main log state used to record allocation and input
     errors.
 */
 void SW_MKV_est_weath_gen_coeff(
@@ -1957,9 +1968,13 @@ void SW_MKV_est_weath_gen_coeff(
     // NOLINTNEXTLINE(readability-non-const-parameter)
     double *tempVals,
     size_t nActiveSites,
+    double wetLimitCM,
+    char *typeCFTemp,
+    Bool propMissing,
     LOG_INFO *siteLogs,
     LOG_INFO *mainLogInfo
 ) {
+    const Bool removeMissing = (Bool) !propMissing;
     const Bool alloc = swTRUE;
     const Bool dealloc = swFALSE;
 
@@ -1983,10 +1998,6 @@ void SW_MKV_est_weath_gen_coeff(
 
     SW_SOIL_RUN_INPUTS *nullSoils = NULL;
 #endif
-
-    double wetLimitCM = 0.;      // TODO: make an input to function/program
-    Bool removeMissing = swTRUE; // TODO: make an input to function/program
-    char *type_cftemp = "none";  // TODO: make an input to function/program
 
     SW_WGEN_COEFF_INFO *coeffInfo = NULL;
 
@@ -2116,7 +2127,7 @@ void SW_MKV_est_weath_gen_coeff(
         );
 
         calc_markov_covar_info(
-            type_cftemp,
+            typeCFTemp,
             coeffInfo,
             SW_Runs[site].MarkovIn.cfxw,
             SW_Runs[site].MarkovIn.cfxd,

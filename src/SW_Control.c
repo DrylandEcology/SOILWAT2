@@ -188,6 +188,9 @@ static void init_all_runs(
     LOG_INFO *siteLogs,
     LOG_INFO *main_LogInfo
 ) {
+    const Bool propMissing = swFALSE;
+    char *typeCFTemp = "all";
+
     size_t site;
     Bool fatalError = swTRUE;
 
@@ -268,7 +271,15 @@ static void init_all_runs(
 
     if (SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff) {
         SW_MKV_est_weath_gen_coeff(
-            SW_Domain, SW_Runs, tempVals, nActiveSites, siteLogs, main_LogInfo
+            SW_Domain,
+            SW_Runs,
+            tempVals,
+            nActiveSites,
+            SW2_WET_LIMIT_CM,
+            typeCFTemp,
+            propMissing,
+            siteLogs,
+            main_LogInfo
         );
         checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
     }
