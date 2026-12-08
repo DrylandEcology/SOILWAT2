@@ -1844,6 +1844,9 @@ void SW_CTL_RunSimSet(
     Bool cacheAtEnd = swFALSE;
     Bool failBeforeSim = swTRUE;
     Bool progError = swFALSE;
+    Bool simulatedDays = swFALSE;
+    TimeInt yearBeforeSim = 0;
+    TimeInt doyBeforeSim = 0;
     TimeInt *year = &SW_Domain->SW_ConstInfo.ModelSim.year;
     TimeInt nYears;
     TimeInt *doy = &SW_Domain->SW_ConstInfo.ModelSim.doy;
@@ -1938,6 +1941,10 @@ void SW_CTL_RunSimSet(
         displayNYearsBeforeSim,
         finalSpinUpYr
     );
+
+    /* Each simulated day advances the date (see finalize_sites_day()) */
+    yearBeforeSim = *year;
+    doyBeforeSim = *doy;
 #endif
 
     SW_CTL_run_daily_timesteps(
@@ -1955,6 +1962,10 @@ void SW_CTL_RunSimSet(
         stoppedEarly,
         main_LogInfo
     );
+
+#if defined(SWNETCDF)
+    simulatedDays = (Bool) (*year != yearBeforeSim || *doy != doyBeforeSim);
+#endif
 
 freeMem:
     if (validAllocation) {
@@ -2006,6 +2017,7 @@ freeMem:
                 siteLogs,
                 cacheAtEnd,
                 failBeforeSim,
+                simulatedDays,
                 main_LogInfo
             );
         }
@@ -2460,7 +2472,8 @@ void SW_CTL_run_current_day(SW_RUN *sw, SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
   (`SIGINT`, `SIGTERM`, `SIGUSR1`) takes effect after the current day (see
   SW_CTL_run_daily_timesteps()); the remaining spin-up years are then skipped
   and the simulation stops before its first day. The cache file, which is
-  written at the end of the run, records simulation day 1 as the next day, so
+  not written at the end of a run without a simulated day (see
+  SW_NCIN_write_cache()), records simulation day 1 as the next day, so
   the next run is a fresh run (\ref SW_DOMAIN.startSimDay is 1) that repeats
   the whole spin-up; the state of the interrupted spin-up in the cache is not
   read. A run whose cache file records a next day later than 1

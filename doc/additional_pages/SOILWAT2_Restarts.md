@@ -42,11 +42,13 @@ Two files record the state of an nc-based simulation project:
     values that a simulation needs to continue.
 
 The cache file is created during setup (also by option `-p`), before any
-simulation. It is written at the end of each run that has not completed the
-simulation (unless all simulation units failed) and removed when the simulation is complete. With
-`"enableExpandedSimulationTime"` set to 1 in `"desc_nc.in"` (\ref desc_nc),
-the cache file is kept after completion so that a later run can extend
-`"EndYear"`.
+simulation; its variables are compressed (deflate level 1). It is written at
+the end of each run that simulated at least one day but has not completed the
+simulation (unless all simulation units failed); a run that stops before its
+first simulated day leaves the cache file unchanged. The cache file is removed
+when the simulation is complete. With `"enableExpandedSimulationTime"` set to
+1 in `"desc_nc.in"` (\ref desc_nc), the cache file is kept after completion so
+that a later run can extend `"EndYear"`.
 
 A run that stops because of a program-level error (exit status 1) after the
 start of the simulation leaves the cache file and the progress file as they
@@ -86,16 +88,23 @@ The signal must reach the SOILWAT2 processes:
     output and cache file.
 
     The grace period `<seconds>` must be longer than the time that a run
-    needs from the signal to its end, which is dominated by writing the
-    cache file (and output held in memory) and therefore **depends on the size
-    of the project** (number of simulation units, output variables). Measure
-    it for your project instead of assuming a value: e.g., for a domain with
-    about 476,000 active sites run with 128 MPI processes on one node, the
-    stop took about 350 s (range 290 s to 450 s) irrespective of when the
-    signal arrived (setup, spin-up, or simulation), and we recommend
-    `--signal=15@600` there (a grace period of 60 s would have been far too
-    short). Small projects need only a few seconds. Slurm may send the
-    signal up to 60 s earlier than requested, never later.
+    needs from the signal to its end. This time is longest for a signal
+    during the simulation: the run completes the current day (which may
+    include the reading of the weather inputs of a new year), writes the
+    output held in memory, and then writes the cache file, which takes most
+    of the time. A signal during setup takes effect after the current setup
+    step; a run that stops before its first simulated day (during setup,
+    spin-up, or the reading of the cache file) does not write the cache file
+    (see below). The time therefore **depends on the size of the project**
+    (size of the domain, number of simulation units, output variables) and
+    on the file system. Measure it for your project instead of assuming a
+    value, e.g., with a short test job that is signalled during the
+    simulation, and add a margin. For example, for a domain with about
+    476,000 active sites run with 128 MPI processes on one node, the stop
+    during the simulation took 360 s to 550 s with an uncompressed cache
+    file of more than 200 GB (a grace period of 60 s would have been far too
+    short). Small projects need only a few seconds. Slurm may send the signal
+    up to 60 s earlier than requested, never later.
 
 A signal during setup (before the simulation) takes effect after the current
 setup step, e.g., after the output file that is being created; the run then
@@ -104,10 +113,13 @@ that were created are complete; the next run creates the missing files (and
 the cache file) and starts the simulation from the beginning. A signal during
 the reading of the inputs of the simulation units or during spin-up takes
 effect before the first simulation day (see "Special case: stopping during
-spin-up" below). A process that is killed (e.g., with `SIGKILL` at the end of
-the grace period of a job scheduler) can leave an incomplete output file that
-makes later runs fail; remove that file (or all output files) before the next
-run.
+spin-up" below). A signal during the reading of the cache file (restart)
+takes effect after the variable that is being read. A run that stops before
+its first simulated day does not write the cache file, which is still valid:
+the next run continues from the same state. A process that is killed (e.g.,
+with `SIGKILL` at the end of the grace period of a job scheduler) can leave an
+incomplete output file that makes later runs fail; remove that file (or all
+output files) before the next run.
 
 A run that stops on a signal before the end of the simulation (also during
 setup) prints a message that it "stopped on request" and ends with exit
@@ -141,12 +153,12 @@ A run without any day left to simulate stops with the error
 
 A stop during spin-up ends the spin-up after the current day; the remaining
 spin-up years are skipped, and the simulation stops before its first day.
-The cache file then records simulation day 1 as the next day; the next run is
-therefore a fresh run that repeats the whole spin-up. The spin-up years that
-were simulated before the stop are lost, but the result is identical to
-that of an uninterrupted run. A stop during the bridge (days before
-`"StartDoy"` of the first year) is a stop of the simulation: the next run is a
-restart and continues the bridge from the cached state.
+The cache file is not written and still records simulation day 1 as the next
+day; the next run is therefore a fresh run that repeats the whole spin-up.
+The spin-up years that were simulated before the stop are lost, but the result
+is identical to that of an uninterrupted run. A stop during the bridge (days
+before `"StartDoy"` of the first year) is a stop of the simulation: the next
+run is a restart and continues the bridge from the cached state.
 
 With option `-s <n>`, spin-up is not counted in the `n` days: the first run
 completes the spin-up and then simulates `n` days.

@@ -293,6 +293,7 @@ void SW_NCIN_write_cache(
     LOG_INFO *siteLogs,
     Bool cacheAtEnd,
     Bool failedBeforeSim,
+    Bool simulatedDays,
     LOG_INFO *main_LogInfo
 );
 

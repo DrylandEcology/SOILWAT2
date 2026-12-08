@@ -5,6 +5,7 @@
 #include "include/filefuncs.h"         // for LogError, FileExists, sw_message
 #include "include/generic.h"           // for Bool, LOGERROR, swFALSE, isnull
 #include "include/myMemory.h"          // for Mem_Malloc, Str_Dup, sw_memcc...
+#include "include/SW_Control.h"        // for SW_CTL_stop_requested
 #include "include/SW_datastructs.h"    // for LOG_INFO, eSW_InWeather, eSW_...
 #include "include/SW_Defines.h"        // for MAX_FILENAMESIZE, NVEGTYPES
 #include "include/SW_Domain.h"         // for SW_DOM_calc_ncSuid
@@ -12931,12 +12932,17 @@ void SW_NCIN_create_cache_file(
     int localDimIdx;
     int globalDimIdx;
     int att;
-    const int deflateLevel = 0;
     int cacheFileID = -1;
 
     int varID = -1;
 
     char *cacheFileName = SW_Domain->SW_PathInputs.txtInFiles[eNCCache];
+
+    /* Deflate level 1: the cache variables have fixed maximum sizes (e.g.,
+       MAX_LAYERS, MAX_DAYS + 1) and cover inactive sites (fill values), which
+       compress well; the size of the cache file largely determines how long
+       caching takes at the end of a stopped run */
+    const int deflateLevel = 1;
 
     if (FileExists(cacheFileName)) {
         /* Backup check: SW_DOM_SimSet() checks the version before it
@@ -13198,6 +13204,11 @@ To make it more time-efficent, `reset_temp_vals()` will only reset
 inactive sites within the arrays to fill values, where the values controlled
 by active sites are guarenteed to be overwritten.
 
+A stop request (see SW_CTL_stop_requested()) ends the reading early, between
+variables, without an error: the values of the simulation runs are then
+incomplete, and the caller must not simulate a day with them (the next call of
+SW_CTL_stop_requested() returns swTRUE as well).
+
 @param[in] read Specifies if the function is to read inputs (swTRUE) or write
 cache values to file (swFALSE)
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
@@ -13365,6 +13376,15 @@ void SW_NCIN_handle_cache_vals(
             startNDims = 1;
             cacheVarID = -1;
 
+            /* A stop request ends the reading between variables (with SWMPI,
+               all processes check at the same variable); the simulation then
+               stops before its first day, which leaves the cache file
+               unchanged (see SW_NCIN_write_cache()); writing is never
+               interrupted */
+            if (read && SW_CTL_stop_requested()) {
+                goto freeMem;
+            }
+
             varType = cacheVarTypes[cacheCat][cacheVar];
             varName = (char *) cacheVarNames[cacheCat][cacheVar];
 
@@ -13514,6 +13534,13 @@ After a program-level error during the simulation, SW_CTL_RunSimSet() does
 not call this function: the cache file stays as it was at the start of the
 run (SW_NCIN_handle_cache_vals() requires that `stopRun` is not set).
 
+A run that simulated no day (e.g., a stop request during setup, spin-up, or
+the reading of the cache file) does not write the cache file, which is still
+valid: a restart continues from the state that it read from the cache file,
+and a fresh run (no day simulated before) starts again with the spin-up
+(see SW_CTL_run_spinup()). This saves the time of the writing, which
+dominates the time from a stop request to the end of the program.
+
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
 temporal/spatial information for a set of simulation runs
 @param[in] sw_template Template SW_RUN for the function to use as a
@@ -13526,6 +13553,8 @@ be returned with any site-specific errors/warnings
 simulations portion of the program
 @param[in] failedBeforeSim Specifies if the program failed before running
 simulations
+@param[in] simulatedDays Specifies if the run simulated at least one day
+(the same on all processes)
 @param[out] main_LogInfo The main LOG_INFO instance for the program
 */
 void SW_NCIN_write_cache(
@@ -13535,6 +13564,7 @@ void SW_NCIN_write_cache(
     LOG_INFO *siteLogs,
     Bool cacheAtEnd,
     Bool failedBeforeSim,
+    Bool simulatedDays,
     LOG_INFO *main_LogInfo
 ) {
     const Bool readCache = swFALSE;
@@ -13576,9 +13606,16 @@ void SW_NCIN_write_cache(
 #endif
 
     if (cacheAtEnd && !failedBeforeSim) {
-        SW_NCIN_handle_cache_vals(
-            readCache, SW_Domain, sw_template, SW_Runs, siteLogs, main_LogInfo
-        );
+        if (simulatedDays) {
+            SW_NCIN_handle_cache_vals(
+                readCache,
+                SW_Domain,
+                sw_template,
+                SW_Runs,
+                siteLogs,
+                main_LogInfo
+            );
+        }
     } else if (SW_Domain->rank == ROOT_PROC &&
                (!failedBeforeSim || !progRestarted)) {
         (void) remove(SW_Domain->SW_PathInputs.txtInFiles[eNCCache]);
