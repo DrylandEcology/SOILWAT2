@@ -266,10 +266,12 @@ static void init_all_runs(
     }
     checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
 
-    SW_MKV_est_weath_gen_coeff(
-        SW_Domain, SW_Runs, tempVals, nActiveSites, siteLogs, main_LogInfo
-    );
-    checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
+    if (SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff) {
+        SW_MKV_est_weath_gen_coeff(
+            SW_Domain, SW_Runs, tempVals, nActiveSites, siteLogs, main_LogInfo
+        );
+        checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
+    }
 
     if (SW_Domain->rank == ROOT_PROC && EchoInits) {
         // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)

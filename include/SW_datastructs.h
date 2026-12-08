@@ -1776,15 +1776,49 @@ typedef struct {
 /*         Weather generator coefficient info          */
 /* --------------------------------------------------- */
 typedef struct {
-    Bool **pptMissing;
-    Bool *yestWet;
-    double **doyPPTAvg;
-    double **doyPPTSqr;
-    size_t **nWetDays;
-    size_t **nYearsWithFollowWet;
-    size_t **nYearsWithFollowDry;
-    size_t **nYearsWithYestWet;
-    size_t **nYearsWithYestDry;
+    // mkv_prob.in
+    Bool *pptMissing;
+    Bool yestWet;
+    double *doyPPTAvg;
+    double *doyPPTSqr;
+    size_t *nWetDays;
+    size_t *nYearsWithFollowWet;
+    size_t *nYearsWithFollowDry;
+    size_t *nYearsWithYestWet;
+    size_t *nYearsWithYestDry;
+
+    // mkv_covar.in
+    double *wTmax_C;
+    double *wTmin_C;
+    double *tMaxVar;
+    double *tMinVar;
+    double *tMaxMinCovar;
+    double *wTempWetMaxSum;
+    double *wTempWetMinSum;
+    double *wTempDryMaxSum;
+    double *wTempDryMinSum;
+    double *wTempMaxSum;
+    double *wTempMinSum;
+    double *wTempWetMaxAvg;
+    double *wTempDryMaxAvg;
+    double *wTempWetMinAvg;
+    double *wTempDryMinAvg;
+
+    IntU *nValidWeekDaysMax;
+    IntU *nValidWeekDaysMin;
+    IntU *nValidYearWeeksMax;
+    IntU *nValidYearWeeksMin;
+    IntU *nValidDaysInWetMaxAvg;
+    IntU *nValidDaysInWetMinAvg;
+    IntU *nValidDaysInDryMaxAvg;
+    IntU *nValidDaysInDryMinAvg;
+    IntU *nValidYearWeekWetMax;
+    IntU *nValidYearWeekWetMin;
+    IntU *nValidYearWeekDryMax;
+    IntU *nValidYearWeekDryMin;
+    IntU *nValidYearCovar;
+    IntU *nValidYearTMaxVar;
+    IntU *nValidYearTMinVar;
 } SW_WGEN_COEFF_INFO;
 
 /* =================================================== */
