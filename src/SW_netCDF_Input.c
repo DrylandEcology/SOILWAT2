@@ -51,6 +51,9 @@
 #define SW_INSTRIDESTART 1
 
 #define CACHE_VERSION_NAME "cache_version"
+
+/** Suffix of the temporary file that holds a cache file while it is written */
+#define CACHE_TMP_SUFFIX ".tmp"
 #define CACHE_VERSION 3
 
 /** The tsv nc-input file must contain the following column names */
@@ -13209,6 +13212,13 @@ variables, without an error: the values of the simulation runs are then
 incomplete, and the caller must not simulate a day with them (the next call of
 SW_CTL_stop_requested() returns swTRUE as well).
 
+Writing goes to a copy of the cache file (name with suffix `.tmp`), which
+replaces the cache file with `rename()` only after all variables have been
+written and the copy has been closed. A kill during the write (SIGKILL after
+a too-short grace period, crash, full disk) therefore leaves the cache file
+of the previous complete write; a leftover temporary file is overwritten by
+the next write. The write needs disk space for the second copy of the file.
+
 @param[in] read Specifies if the function is to read inputs (swTRUE) or write
 cache values to file (swFALSE)
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
@@ -13282,6 +13292,12 @@ void SW_NCIN_handle_cache_vals(
 
     void *writePtr = NULL;
 
+    /* Writing goes to a temporary copy that replaces the cache file only
+       after a complete write: a kill during the write leaves the cache file
+       of the previous complete write (see SW_NCIN_handle_cache_vals()) */
+    char *tmpCacheName = NULL;
+    const char *openCacheName = cacheFileName;
+
 #if defined(SOILWAT)
     if (main_LogInfo->printProgressMsg) {
         if (read) {
@@ -13296,8 +13312,34 @@ void SW_NCIN_handle_cache_vals(
     }
 #endif
 
-    SW_NC_open_mode(cacheFileName, NC_WRITE, &cacheFileID, main_LogInfo);
-    checkReturn(main_LogInfo->stopRun);
+    if (!read) {
+        tmpCacheName = (char *) Mem_Malloc(
+            strlen(cacheFileName) + strlen(CACHE_TMP_SUFFIX) + 1,
+            "SW_NCIN_handle_cache_vals",
+            main_LogInfo
+        );
+        if (!main_LogInfo->stopRun) {
+            (void) snprintf(
+                tmpCacheName,
+                strlen(cacheFileName) + strlen(CACHE_TMP_SUFFIX) + 1,
+                "%s%s",
+                cacheFileName,
+                CACHE_TMP_SUFFIX
+            );
+        }
+        checkReturn(main_LogInfo->stopRun);
+
+        // A temporary file left by an earlier killed run is overwritten
+        if (SW_Domain->rank == ROOT_PROC) {
+            (void) CopyFile(cacheFileName, tmpCacheName, main_LogInfo);
+        }
+        checkJumpToLabel(main_LogInfo->stopRun, removeTmp);
+
+        openCacheName = tmpCacheName;
+    }
+
+    SW_NC_open_mode(openCacheName, NC_WRITE, &cacheFileID, main_LogInfo);
+    checkJumpToLabel(main_LogInfo->stopRun, freeMem);
 
     if (!read) {
         // Spin-up ran after the cache file was created
@@ -13493,8 +13535,6 @@ void SW_NCIN_handle_cache_vals(
                     main_LogInfo
                 );
 
-                nc_sync(cacheFileID);
-
                 checkJumpToLabel(main_LogInfo->stopRun, freeMem);
             }
         }
@@ -13514,7 +13554,39 @@ freeMem:
         main_LogInfo
     );
 
-    nc_close(cacheFileID);
+    if (cacheFileID >= 0) {
+        nc_close(cacheFileID);
+    }
+
+    if (!read) {
+#if defined(SWMPI)
+        // All processes have closed the temporary file
+        MPI_Barrier(MPI_COMM_WORLD);
+#endif
+
+        if (SW_Domain->rank == ROOT_PROC && !main_LogInfo->stopRun) {
+            // Atomic replacement on POSIX file systems
+            if (rename(tmpCacheName, cacheFileName) != 0) {
+                LogError(
+                    main_LogInfo,
+                    LOGERROR,
+                    "Could not replace the cache file '%s' by '%s'.",
+                    cacheFileName,
+                    tmpCacheName
+                );
+            }
+        }
+        checkJumpToLabel(main_LogInfo->stopRun, removeTmp);
+    }
+
+removeTmp:
+    if (!isnull(tmpCacheName)) {
+        if (SW_Domain->rank == ROOT_PROC) {
+            // Fails (ignored) after a successful rename: nothing to remove
+            (void) remove(tmpCacheName);
+        }
+        free((void *) tmpCacheName);
+    }
 }
 
 /**
