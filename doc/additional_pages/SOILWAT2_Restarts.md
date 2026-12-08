@@ -50,12 +50,19 @@ when the simulation is complete. With `"enableExpandedSimulationTime"` set to
 1 in `"desc_nc.in"` (\ref desc_nc), the cache file is kept after completion so
 that a later run can extend `"EndYear"`.
 
-A run that stops because of a program-level error (exit status 1) after the
-start of the simulation leaves the cache file and the progress file as they
-were at the start of the run, because the state of the last day and the
-output held in memory may be incomplete. After the cause of the error is
-fixed, the next run simulates again from the unchanged cache file and
-overwrites the output of the days that the failed run had written.
+A run that stops because of a program-level error (exit status 1), e.g.,
+because the limit of failed simulation units is reached (see
+`"maxPercSimErrors"`) or inputs cannot be read, leaves the progress file as
+it was at the start of the run; simulation units that failed in that run are
+therefore simulated again by the next run (e.g., after temporarily unavailable
+inputs become available again). An error after the start of the simulation
+also leaves the cache file as it was at the start of the run, because the
+state of the last day and the output held in memory may be incomplete. After
+the cause of the error is fixed, the next run simulates again from the
+unchanged cache file and overwrites the output of the days that the failed run
+had written. An error before the first simulated day leaves the cache file of
+a restarted run unchanged and removes the cache file of a run that started
+with the first simulation day (it is created again by the next run).
 
 ### Stopping a run
 

@@ -1994,10 +1994,15 @@ freeMem:
         finalSpinUpYr
     );
 
-    /* A program-level error during the simulation leaves the cache and
-       progress files as they were at the start of the run: the cached state
-       and the output of the last day(s) may be incomplete, and the next run
-       simulates again from the unchanged cache (all processes agree) */
+    /* A program-level error leaves the progress file as it was at the start
+       of the run (all processes agree), so that the next run simulates again
+       the sites that failed in this run (e.g., due to temporarily unavailable
+       inputs). An error during the simulation leaves the cache file unchanged:
+       the cached state and the output of the last day(s) may be incomplete,
+       and the next run simulates again from the unchanged cache. An error
+       before the simulation (`failBeforeSim`, implies `progError`) keeps the
+       cache file of a restart and removes that of a fresh run (no day
+       simulated before), see SW_NCIN_write_cache() */
 #if defined(SWMPI)
     progError = SW_MPI_setup_fail(main_LogInfo->stopRun, MPI_COMM_WORLD);
 #else
@@ -2022,7 +2027,9 @@ freeMem:
             );
         }
 
-        SW_NCIN_update_progress_status(SW_Domain, setComp, main_LogInfo);
+        if (!progError) {
+            SW_NCIN_update_progress_status(SW_Domain, setComp, main_LogInfo);
+        }
     }
 
     SW_NCIN_handle_temp_inputs(
