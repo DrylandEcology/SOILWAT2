@@ -335,6 +335,8 @@ double surface_temperature_under_snow(double airTempAvg, double snow);
 
 void SW_ST_init_run(SW_ST_SIM *StRegSimVals);
 
+void SW_ST_check_restart_dtime(double dTime, LOG_INFO *LogInfo);
+
 void SW_ST_setup_run(
     SW_ST_SIM *SW_StRegSimVals,
     SW_SOIL_RUN_INPUTS *SW_SoilRunIn,

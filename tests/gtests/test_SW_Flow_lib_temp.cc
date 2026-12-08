@@ -1,14 +1,15 @@
-#include "include/generic.h"             // for swFALSE, Bool, GT, fmax
-#include "include/rands.h"               // for RandNorm, RandSeed, RandUni...
-#include "include/SW_datastructs.h"      // for LOG_INFO, SW_ST_SIM
-#include "include/SW_Defines.h"          // for MAX_LAYERS, MAX_ST_RGR
-#include "include/SW_Flow_lib.h"         // for surface_temperature_under_snow
-#include "include/SW_Main_lib.h"         // for sw_fail_on_error, sw_init_logs
+#include "include/generic.h"        // for swFALSE, Bool, GT, fmax
+#include "include/rands.h"          // for RandNorm, RandSeed, RandUni...
+#include "include/SW_datastructs.h" // for LOG_INFO, SW_ST_SIM
+#include "include/SW_Defines.h"     // for MAX_LAYERS, MAX_ST_RGR, SEC_PER_DAY
+#include "include/SW_Flow_lib.h"    // for surface_temperature_under_snow, ...
+#include "include/SW_Main_lib.h"    // for sw_fail_on_error, sw_init_logs
 #include "tests/gtests/sw_testhelpers.h" // for length, missing
 #include "gmock/gmock.h"                 // for HasSubstr, MakePredicateFor...
 #include "gtest/gtest.h"                 // for Test, EXPECT_EQ, CmpHelperGT
 #include <limits.h>                      // for UINT_MAX
-#include <math.h>                        // for fmax, ceil, fminf
+#include <limits>                        // for numeric_limits
+#include <math.h>                        // for fmax, ceil, fminf, NAN
 #include <stdio.h>                       // for NULL
 
 
@@ -223,6 +224,37 @@ TEST(SWFlowTempTest, SWFlowTempSurfaceTemperature) {
 
     EXPECT_THAT(LogInfo.warningMsgs[0], HasSubstr("outside min-max range"));
     sw_init_logs(NULL, &LogInfo);
+}
+
+// Test the check of the soil temperature time step of a restarted run
+TEST(SWFlowTempTest, SWFlowTempRestartTimeStep) {
+    const double valid[] = {SEC_PER_DAY, SEC_PER_DAY / 2., SEC_PER_DAY / 32.};
+    const double inf = std::numeric_limits<double>::infinity();
+    const double invalid[] = {
+        0.,
+        1e-300,
+        SEC_PER_DAY / 64.,
+        -SEC_PER_DAY,
+        SEC_PER_DAY + 1.,
+        1e300,
+        inf,
+        -inf,
+        NAN
+    };
+    LOG_INFO LogInfo;
+
+    for (const double dTime : valid) {
+        sw_init_logs(NULL, &LogInfo);
+        SW_ST_check_restart_dtime(dTime, &LogInfo);
+        EXPECT_FALSE(LogInfo.stopRun) << "value " << dTime;
+    }
+
+    for (const double dTime : invalid) {
+        sw_init_logs(NULL, &LogInfo);
+        SW_ST_check_restart_dtime(dTime, &LogInfo);
+        EXPECT_TRUE(LogInfo.stopRun) << "value " << dTime;
+        EXPECT_THAT(LogInfo.errorMsg, HasSubstr("delta_time"));
+    }
 }
 
 // Test the soil temperature initialization function 'soil_temperature_setup'

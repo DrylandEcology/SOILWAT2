@@ -214,7 +214,7 @@ calls to surface_temperature_under_snow to account for the new parameters
 #include "include/SW_datastructs.h" // for LOG_INFO, SW_SITE_*, SW_ST_SIM
 #include "include/SW_Defines.h"     // for MAX_LAYERS, MAX_ST_RGR, TimeInt
 #include "include/SW_SoilWater.h"   // for SW_SWRC_SWCtoSWP
-#include <math.h>                   // for fabs, exp, log10, copysign
+#include <math.h>                   // for fabs, exp, log10, copysign, isfinite
 
 /* =================================================== */
 /*                  Local Variables                    */
@@ -1886,6 +1886,37 @@ void SW_ST_init_run(SW_ST_SIM *StRegSimVals) {
 }
 
 /**
+@brief Check the soil temperature time step of a restarted run
+
+`delta_time` (last successful sub-daily time step of the soil temperature
+solver) is read from the cache file of a restarted run. soil_temperature_today()
+starts at `SEC_PER_DAY`, only halves the time step, and gives up (turns off
+soil temperature) at 16 sub-daily steps, i.e., after halving to
+`SEC_PER_DAY` / 32.
+A value outside [`SEC_PER_DAY` / 32, `SEC_PER_DAY`] (e.g., a fill value)
+indicates a corrupt cache file and would run no sub-daily steps,
+an excessive number of steps, or convert an out-of-range
+quotient to unsigned int (undefined behavior).
+
+@param[in] dTime Soil temperature time step read from the cache file [s]
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_ST_check_restart_dtime(double dTime, LOG_INFO *LogInfo) {
+    if (!(isfinite(dTime) && GE(dTime, SEC_PER_DAY / 32.) &&
+          LE(dTime, SEC_PER_DAY))) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cache file: soil temperature time step 'delta_time' = %g s "
+            "is outside of [%g, %g] s; the cache file is corrupt.",
+            dTime,
+            SEC_PER_DAY / 32.,
+            SEC_PER_DAY
+        );
+    }
+}
+
+/**
 @brief Initialize soil temperature for a simulation run.
 
 Calculate soil temperature layer profile and
@@ -1951,6 +1982,17 @@ void SW_ST_setup_run(
             sw_printf("\nCalling soil_temperature_setup\n");
         }
 #endif
+
+        /*
+        A restarted run continues with the time step that was read from the
+        cache file (see SW_ST_check_restart_dtime()).
+        */
+        if (progRestarted) {
+            SW_ST_check_restart_dtime(SW_StRegSimVals->delta_time, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
 
         /*
         Calculate soil temperature layer profile and
