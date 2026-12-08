@@ -295,10 +295,11 @@ check_has_sanitizer() {
 # Exclusions
 #   * flags: "Werror", "Wno-error", "default",
 #   * unit test names: "*Test.Errors", "RNGBetaErrorsDeathTest",
+#     "LimitOfSimulationErrors",
 #   * program message: "Domain netCDF template has been created" (skip entire check)
 check_error() {
   if [[ "$1" != *"Domain netCDF template has been created"* ]]; then
-    echo "$1" | awk 'tolower($0) ~ /[^-.w]error|failed|abort|trap|[^e]fault|( not )/ && !/RNGBetaErrorsDeathTest/ && !/WarningsAndErrors/ && !/FailOnErrorDeath/'
+    echo "$1" | awk 'tolower($0) ~ /[^-.w]error|failed|abort|trap|[^e]fault|( not )/ && !/RNGBetaErrorsDeathTest/ && !/WarningsAndErrors/ && !/FailOnErrorDeath/ && !/LimitOfSimulationErrors/'
   fi
 }
 
