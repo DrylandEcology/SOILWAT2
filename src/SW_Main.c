@@ -100,7 +100,6 @@ static void install_signal_handlers(LOG_INFO *LogInfo) {
     }
 }
 
-
 /* =================================================== */
 /*             Global Function Definitions             */
 /* --------------------------------------------------- */

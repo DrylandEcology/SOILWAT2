@@ -1132,6 +1132,141 @@ static void check_counts_against_vardim(
 }
 
 /**
+@brief NetCDF type of an output variable
+
+@param[in] typeStr Type of output variable as specified in
+    `SW2_netCDF_output_variables.tsv` ("short", "integer", or "double")
+
+@return `NC_SHORT`, `NC_INT`, or `NC_DOUBLE`
+*/
+static nc_type get_outvar_nctype(const char *typeStr) {
+    if (Str_CompareI((char *) typeStr, (char *) "short") == 0) {
+        return NC_SHORT;
+    }
+
+    if (Str_CompareI((char *) typeStr, (char *) "integer") == 0) {
+        return NC_INT;
+    }
+
+    return NC_DOUBLE;
+}
+
+/**
+@brief Check that packing of an existing output variable matches the
+current settings
+
+Type, `_FillValue`, and (for packed types) `scale_factor` and `add_offset`
+of the existing variable must match what would be written for a new file;
+otherwise, values written by this run would be unpacked incorrectly by readers.
+Reports an error if they differ.
+
+@param[in] fileName Name of existing output file (used in messages)
+@param[in] varName Name of output variable (used in messages)
+@param[in] ncFileID Identifier of existing output file (opened for reading)
+@param[in] varID Identifier of the variable within the file
+@param[in] expType Expected netCDF type of the variable
+@param[in] expScale Expected value of `scale_factor` (packed types only)
+@param[in] expOffset Expected value of `add_offset` (packed types only)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_outvar_packing(
+    const char *fileName,
+    const char *varName,
+    int ncFileID,
+    int varID,
+    nc_type expType,
+    double expScale,
+    double expOffset,
+    LOG_INFO *LogInfo
+) {
+    const double relTol = 1e-12;
+
+    nc_type fileType = NC_NAT;
+    short fillShort = 0;
+    int fillInt = 0;
+    double fillDouble = 0.;
+    double scale = 0.;
+    double offset = 0.;
+    Bool isSame = swTRUE;
+
+    if (nc_inq_vartype(ncFileID, varID, &fileType) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not read the type of variable '%s' in file '%s'.",
+            varName,
+            fileName
+        );
+        return; // Exit function prematurely due to error
+    }
+
+    if (fileType != expType) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Variable '%s' in existing file '%s' has a different type than "
+            "requested; packing must not change when a run is continued or "
+            "extended.",
+            varName,
+            fileName
+        );
+        return; // Exit function prematurely due to error
+    }
+
+    switch (expType) {
+    case NC_SHORT:
+        isSame = (nc_get_att_short(ncFileID, varID, "_FillValue", &fillShort) ==
+                      NC_NOERR &&
+                  fillShort == SW_NC_PACKED_FILL_SHORT) ?
+                     swTRUE :
+                     swFALSE;
+        break;
+
+    case NC_INT:
+        isSame = (nc_get_att_int(ncFileID, varID, "_FillValue", &fillInt) ==
+                      NC_NOERR &&
+                  fillInt == SW_NC_PACKED_FILL_INT) ?
+                     swTRUE :
+                     swFALSE;
+        break;
+
+    default:
+        isSame =
+            (nc_get_att_double(ncFileID, varID, "_FillValue", &fillDouble) ==
+                 NC_NOERR &&
+             EQ(fillDouble, NC_FILL_DOUBLE)) ?
+                swTRUE :
+                swFALSE;
+        break;
+    }
+
+    if (isSame && expType != NC_DOUBLE) {
+        isSame = (nc_get_att_double(ncFileID, varID, "scale_factor", &scale) ==
+                      NC_NOERR &&
+                  nc_get_att_double(ncFileID, varID, "add_offset", &offset) ==
+                      NC_NOERR &&
+                  fabs(scale - expScale) <= relTol * fabs(expScale) &&
+                  fabs(offset - expOffset) <=
+                      relTol * fmax(fabs(expOffset), fabs(expScale))) ?
+                     swTRUE :
+                     swFALSE;
+    }
+
+    if (!isSame) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Packing attributes ('_FillValue', 'scale_factor', 'add_offset') "
+            "of variable '%s' in existing file '%s' differ from the current "
+            "settings (SW2_netCDF_output_variables.tsv); they must not change "
+            "when a run is continued or extended.",
+            varName,
+            fileName
+        );
+    }
+}
+
+/**
 @brief Wrapper function to check within netCDF output files that all
 variable dimensions are as expected
 
@@ -1179,57 +1314,66 @@ static void check_output_file_vars(
 
     size_t expectedTimeSize;
 
-    for (var = 0; var < OutDom->nvar_OUT[outKey]; var++) {
-        for (file = 0; file < lastFile; file++) {
-            rangeEnd = rangeStart + yearOffset;
-            rangeEnd = (rangeEnd > endyr && trimOutput) ? endyr + 1 : rangeEnd;
+    for (file = 0; file < lastFile; file++) {
+        rangeEnd = rangeStart + yearOffset;
+        rangeEnd = (rangeEnd > endyr && trimOutput) ? endyr + 1 : rangeEnd;
 
-            expectedTimeSize = SW_NCOUT_calc_timeSize(
-                SW_Domain,
-                rangeStart,
-                rangeEnd,
-                baseTime,
-                SW_Domain->OutDom.netCDFOutput.trimOutToSimTime,
-                outPd,
-                numDaysInMonth,
-                cumDaysInMonth
-            );
+        expectedTimeSize = SW_NCOUT_calc_timeSize(
+            SW_Domain,
+            rangeStart,
+            rangeEnd,
+            baseTime,
+            SW_Domain->OutDom.netCDFOutput.trimOutToSimTime,
+            outPd,
+            numDaysInMonth,
+            cumDaysInMonth
+        );
 
-            for (var = 0; var < OutDom->nvar_OUT[outKey]; var++) {
-                if (OutDom->netCDFOutput.reqOutputVars[outKey][var] &&
-                    OutDom->netCDFOutput.activeOutPeriod[outKey][var][outPd]) {
+        for (var = 0; var < OutDom->nvar_OUT[outKey]; var++) {
+            if (OutDom->netCDFOutput.reqOutputVars[outKey][var] &&
+                OutDom->netCDFOutput.activeOutPeriod[outKey][var][outPd]) {
 
-                    varInfo = OutDom->netCDFOutput.outputVarInfo[outKey];
+                varInfo = OutDom->netCDFOutput.outputVarInfo[outKey];
 
-                    SW_NC_open_mode(
-                        SW_PathOutputs->ncOutFiles[outKey][outPd][file],
-                        NC_NOWRITE,
-                        &ncFileID,
-                        LogInfo
-                    );
-                    checkReturn(LogInfo->stopRun);
+                SW_NC_open_mode(
+                    SW_PathOutputs->ncOutFiles[outKey][outPd][file],
+                    NC_NOWRITE,
+                    &ncFileID,
+                    LogInfo
+                );
+                checkReturn(LogInfo->stopRun);
 
-                    check_counts_against_vardim(
-                        SW_PathOutputs->ncOutFiles[outKey][outPd][file],
-                        varInfo[var][VARNAME_INDEX],
-                        ncFileID,
-                        SW_PathOutputs->ncOutVarIDs[outKey][var][outPd],
-                        SW_Domain->OutDom.netCDFOutput.expandFromPrevRun,
-                        expectedTimeSize,
-                        SW_Domain->OutDom.npft_OUT[outKey][var],
-                        SW_Domain->OutDom.nsl_OUT[outKey][var],
-                        LogInfo
-                    );
+                check_counts_against_vardim(
+                    SW_PathOutputs->ncOutFiles[outKey][outPd][file],
+                    varInfo[var][VARNAME_INDEX],
+                    ncFileID,
+                    SW_PathOutputs->ncOutVarIDs[outKey][var][outPd],
+                    SW_Domain->OutDom.netCDFOutput.expandFromPrevRun,
+                    expectedTimeSize,
+                    SW_Domain->OutDom.npft_OUT[outKey][var],
+                    SW_Domain->OutDom.nsl_OUT[outKey][var],
+                    LogInfo
+                );
+                checkJumpToLabel(LogInfo->stopRun, closeFile);
 
-                    nc_close(ncFileID);
-                    ncFileID = -1;
+                check_outvar_packing(
+                    SW_PathOutputs->ncOutFiles[outKey][outPd][file],
+                    varInfo[var][VARNAME_INDEX],
+                    ncFileID,
+                    SW_PathOutputs->ncOutVarIDs[outKey][var][outPd],
+                    get_outvar_nctype(varInfo[var][OUTPUT_TYPE]),
+                    OutDom->netCDFOutput.scaleFactors[outKey][var],
+                    OutDom->netCDFOutput.addOffsets[outKey][var],
+                    LogInfo
+                );
+                checkJumpToLabel(LogInfo->stopRun, closeFile);
 
-                    checkJumpToLabel(LogInfo->stopRun, closeFile);
-                }
+                nc_close(ncFileID);
+                ncFileID = -1;
             }
-
-            rangeStart = rangeEnd;
         }
+
+        rangeStart = rangeEnd;
     }
 
 closeFile:
@@ -1376,7 +1520,6 @@ static void create_output_file(
 
     int numAtts = 0;
     nc_type varType;
-    char *typeStr;
     const int nameAtt = 0;
     const int coordAttInd = 5;
     double scaleFactor;
@@ -1426,14 +1569,9 @@ static void create_output_file(
                 return; // Exit function prematurely due to error
             }
 
-            typeStr =
-                OutDom->netCDFOutput.outputVarInfo[key][index][OUTPUT_TYPE];
-            varType = NC_DOUBLE;
-            if (Str_CompareI(typeStr, (char *) "short") == 0) {
-                varType = NC_SHORT;
-            } else if (Str_CompareI(typeStr, (char *) "integer") == 0) {
-                varType = NC_INT;
-            }
+            varType = get_outvar_nctype(
+                OutDom->netCDFOutput.outputVarInfo[key][index][OUTPUT_TYPE]
+            );
 
             scaleFactor = OutDom->netCDFOutput.scaleFactors[key][index];
             addOffset = OutDom->netCDFOutput.addOffsets[key][index];
