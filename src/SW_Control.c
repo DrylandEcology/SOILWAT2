@@ -2174,9 +2174,10 @@ void SW_CTL_setup_domain(
                     }
 
                     if (!LogInfo->stopRun) {
-                        // Close domain file to be reopened in the next function
-                        // call (`SW_NCIN_open_dom_prog_files()`)
-                        nc_close(SW_Domain->SW_PathInputs.ncDomFileIDs[vNCdom]);
+                        /* The new domain file is complete and closed: open
+                           it as an existing one (the progress file needs the
+                           domain values) */
+                        SW_NCIN_open_dom_temp(SW_Domain, LogInfo);
                     }
                     break;
                 case vNCprogStatus:
@@ -2197,6 +2198,11 @@ void SW_CTL_setup_domain(
                 }
 
                 SW_NCIN_check_domain_dims(SW_Domain, LogInfo);
+            } else {
+                /* The progress file exists: add the progress variable if it
+                   is missing (e.g., if the progress file is the domain file)
+                   or check the file */
+                SW_DOM_CreateProgress(SW_Domain, LogInfo);
             }
         }
 

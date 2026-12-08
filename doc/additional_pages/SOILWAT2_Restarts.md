@@ -50,6 +50,24 @@ when the simulation is complete. With `"enableExpandedSimulationTime"` set to
 1 in `"desc_nc.in"` (\ref desc_nc), the cache file is kept after completion so
 that a later run can extend `"EndYear"`.
 
+The progress file is created during setup from the domain file as template;
+if the progress file exists without the progress variable (e.g., if the
+progress variable is to be stored in the domain file), the variable is added.
+An existing progress file with the progress variable is checked against the
+domain.
+
+SOILWAT2 writes each netCDF file that it creates (domain template, progress
+file, index files, output files, and cache file) under a temporary name (suffix
+`".tmp"`, e.g., `"Input_nc/progress.nc.tmp"`) and gives the file its final
+name only when it is complete. Likewise, the cache file at the end of a run and
+an existing file to which the progress variable is added are written to a
+temporary copy that then replaces the file. A run that is killed or crashes
+while it writes such a file, or that runs out of disk space, therefore leaves at
+most a `".tmp"` file, which the next run overwrites (it can also be removed),
+but never an incomplete file under the final name; a file that is replaced
+keeps its previous content. Writing a cache file at the end of a run needs
+disk space for a second copy of the cache file.
+
 A run that stops because of a program-level error (exit status 1), e.g.,
 because the limit of failed simulation units is reached (see
 `"maxPercSimErrors"`) or inputs cannot be read, leaves the progress file as
@@ -123,10 +141,10 @@ effect before the first simulation day (see "Special case: stopping during
 spin-up" below). A signal during the reading of the cache file (restart)
 takes effect after the variable that is being read. A run that stops before
 its first simulated day does not write the cache file, which is still valid:
-the next run continues from the same state. A process that is killed (e.g.,
-with `SIGKILL` at the end of the grace period of a job scheduler) can leave an
-incomplete output file that makes later runs fail; remove that file (or all
-output files) before the next run.
+the next run continues from the same state. A process that is killed during
+setup (e.g., with `SIGKILL` at the end of the grace period of a job scheduler)
+leaves complete files and at most one `".tmp"` file (see "Cache file and
+progress file" above); the next run creates the missing files.
 
 A run that stops on a signal before the end of the simulation (also during
 setup) prints a message that it "stopped on request" and ends with exit

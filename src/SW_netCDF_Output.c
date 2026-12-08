@@ -3781,6 +3781,7 @@ void SW_NCOUT_create_output_files(
     const Bool openInPar = swTRUE;
     const int openMode = NC_WRITE;
     int fileID = -1;
+    char *tmpOutName = NULL;
     Bool fileExists = swFALSE;
 
     double *newTimeVals[SW_OUTNPERIODS] = {NULL};
@@ -3977,14 +3978,15 @@ void SW_NCOUT_create_output_files(
                             fileID = -1;
                         }
                     } else {
-                        /* A file that is not completed (e.g., the program is
-                           killed or crashes, or the disk is full) remains
-                           and fails SW_NC_check() in all later runs until it
-                           is removed by hand. Possible improvement: create
-                           the file under a temporary name and rename it
-                           when complete (with SWMPI by the root process
-                           before the barrier). */
+                        /* Create the file under a temporary name and rename
+                           it when complete (before the barrier): a kill, a
+                           crash, or a full disk does not leave an incomplete
+                           file under the final name (which would fail
+                           SW_NC_check() in all later runs) */
                         if (SW_Domain->rank == ROOT_PROC && timeSize > 0) {
+                            tmpOutName = SW_NC_tmp_name(fileNameBuf, LogInfo);
+                        }
+                        if (!isnull(tmpOutName)) {
                             create_output_file(
                                 &SW_Domain->OutDom,
                                 uTimeDim,
@@ -3993,7 +3995,7 @@ void SW_NCOUT_create_output_files(
                                     .fileTimeChunk[key][pd],
                                 domFile,
                                 isSimDomDiscrete,
-                                fileNameBuf,
+                                tmpOutName,
                                 (OutKey) key,
                                 pd,
                                 nvar_OUT[key],
@@ -4011,13 +4013,13 @@ void SW_NCOUT_create_output_files(
                                 &fileID,
                                 LogInfo
                             );
+
+                            SW_NC_close_new_file(&fileID, fileNameBuf, LogInfo);
+                            SW_NC_commit_tmp(tmpOutName, fileNameBuf, LogInfo);
+                            free(tmpOutName);
+                            tmpOutName = NULL;
                         }
                         checkReturn(LogInfo->stopRun);
-
-                        if (fileID > -1 && SW_Domain->rank == ROOT_PROC) {
-                            nc_close(fileID);
-                            fileID = -1;
-                        }
 #if defined(SWMPI)
                         SW_MPI_Barrier(MPI_COMM_WORLD);
 #endif

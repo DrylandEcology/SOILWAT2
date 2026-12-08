@@ -25,6 +25,9 @@
   to all processes; `mpirun` kills the processes on `SIGINT` or `SIGTERM`.
   An interrupt during setup takes effect between the setup steps that create
   files (e.g., between two output files), so that no incomplete file remains.
+  netCDF files are created (and the cache file is rewritten) under a temporary
+  name and receive their final name only when complete, so that a kill
+  (e.g., `SIGKILL`), a crash, or a full disk does not leave an incomplete file.
   A run that stops on an interrupt before the end of the simulation reports
   this and ends with exit status 3 (complete run: 0; error: 1).
 

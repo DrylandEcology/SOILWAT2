@@ -614,8 +614,8 @@ clean_example:
 		-@$(RM) -f tests/example/Input_nc/domain.nc
 		-@$(RM) -f tests/example/Input_nc/progress.nc
 		-@$(RM) -f tests/example/Input_nc/cached_state.nc
-		-@$(RM) -f tests/example/Input_nc/cached_state.nc.tmp
 		-@find tests/example/Input_nc -type f -name 'index*.nc' -delete
+		-@find tests/example/Input_nc -type f -name '*.nc.tmp' -delete
 
 .PHONY : clean_test
 clean_test:

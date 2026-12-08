@@ -51,9 +51,6 @@
 #define SW_INSTRIDESTART 1
 
 #define CACHE_VERSION_NAME "cache_version"
-
-/** Suffix of the temporary file that holds a cache file while it is written */
-#define CACHE_TMP_SUFFIX ".tmp"
 #define CACHE_VERSION 3
 
 /** The tsv nc-input file must contain the following column names */
@@ -9669,7 +9666,19 @@ closeFile:
 }
 
 /**
-@brief Create a progress netCDF file
+@brief Create the progress variable if it does not exist yet
+
+If the progress file does not exist, it is created from the domain file as
+template. If the progress file exists without the progress variable (e.g.,
+the progress file is the domain file), the variable is added to a copy of the
+file. Either way, the file is written under a temporary name and receives its
+final name only when the variable and its values are complete (see
+`SW_NC_tmp_name()`): a kill, a crash, or a full disk does not leave a
+progress file without the variable or its values, and an existing file
+remains unchanged.
+
+An existing progress file with the progress variable is checked against the
+domain, unless it is the domain file (which the caller checks).
 
 @param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
     temporal/spatial information for a set of simulation runs
@@ -9691,101 +9700,123 @@ void SW_NCIN_create_progress(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     const char *domFileName = inDomFileNames[vNCdom];
     const char *progStatusFileName = inDomFileNames[vNCprogStatus];
     int *progStatusVarID = &SW_netCDFIn->ncDomVarIDs[vNCprogStatus];
-    const int openMode = NC_NOWRITE;
+    int checkFileID = -1;
+    int checkVarID = -1;
+    char *tmpProgFileName = NULL;
 
     Bool progStatusFileIsDom =
         (Bool) (strcmp(progStatusFileName, domFileName) == 0);
-    Bool progStatusFileExists = FileExists(progStatusFileName);
-
-    Bool progFileExists = progStatusFileExists;
-    Bool progVarExists =
-        (Bool) (progStatusFileExists &&
-                SW_NC_varExists(*progStatusFileID, progStatusName));
-    Bool createOrModFile = (Bool) (!progStatusFileExists ||
-                                   (progStatusFileIsDom && !progVarExists));
+    Bool progFileExists = FileExists(progStatusFileName);
+    Bool progVarExists = swFALSE;
 
     /* If SWMPI is not enabled, then this is not used in
        `SW_NC_create_template()` */
     const Bool openInPar = swFALSE;
 
+    if (progFileExists) {
+        SW_NC_open(progStatusFileName, NC_NOWRITE, &checkFileID, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        progVarExists =
+            (Bool) (nc_inq_varid(checkFileID, progStatusName, &checkVarID) ==
+                    NC_NOERR);
+
+        if (progVarExists && !progStatusFileIsDom) {
+            SW_NC_check(
+                SW_Domain,
+                &checkFileID,
+                progStatusFileName,
+                openInPar,
+                NC_NOWRITE,
+                LogInfo
+            );
+        }
+
+        nc_close(checkFileID);
+
+        if (progVarExists || LogInfo->stopRun) {
+            return; // Nothing to create (or exit prematurely due to error)
+        }
+    }
+
 #if defined(SOILWAT)
-    if (LogInfo->printProgressMsg && createOrModFile) {
+    if (LogInfo->printProgressMsg) {
         SW_MSG_ROOT("is creating progress tracker(s) ...", ROOT_PROC);
     }
 #endif
 
-    /*
-      If the progress file is not to be created or modified, check it
+    tmpProgFileName = SW_NC_tmp_name(progStatusFileName, LogInfo);
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
 
-      In addition to making sure the file(s) exists, make sure the progress
-      variable is present
-    */
-    if (!createOrModFile) {
-        SW_NC_check(
-            SW_Domain,
-            progStatusFileID,
-            progStatusFileName,
-            openInPar,
-            openMode,
-            LogInfo
-        );
+    // A temporary file left by an earlier killed run is overwritten
+    if (progFileExists) {
+        // Add the progress variable to a copy of the existing file
+        (void) CopyFile(progStatusFileName, tmpProgFileName, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
+
+        SW_NC_open(tmpProgFileName, NC_WRITE, progStatusFileID, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
+
+        nc_redef(*progStatusFileID);
     } else {
-        // No need for various information when creating the progress netCDF
-        // like start year, start time, base calendar year, layer depths
-        // and period
-        if (progFileExists) {
-            nc_open(progStatusFileName, NC_WRITE, progStatusFileID);
-            nc_redef(*progStatusFileID);
-        } else {
-            DirName(progStatusFileName, progDir, LogInfo);
-            if (LogInfo->stopRun) {
-                return;
-            }
+        DirName(progStatusFileName, progDir, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
 
-            if (!DirExists(progDir)) {
-                MkDir(progDir, LogInfo);
-                if (LogInfo->stopRun) {
-                    return;
-                }
-            }
-
-            SW_NC_create_template(
-                SW_Domain->isSimDomDiscrete,
-                domFileName,
-                progStatusFileName,
-                progStatusFileID,
-                swFALSE,
-                freq,
-                openInPar,
-                LogInfo
-            );
+        if (!DirExists(progDir)) {
+            MkDir(progDir, LogInfo);
             if (LogInfo->stopRun) {
                 goto closeFile;
             }
         }
 
-        create_prog_var(
-            SW_Domain,
+        // No need for various information when creating the progress netCDF
+        // like start year, start time, base calendar year, layer depths
+        // and period
+        SW_NC_create_template(
+            SW_Domain->isSimDomDiscrete,
+            domFileName,
+            tmpProgFileName,
             progStatusFileID,
-            progStatusVarID,
-            progStatusName,
-            progVarExists,
+            swFALSE,
+            freq,
+            openInPar,
             LogInfo
         );
         if (LogInfo->stopRun) {
             goto closeFile;
         }
-
-        nc_enddef(*progStatusFileID);
-
-        fill_prog_status_netCDF_vals(SW_Domain, LogInfo);
-
-    closeFile:
-        nc_close(*progStatusFileID);
-        if (LogInfo->stopRun) {
-            return;
-        }
     }
+
+    create_prog_var(
+        SW_Domain,
+        progStatusFileID,
+        progStatusVarID,
+        progStatusName,
+        swFALSE, // progVarExists
+        LogInfo
+    );
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
+
+    nc_enddef(*progStatusFileID);
+
+    fill_prog_status_netCDF_vals(SW_Domain, LogInfo);
+
+closeFile:
+    SW_NC_close_new_file(progStatusFileID, progStatusFileName, LogInfo);
+    SW_NC_commit_tmp(tmpProgFileName, progStatusFileName, LogInfo);
+    free(tmpProgFileName);
 }
 
 /**
@@ -9965,6 +9996,9 @@ void SW_NCIN_check_domain_dims(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 @param[in] fileName File name of the domain template netCDF file;
     if NULL, then use the default domain template file name.
 @param[out] LogInfo Holds information on warnings and errors
+
+The file is created under a temporary name and receives its final name only
+when it is complete (see `SW_NC_tmp_name()`); it is closed on return.
 */
 void SW_NCIN_create_domain_template(
     SW_DOMAIN *SW_Domain, char *fileName, LOG_INFO *LogInfo
@@ -9989,6 +10023,7 @@ void SW_NCIN_create_domain_template(
     int sVarID = 0;
     int YBndsID = 0;
     int XBndsID = 0;
+    char *tmpName = NULL;
 
     if (isnull(fileName)) {
         fileName = (char *) DOMAIN_TEMP;
@@ -10033,9 +10068,16 @@ void SW_NCIN_create_domain_template(
         }
     }
 
-    if (nc_create(fileName, NC_NETCDF4, domFileID) != NC_NOERR) {
+    tmpName = SW_NC_tmp_name(fileName, LogInfo);
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
+
+    // A temporary file left by an earlier killed run is overwritten
+    if (nc_create(tmpName, NC_NETCDF4 | NC_CLOBBER, domFileID) != NC_NOERR) {
+        *domFileID = -1;
         LogError(LogInfo, LOGERROR, "Failed to create new domain template.");
-        return; // Exit prematurely due to error
+        goto closeFile;
     }
 
     if (SW_Domain->isSimDomDiscrete) {
@@ -10054,8 +10096,7 @@ void SW_NCIN_create_domain_template(
         );
 
         if (LogInfo->stopRun) {
-            nc_close(*domFileID);
-            return; // Exit prematurely due to error
+            goto closeFile;
         }
 
         domDims[0] = sDimID;
@@ -10077,8 +10118,7 @@ void SW_NCIN_create_domain_template(
         );
 
         if (LogInfo->stopRun) {
-            nc_close(*domFileID);
-            return; // Exit prematurely due to error
+            goto closeFile;
         }
 
         domDims[0] = YDimID;
@@ -10101,8 +10141,7 @@ void SW_NCIN_create_domain_template(
         LogInfo
     );
     if (LogInfo->stopRun) {
-        nc_close(*domFileID);
-        return; // Exit function prematurely due to error
+        goto closeFile;
     }
 
     fill_netCDF_with_invariants(
@@ -10113,8 +10152,7 @@ void SW_NCIN_create_domain_template(
         LogInfo
     );
     if (LogInfo->stopRun) {
-        nc_close(*domFileID);
-        return; // Exit function prematurely due to error
+        goto closeFile;
     }
 
     nc_enddef(*domFileID);
@@ -10130,6 +10168,11 @@ void SW_NCIN_create_domain_template(
         XBndsID,
         LogInfo
     );
+
+closeFile:
+    SW_NC_close_new_file(domFileID, fileName, LogInfo);
+    SW_NC_commit_tmp(tmpName, fileName, LogInfo);
+    free(tmpName);
 }
 
 /**
@@ -10856,6 +10899,17 @@ void SW_NCIN_open_dom_prog_files(
 #endif
 
         if (fileExists) {
+            // Close a file opened earlier (see `SW_NCIN_open_dom_temp()`)
+            if (*fileID > -1) {
+                nc_close(*fileID);
+                *fileID = -1;
+            }
+
+            if (fileNum == vNCdom && progStatusDom) {
+                // Opened once below as the progress file
+                continue;
+            }
+
             openType =
                 ((fileNum == vNCdom && progStatusDom) || fileNum > vNCdom) ?
                     NC_WRITE :
@@ -10873,26 +10927,31 @@ void SW_NCIN_open_dom_prog_files(
             checkReturn(LogInfo->stopRun);
 
             /*
-              Get the ID for the domain variable and the progress variable(s)
+              Get the ID for the domain variable and the progress variable
+              (`SW_NCIN_create_progress()` created the progress variable
+              if it was missing); a missing variable is an error
             */
-            if (fileNum == vNCdom || SW_NC_varExists(*fileID, varName)) {
-                SW_NC_get_var_identifier(
-                    *fileID,
-                    varName,
-                    &SW_netCDFIn->ncDomVarIDs[fileNum],
-                    LogInfo
-                );
-                checkReturn(LogInfo->stopRun);
-            }
+            SW_NC_get_var_identifier(
+                *fileID, varName, &SW_netCDFIn->ncDomVarIDs[fileNum], LogInfo
+            );
+            checkReturn(LogInfo->stopRun);
         }
     }
 
-    // If the progress variable is contained in the domain netCDF, then
-    // close the (redundant) progress file identifier
-    // and use instead the (equivalent) domain file identifier
+    /* If the progress variable is contained in the domain netCDF, then
+       the file is opened once (as the progress file: for writing and, with
+       SWMPI, for parallel access by all processes) and the domain uses
+       the same identifier; opening the file twice fails (or, with SWMPI,
+       hangs) */
     if (progStatusDom) {
-        nc_close(ncDomFileIDs[vNCprogStatus]);
-        ncDomFileIDs[vNCprogStatus] = ncDomFileIDs[vNCdom];
+        ncDomFileIDs[vNCdom] = ncDomFileIDs[vNCprogStatus];
+
+        SW_NC_get_var_identifier(
+            ncDomFileIDs[vNCdom],
+            inDomVarInfo[vNCdom][INNCVARNAME],
+            &SW_netCDFIn->ncDomVarIDs[vNCdom],
+            LogInfo
+        );
     }
 }
 
@@ -12497,6 +12556,7 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 
     int fIndex;
     int templateID = -1;
+    char *tmpIndexName = NULL;
     int ncFileID = -1;
     char *frequency = (char *) "fx";
     const char *domFile =
@@ -12585,10 +12645,20 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     goto freeMem;
                 }
 
+                /* Create the index file under a temporary name and rename it
+                   when complete: a kill, a crash, or a full disk does not
+                   leave an incomplete index file under the final name;
+                   a temporary file left by an earlier killed run is
+                   overwritten */
+                tmpIndexName = SW_NC_tmp_name(indexName, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto freeMem;
+                }
+
                 SW_NC_create_template(
                     SW_Domain->isSimDomDiscrete,
                     domFile,
-                    indexName,
+                    tmpIndexName,
                     &templateID,
                     swTRUE,
                     frequency,
@@ -12596,7 +12666,7 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     LogInfo
                 );
                 if (LogInfo->stopRun) {
-                    return; /* Exit function prematurely due to error */
+                    goto freeMem;
                 }
 
                 isInDomDiscrete =
@@ -12617,7 +12687,7 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     LogInfo
                 );
                 if (LogInfo->stopRun) {
-                    return;
+                    goto freeMem;
                 }
 
                 create_index_vars(
@@ -12687,8 +12757,10 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     LogInfo
                 );
 
-                nc_close(templateID);
-                templateID = -1;
+                SW_NC_close_new_file(&templateID, indexName, LogInfo);
+                SW_NC_commit_tmp(tmpIndexName, indexName, LogInfo);
+                free(tmpIndexName);
+                tmpIndexName = NULL;
 
                 if (LogInfo->stopRun) {
                     goto freeMem;
@@ -12704,6 +12776,16 @@ freeMem:
 
     if (ncFileID > -1) {
         nc_close(ncFileID);
+    }
+
+    // Only after an error: remove an incomplete temporary index file
+    if (templateID > -1) {
+        nc_close(templateID);
+    }
+
+    if (!isnull(tmpIndexName)) {
+        (void) remove(tmpIndexName);
+        free(tmpIndexName);
     }
 }
 
@@ -12936,6 +13018,7 @@ void SW_NCIN_create_cache_file(
     int globalDimIdx;
     int att;
     int cacheFileID = -1;
+    char *tmpCacheName = NULL;
 
     int varID = -1;
 
@@ -12994,10 +13077,19 @@ void SW_NCIN_create_cache_file(
         }
     }
 
+    /* Create the cache file under a temporary name and rename it when
+       complete: a kill, a crash, or a full disk does not leave an incomplete
+       cache file under the final name; a temporary file left by an earlier
+       killed run is overwritten */
+    tmpCacheName = SW_NC_tmp_name(cacheFileName, main_LogInfo);
+    if (main_LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
+
     SW_NC_create_template(
         SW_Domain->isSimDomDiscrete,
         domFile,
-        SW_Domain->SW_PathInputs.txtInFiles[eNCCache],
+        tmpCacheName,
         &cacheFileID,
         isInput,
         freq,
@@ -13011,8 +13103,8 @@ void SW_NCIN_create_cache_file(
     if (nc_del_att(cacheFileID, NC_GLOBAL, "Conventions") != NC_NOERR) {
         LogError(
             main_LogInfo,
-            LOGWARN,
-            "Could not delete 'history' attribute from cache file."
+            LOGERROR,
+            "Could not delete 'Conventions' attribute from cache file."
         );
         goto closeFile;
     }
@@ -13027,7 +13119,7 @@ void SW_NCIN_create_cache_file(
         ) != NC_NOERR) {
         LogError(
             main_LogInfo,
-            LOGWARN,
+            LOGERROR,
             "Could not write '%s' attribute to cache file.",
             CACHE_VERSION_NAME
         );
@@ -13147,7 +13239,7 @@ void SW_NCIN_create_cache_file(
                         main_LogInfo
                     );
                     if (main_LogInfo->stopRun) {
-                        return;
+                        goto closeFile;
                     }
                 }
 
@@ -13163,7 +13255,7 @@ void SW_NCIN_create_cache_file(
                     main_LogInfo
                 );
                 if (main_LogInfo->stopRun) {
-                    return;
+                    goto closeFile;
                 }
 
                 nc_redef(cacheFileID);
@@ -13192,7 +13284,9 @@ void SW_NCIN_create_cache_file(
     write_settings_to_cache(SW_Domain, cacheFileID, 0, main_LogInfo);
 
 closeFile:
-    nc_close(cacheFileID);
+    SW_NC_close_new_file(&cacheFileID, cacheFileName, main_LogInfo);
+    SW_NC_commit_tmp(tmpCacheName, cacheFileName, main_LogInfo);
+    free(tmpCacheName);
 }
 
 /**
@@ -13313,20 +13407,7 @@ void SW_NCIN_handle_cache_vals(
 #endif
 
     if (!read) {
-        tmpCacheName = (char *) Mem_Malloc(
-            strlen(cacheFileName) + strlen(CACHE_TMP_SUFFIX) + 1,
-            "SW_NCIN_handle_cache_vals",
-            main_LogInfo
-        );
-        if (!main_LogInfo->stopRun) {
-            (void) snprintf(
-                tmpCacheName,
-                strlen(cacheFileName) + strlen(CACHE_TMP_SUFFIX) + 1,
-                "%s%s",
-                cacheFileName,
-                CACHE_TMP_SUFFIX
-            );
-        }
+        tmpCacheName = SW_NC_tmp_name(cacheFileName, main_LogInfo);
         checkReturn(main_LogInfo->stopRun);
 
         // A temporary file left by an earlier killed run is overwritten
@@ -13554,27 +13635,19 @@ freeMem:
         main_LogInfo
     );
 
-    if (cacheFileID >= 0) {
-        nc_close(cacheFileID);
-    }
+    if (read) {
+        if (cacheFileID >= 0) {
+            nc_close(cacheFileID);
+        }
+    } else {
+        SW_NC_close_new_file(&cacheFileID, tmpCacheName, main_LogInfo);
 
-    if (!read) {
-#if defined(SWMPI)
-        // All processes have closed the temporary file
-        MPI_Barrier(MPI_COMM_WORLD);
-#endif
+        /* All processes have closed the temporary file (collective);
+           replace the cache file only if all processes wrote their values */
+        checkJumpToLabel(main_LogInfo->stopRun, removeTmp);
 
-        if (SW_Domain->rank == ROOT_PROC && !main_LogInfo->stopRun) {
-            // Atomic replacement on POSIX file systems
-            if (rename(tmpCacheName, cacheFileName) != 0) {
-                LogError(
-                    main_LogInfo,
-                    LOGERROR,
-                    "Could not replace the cache file '%s' by '%s'.",
-                    cacheFileName,
-                    tmpCacheName
-                );
-            }
+        if (SW_Domain->rank == ROOT_PROC) {
+            SW_NC_commit_tmp(tmpCacheName, cacheFileName, main_LogInfo);
         }
         checkJumpToLabel(main_LogInfo->stopRun, removeTmp);
     }

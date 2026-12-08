@@ -2562,6 +2562,99 @@ void SW_NC_create_template(
 }
 
 /**
+@brief Name of the temporary file that holds a netCDF file while it is
+created or rewritten
+
+A file is created (or rewritten) under the temporary name and receives its
+final name only when it is complete (see `SW_NC_commit_tmp()`): a kill
+(e.g., SIGKILL), a crash, or a full disk while the file is written leaves at
+most the temporary file, which the next attempt overwrites, but never an
+incomplete file under the final name.
+
+@param[in] fileName Final name of the netCDF file
+@param[out] LogInfo Holds information on warnings and errors
+
+@return Newly allocated "<fileName>.tmp" (see `SW_NC_TMP_SUFFIX`), which the
+caller frees; NULL after an error.
+*/
+char *SW_NC_tmp_name(const char *fileName, LOG_INFO *LogInfo) {
+    size_t tmpNameSize = strlen(fileName) + strlen(SW_NC_TMP_SUFFIX) + 1;
+
+    char *tmpName = (char *) Mem_Malloc(tmpNameSize, "SW_NC_tmp_name", LogInfo);
+    if (LogInfo->stopRun) {
+        return NULL; // Exit function prematurely due to error
+    }
+
+    (void) snprintf(tmpName, tmpNameSize, "%s%s", fileName, SW_NC_TMP_SUFFIX);
+
+    return tmpName;
+}
+
+/**
+@brief Close a netCDF file that was created or written and report a failure
+
+Closing writes the remaining buffered data; a failure (e.g., a full disk)
+means that the file is incomplete and must not be used.
+
+@param[in,out] fileID Identifier of the open netCDF file; nothing is done if
+    it is negative; returned as -1
+@param[in] fileName Name of the netCDF file (for the error message)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_NC_close_new_file(
+    int *fileID, const char *fileName, LOG_INFO *LogInfo
+) {
+    if (*fileID < 0) {
+        return;
+    }
+
+    if (nc_close(*fileID) != NC_NOERR && !LogInfo->stopRun) {
+        LogError(
+            LogInfo, LOGERROR, "Could not complete writing '%s'.", fileName
+        );
+    }
+
+    *fileID = -1;
+}
+
+/**
+@brief Give a completed temporary file its final name, or remove it after
+an error
+
+Without an error, `rename()` replaces `fileName` by `tmpName` (atomic on
+POSIX file systems if both are on the same file system, which they are
+because they share the directory). After an error (`LogInfo->stopRun`), the
+temporary file is removed and `fileName` is left unchanged (or missing).
+
+The temporary file must be closed by all processes.
+
+@param[in] tmpName Name of the temporary file (see `SW_NC_tmp_name()`);
+    nothing is done if NULL
+@param[in] fileName Final name of the file
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_NC_commit_tmp(
+    const char *tmpName, const char *fileName, LOG_INFO *LogInfo
+) {
+    if (isnull(tmpName)) {
+        return;
+    }
+
+    if (!LogInfo->stopRun && rename(tmpName, fileName) != 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not rename the completed file '%s' to '%s'.",
+            tmpName,
+            fileName
+        );
+    }
+
+    // Fails (ignored) after a successful rename: nothing to remove
+    (void) remove(tmpName);
+}
+
+/**
 @brief Create a variable within a netCDF file
 
 @param[out] varID Variable ID within the netCDF

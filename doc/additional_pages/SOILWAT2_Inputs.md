@@ -644,6 +644,9 @@ Changes to the spatial coordinates of an input file are not detected.
 The two variables `"domain"` and `"progress"` of the `"inDomain"` input group
 are always required. The provided information must match corresponding inputs
 from "desc_nc.in" (\ref desc_nc).
+SOILWAT2 creates the progress file (from the domain file as template) or, if
+the progress file exists without the variable (e.g., the progress variable is
+located in the domain file), adds the progress variable.
 
 \includedoc doc/additional_pages/Description__SW2_netCDF_input_variables.md
 

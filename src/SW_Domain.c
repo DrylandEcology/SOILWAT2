@@ -761,7 +761,8 @@ Bool SW_DOM_CheckProgress(
 }
 
 /**
-@brief Create an empty progress netCDF
+@brief Create the progress netCDF or add the progress variable if it is
+missing (see `SW_NCIN_create_progress()`)
 
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
     temporal/spatial information for a set of simulation runs
