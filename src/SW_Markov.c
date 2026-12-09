@@ -2292,11 +2292,11 @@ void SW_MKV_est_weath_gen_coeff(
                     coeffInfo[site].nWetDays[doy],
                     coeffInfo[site].doyPPTSqr[doy]
                 );
+            }
 
-                if (!removeMissing && coeffInfo[site].pptMissing[doy]) {
-                    coeffInfo[site].doyPPTAvg[doy] = SW_MISSING;
-                    coeffInfo[site].doyPPTSqr[doy] = SW_MISSING;
-                }
+            if (!removeMissing && coeffInfo[site].pptMissing[doy]) {
+                coeffInfo[site].doyPPTAvg[doy] = SW_MISSING;
+                coeffInfo[site].doyPPTSqr[doy] = SW_MISSING;
             }
 
             SW_Runs[site].MarkovIn.avg_ppt[doy] =
