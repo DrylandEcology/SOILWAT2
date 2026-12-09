@@ -333,6 +333,9 @@ set_std++_tests := -std=c++17
 # Diagnostic warning/error messages
 warning_flags := -Wall -Wextra
 
+# Track header dependencies: write `.d` files next to objects (see `-include`)
+dep_flags := -MMD -MP
+
 # Instrumentation options for debugging and testing
 instr_flags := -fstack-protector-strong
 
@@ -492,21 +495,21 @@ $(lib_gmock) : | $(dir_build_test)
 
 #--- Compile source files for library and executable
 $(dir_build_sw2)/%.o: $(dir_src)/%.c | $(dir_build_sw2)
-		$(CC) $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std) -c $< -o $@
+		$(CC) $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std) $(dep_flags) -c $< -o $@
 
 $(dir_build_sw2)/%.o: $(dir_pcg)/%.c | $(dir_build_sw2)
-		$(CC) $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std) -c $< -o $@
+		$(CC) $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std) $(dep_flags) -c $< -o $@
 
 
 #--- Compile source files for unit tests
 $(dir_build_test)/%.o: $(dir_src)/%.c | $(dir_build_test)
-		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -c $< -o $@
+		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) $(dep_flags) -c $< -o $@
 
 $(dir_build_test)/%.o: $(dir_pcg)/%.c | $(dir_build_test)
-		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -c $< -o $@
+		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) $(dep_flags) -c $< -o $@
 
 $(dir_build_test)/%.o: $(dir_test)/%.cc | $(dir_build_test)
-		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -isystem ${dir_gmock}/include -isystem ${dir_gtest}/include -pthread -c $< -o $@
+		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -isystem ${dir_gmock}/include -isystem ${dir_gtest}/include -pthread $(dep_flags) -c $< -o $@
 
 
 #--- Create directories
@@ -515,7 +518,9 @@ $(dir_bin) $(dir_build_sw2) $(dir_build_test):
 
 
 #--- Include "makefiles" created by the CPPFLAG options `-MMD -MP`
-#-include $(objects_bin:.o=.d) $(objects_lib:.o=.d) $(objects_lib_pcg:.o=.d)
+deps := $(objects_lib:.o=.d) $(objects_bin:.o=.d) $(objects_lib_pcg:.o=.d) \
+        $(objects_lib_test:.o=.d) $(objects_test:.o=.d) $(objects_test_pcg:.o=.d)
+-include $(deps)
 
 
 
