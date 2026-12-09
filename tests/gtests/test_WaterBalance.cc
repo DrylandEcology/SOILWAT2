@@ -1,9 +1,10 @@
-#include "include/generic.h"             // for swTRUE, swFALSE
+#include "include/generic.h"             // for swTRUE, swFALSE, missing
 #include "include/myMemory.h"            // for Str_Dup
 #include "include/SW_Control.h"          // for SW_CTL_main, SW_CTL_run_spinup
 #include "include/SW_datastructs.h"      // for N_WBCHECKS
 #include "include/SW_Defines.h"          // for SHORT_WR, REL_HUMID_MAX
 #include "include/SW_Files.h"            // for eSWRCp
+#include "include/SW_Flow_lib_PET.h"     // for solar_radiation
 #include "include/SW_Main_lib.h"         // for sw_fail_on_error
 #include "include/SW_Markov.h"           // for SW_MKV_setup
 #include "include/SW_Site.h"             // for SW_SIT_init_run, SW_SWRC_read
@@ -14,6 +15,7 @@
 #include "include/Times.h"               // for Time_get_lastdoy_y
 #include "tests/gtests/sw_testhelpers.h" // for WaterBalanceFixtureTest
 #include "gtest/gtest.h"                 // for Message, EXPECT_EQ, TEST_F
+#include <math.h>                        // for fabs
 #include <stdio.h>                       // for snprintf
 #include <stdlib.h>                      // for free
 
@@ -1154,6 +1156,184 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymet) {
             << "Water balance error in test " << i << ": "
             << SW_Run.SoilWatSim.wbErrorNames[i];
     }
+
+    SW_VPD_deconstruct(&SW_Run.VegProdSim);
+}
+
+TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymetMonthlyCloudCover) {
+    // Daily shortwave radiation (Daymet: available on every day) overrides
+    // mean monthly cloud cover: cloud cover is derived from radiation
+    int i;
+
+    TimeInt n_years;
+    TimeInt lastDoy;
+    double cloudCoverInterpolated;
+    double cloudCoverDerived = SW_MISSING;
+    double H_oh;
+    double H_ot;
+    double H_gh;
+    double H_gt;
+
+    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
+
+    // Point to Daymet weather data
+    (void) snprintf(
+        SW_Run.WeatherIn->name_prefix,
+        sizeof SW_Run.WeatherIn->name_prefix,
+        "%s",
+        "Input/data_weather_daymet/weath"
+    );
+
+    // Adjust simulation years: we have 2 years of Daymet inputs
+    SW_Run.ModelIn->startyr = 1980;
+    SW_Run.ModelIn->endyr = 1981;
+    n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
+
+    SW_VPD_init_run_mem(
+        SW_Run.VegProdIn->veg_method,
+        SW_Run.SiteIn->methodMaxDepthSoilTemperature,
+        n_years,
+        SW_Run.ModelIn->SW_SpinUp.duration,
+        &SW_Run.VegProdSim,
+        &LogInfo
+    );
+
+    // Describe daily Daymet inputs with mean monthly cloud cover
+    SW_Run.WeatherIn->use_cloudCoverMonthly = swTRUE;
+    SW_Run.WeatherIn->use_windSpeedMonthly = swTRUE;
+    SW_Run.WeatherIn->use_humidityMonthly = swFALSE;
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swFALSE;
+
+    for (i = 0; i < MAX_INPUT_COLUMNS; i++) {
+        SW_Run.WeatherIn->dailyInputIndices[i] = 0;
+        SW_Run.WeatherIn->dailyInputFlags[i] = swFALSE;
+    }
+
+    SW_Run.WeatherIn->dailyInputIndices[TEMP_MAX] = 0;
+    SW_Run.WeatherIn->dailyInputIndices[TEMP_MIN] = 1;
+    SW_Run.WeatherIn->dailyInputIndices[PPT] = 2;
+    SW_Run.WeatherIn->dailyInputIndices[ACTUAL_VP] = 3;
+    SW_Run.WeatherIn->dailyInputIndices[SHORT_WR] = 4;
+
+    SW_Run.WeatherIn->dailyInputFlags[TEMP_MAX] = swTRUE;
+    SW_Run.WeatherIn->dailyInputFlags[TEMP_MIN] = swTRUE;
+    SW_Run.WeatherIn->dailyInputFlags[PPT] = swTRUE;
+    SW_Run.WeatherIn->dailyInputFlags[ACTUAL_VP] = swTRUE;
+    SW_Run.WeatherIn->dailyInputFlags[SHORT_WR] = swTRUE;
+
+    SW_Run.WeatherIn->n_input_forcings = 5;
+    // Daymet rsds is flux density over daylight period
+    SW_Run.WeatherIn->desc_rsds = 2;
+
+    // Request weather input fixes
+    SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS] = swTRUE;
+
+    // Combination of inputs produces a warning
+    SW_WTH_check_cloudCover_shortWaveRad(SW_Run.WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+    sw_init_logs(NULL, &LogInfo);
+
+    // Prepare weather data
+    SW_WTH_read(
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.weathRunAllHist,
+        &SW_Run.RunIn.SkyRunIn,
+        SW_Run.ModelIn,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        swTRUE,
+        SW_Domain.SW_ConstInfo.ModelSim.cum_monthdays,
+        SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
+        &LogInfo
+    );
+    sw_fail_on_error(
+        ROOT_PROC, &LogInfo
+    ); // exit test program if unexpected error
+
+    SW_WTH_finalize_yearly_weather(
+        &SW_Run.MarkovIn,
+        SW_Run.WeatherIn,
+        SW_Run.RunIn.weathRunAllHist,
+        &SW_Run.WeatherSim,
+        SW_Domain.SW_ConstInfo.ModelSim.cum_monthdays,
+        SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
+        SW_Run.ModelIn->startyr,
+        n_years,
+        template_SW_Domain.startstart,
+        SW_Domain.endend,
+        SW_Domain.startyr,
+        SW_Domain.endyr,
+        SW_Run.WeatherSim.trivialScaling,
+        &LogInfo
+    );
+    sw_fail_on_error(
+        ROOT_PROC, &LogInfo
+    ); // exit test program if unexpected error
+
+#if defined(SWNETCDF)
+    // nc mode: the daily simulation takes the weather of each year from the
+    // template (not from `SW_Run`)
+    for (i = 0; i < (int) n_years; i++) {
+        SW_Run_Template.RunIn.weathRunAllHist[i] =
+            SW_Run.RunIn.weathRunAllHist[i];
+    }
+#endif
+
+    // Daily weather holds interpolated mean monthly cloud cover
+    lastDoy = Time_get_lastdoy_y(SW_Run.ModelIn->endyr);
+    cloudCoverInterpolated =
+        SW_Run.RunIn.weathRunAllHist[n_years - 1].cloudcov_daily[lastDoy - 1];
+    ASSERT_FALSE(missing(cloudCoverInterpolated));
+    ASSERT_FALSE(missing(
+        SW_Run.RunIn.weathRunAllHist[n_years - 1].shortWaveRad[lastDoy - 1]
+    ));
+
+    SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
+    // Run the simulation
+    SW_CTL_run_single_site(
+        SW_Run.ModelIn->startyr,
+        SW_Run.ModelIn->endyr,
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        &LogInfo
+    );
+    sw_fail_on_error(
+        ROOT_PROC, &LogInfo
+    ); // exit test program if unexpected error
+
+    // Collect and output from daily checks
+    for (i = 0; i < N_WBCHECKS; i++) {
+        EXPECT_EQ(0, SW_Run.SoilWatSim.wbError[i])
+            << "Water balance error in test " << i << ": "
+            << SW_Run.SoilWatSim.wbErrorNames[i];
+    }
+
+    // Cloud cover of the last simulated day (used by petfunc()) is derived
+    // from shortwave radiation, not interpolated from mean monthly values
+    H_gt = solar_radiation(
+        &SW_Run.AtmDemSim,
+        lastDoy,
+        SW_Run.RunIn.ModelRunIn.latitude,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        SW_Run.RunIn.ModelRunIn.slope,
+        SW_Run.RunIn.ModelRunIn.aspect,
+        SW_Run.SoilWatSim.surfaceAlbedo,
+        &cloudCoverDerived,
+        SW_Run.WeatherSim.actualVaporPressure,
+        SW_Run.WeatherSim.shortWaveRad,
+        SW_Run.WeatherIn->desc_rsds,
+        SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS],
+        &H_oh,
+        &H_ot,
+        &H_gh,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    EXPECT_NEAR(H_gt, SW_Run.SoilWatSim.H_gt, tol9);
+    ASSERT_FALSE(missing(cloudCoverDerived));
+    EXPECT_NEAR(SW_Run.WeatherSim.cloudCover, cloudCoverDerived, tol9);
+    EXPECT_GT(fabs(cloudCoverDerived - cloudCoverInterpolated), tol3);
 
     SW_VPD_deconstruct(&SW_Run.VegProdSim);
 }

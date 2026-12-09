@@ -3274,7 +3274,7 @@ void SW_WTH_setup(
     // nc-based runs: checked after daily input flags are finalized,
     // see SW_NCIN_precalc_lookups()
     if (!LogInfo->stopRun) {
-        SW_WTH_check_cloudCover_shortWaveRadMonthly(SW_WeatherIn, LogInfo);
+        SW_WTH_check_cloudCover_shortWaveRad(SW_WeatherIn, LogInfo);
     }
 #endif
 
@@ -3450,13 +3450,19 @@ void check_and_update_dailyInputFlags(
 }
 
 /**
-@brief Warn if cloud cover inputs are used together with mean monthly
-shortwave radiation
+@brief Warn about combinations of cloud cover and shortwave radiation inputs
 
-Shortwave radiation is then based on mean monthly shortwave radiation
-whereas net longwave radiation (of potential evapotranspiration) is based on
-cloud cover inputs (mean monthly or daily); the two inputs may be
-inconsistent. Without cloud cover inputs, cloud cover is estimated from
+Two combinations produce a warning:
+    - Mean monthly shortwave radiation with cloud cover inputs
+      (mean monthly or daily): shortwave radiation is then based on
+      mean monthly shortwave radiation whereas net longwave radiation
+      (of potential evapotranspiration) is based on cloud cover inputs;
+      the two inputs may be inconsistent.
+    - Daily shortwave radiation with mean monthly cloud cover:
+      mean monthly cloud cover is ignored on days with shortwave radiation,
+      see SW_WTH_cloudCover_with_dailyRSDS().
+
+Without cloud cover inputs, cloud cover is estimated from
 shortwave radiation, see solar_radiation().
 
 @param[in] SW_WeatherIn Struct of type SW_WEATHER_INPUTS holding
@@ -3464,7 +3470,7 @@ shortwave radiation, see solar_radiation().
     see check_and_update_dailyInputFlags())
 @param[out] LogInfo Holds information on warnings and errors
 */
-void SW_WTH_check_cloudCover_shortWaveRadMonthly(
+void SW_WTH_check_cloudCover_shortWaveRad(
     const SW_WEATHER_INPUTS *SW_WeatherIn, LOG_INFO *LogInfo
 ) {
     if (SW_WeatherIn->use_shortWaveRadMonthly &&
@@ -3479,7 +3485,52 @@ void SW_WTH_check_cloudCover_shortWaveRadMonthly(
             "inputs to estimate cloud cover from shortwave radiation.",
             SW_WeatherIn->use_cloudCoverMonthly ? "mean monthly" : "daily"
         );
+
+    } else if (SW_WeatherIn->use_cloudCoverMonthly &&
+               SW_WeatherIn->dailyInputFlags[SHORT_WR]) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Daily shortwave radiation is used with mean monthly cloud cover: "
+            "mean monthly cloud cover is ignored on days with shortwave "
+            "radiation; cloud cover is estimated from shortwave radiation "
+            "on those days."
+        );
     }
+}
+
+/**
+@brief Cloud cover of a day for radiation and potential evapotranspiration
+
+Daily shortwave radiation overrides mean monthly cloud cover:
+if mean monthly cloud cover is used and daily shortwave radiation
+is available, then cloud cover is set to missing and,
+thus, estimated from shortwave radiation by solar_radiation();
+shortwave radiation and net longwave radiation (of potential
+evapotranspiration, see petfunc()) are then based on the same cloudiness.
+Interpolated mean monthly cloud cover has no day-to-day variation, whereas
+daily shortwave radiation reflects the cloudiness of that day
+(the cloudiness function of net longwave radiation of
+ASCE-EWRI 2005 @cite ASCE2005 is also derived from measured
+shortwave radiation).
+
+Days without shortwave radiation keep cloud cover
+(interpolated from mean monthly values).
+Daily cloud cover inputs are not affected.
+
+@param[in] cloudCover Cloud cover of the day, i.e., daily input or
+    interpolated from mean monthly values, or #SW_MISSING [%]
+@param[in] rsds Daily downward surface shortwave radiation input of the day
+    or #SW_MISSING (see `desc_rsds` for units)
+@param[in] use_cloudCoverMonthly Flag indicating that mean monthly
+    cloud cover is used
+
+@return Cloud cover of the day [%] or #SW_MISSING
+*/
+double SW_WTH_cloudCover_with_dailyRSDS(
+    double cloudCover, double rsds, Bool use_cloudCoverMonthly
+) {
+    return (use_cloudCoverMonthly && !missing(rsds)) ? SW_MISSING : cloudCover;
 }
 
 /**

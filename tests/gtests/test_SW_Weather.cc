@@ -2119,26 +2119,74 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiationCloudCoverWarning) {
     WeatherIn->use_shortWaveRadMonthly = swFALSE;
     WeatherIn->use_cloudCoverMonthly = swTRUE;
     sw_init_logs(NULL, &LogInfo);
-    SW_WTH_check_cloudCover_shortWaveRadMonthly(WeatherIn, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
     EXPECT_EQ(LogInfo.numWarnings, 0);
 
     WeatherIn->use_shortWaveRadMonthly = swTRUE;
     WeatherIn->use_cloudCoverMonthly = swFALSE;
     sw_init_logs(NULL, &LogInfo);
-    SW_WTH_check_cloudCover_shortWaveRadMonthly(WeatherIn, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
     EXPECT_EQ(LogInfo.numWarnings, 0);
 
     WeatherIn->use_cloudCoverMonthly = swTRUE;
     sw_init_logs(NULL, &LogInfo);
-    SW_WTH_check_cloudCover_shortWaveRadMonthly(WeatherIn, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
     EXPECT_EQ(LogInfo.numWarnings, 1);
 
     WeatherIn->use_cloudCoverMonthly = swFALSE;
     WeatherIn->dailyInputFlags[CLOUD_COV] = swTRUE;
     sw_init_logs(NULL, &LogInfo);
-    SW_WTH_check_cloudCover_shortWaveRadMonthly(WeatherIn, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
     EXPECT_EQ(LogInfo.numWarnings, 1);
     sw_fail_on_error(ROOT_PROC, &LogInfo);
+}
+
+TEST_F(WeatherFixtureTest, WeatherDailyShortwaveRadiationCloudCoverWarning) {
+    // Daily shortwave radiation together with mean monthly cloud cover
+    // produces a warning; daily shortwave radiation with daily cloud cover
+    // does not
+    int k;
+    SW_WEATHER_INPUTS *WeatherIn = SW_Run.WeatherIn;
+
+    WeatherIn->use_shortWaveRadMonthly = swFALSE;
+    WeatherIn->use_cloudCoverMonthly = swFALSE;
+    for (k = 0; k < MAX_INPUT_COLUMNS; k++) {
+        WeatherIn->dailyInputFlags[k] = swFALSE;
+    }
+    WeatherIn->dailyInputFlags[SHORT_WR] = swTRUE;
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    WeatherIn->dailyInputFlags[CLOUD_COV] = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    WeatherIn->dailyInputFlags[CLOUD_COV] = swFALSE;
+    WeatherIn->use_cloudCoverMonthly = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+    EXPECT_THAT(LogInfo.warningMsgs[0], HasSubstr("ignored on days"));
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+}
+
+TEST(WeatherTest, WeatherCloudCoverWithDailyShortwaveRadiation) {
+    // Daily shortwave radiation overrides mean monthly cloud cover
+    EXPECT_TRUE(missing(SW_WTH_cloudCover_with_dailyRSDS(40., 200., swTRUE)));
+
+    // Days without shortwave radiation keep mean monthly cloud cover
+    EXPECT_DOUBLE_EQ(
+        SW_WTH_cloudCover_with_dailyRSDS(40., SW_MISSING, swTRUE), 40.
+    );
+
+    // Daily cloud cover inputs are not affected
+    EXPECT_DOUBLE_EQ(SW_WTH_cloudCover_with_dailyRSDS(40., 200., swFALSE), 40.);
+    EXPECT_TRUE(
+        missing(SW_WTH_cloudCover_with_dailyRSDS(SW_MISSING, 200., swFALSE))
+    );
 }
 
 TEST_F(WeatherFixtureTest, WeatherInputHumidityPrecedence) {

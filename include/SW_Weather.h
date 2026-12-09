@@ -100,8 +100,12 @@ void check_and_update_dailyInputFlags(
     LOG_INFO *LogInfo
 );
 
-void SW_WTH_check_cloudCover_shortWaveRadMonthly(
+void SW_WTH_check_cloudCover_shortWaveRad(
     const SW_WEATHER_INPUTS *SW_WeatherIn, LOG_INFO *LogInfo
+);
+
+double SW_WTH_cloudCover_with_dailyRSDS(
+    double cloudCover, double rsds, Bool use_cloudCoverMonthly
 );
 
 void averageClimateAcrossYears(

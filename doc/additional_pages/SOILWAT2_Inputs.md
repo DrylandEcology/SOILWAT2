@@ -353,6 +353,14 @@ parameters) apply to all modes.
   * Mean monthly downward surface shortwave radiation is used if the
     corresponding monthly flag in \ref weathsetupin is activated
     (see \ref monthly_rsds); it overrides daily shortwave radiation inputs.
+  * Daily shortwave radiation overrides mean monthly cloud cover:
+    on days with shortwave radiation, cloud cover is estimated from
+    radiation (as without cloud cover inputs), so that shortwave and
+    net longwave radiation (of potential evapotranspiration) are based on
+    the same cloudiness; days without shortwave radiation use
+    mean monthly cloud cover; a warning is issued.
+    Daily cloud cover inputs are used together with daily shortwave
+    radiation (for net longwave and shortwave radiation, respectively).
   * Every simulated day requires values of air temperature, precipitation,
     wind speed, actual vapor pressure (from any humidity input), and
     cloud cover or shortwave radiation (daily or mean monthly).

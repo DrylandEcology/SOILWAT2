@@ -12235,7 +12235,7 @@ checkForFail:
 
     // Daily input flags are final (txt-based or nc-based weather inputs)
     if (SW_Domain->rank == ROOT_PROC) {
-        SW_WTH_check_cloudCover_shortWaveRadMonthly(SW_WeatherIn, LogInfo);
+        SW_WTH_check_cloudCover_shortWaveRad(SW_WeatherIn, LogInfo);
     }
 
     get_invar_information(SW_netCDFIn, &SW_Domain->SW_PathInputs, LogInfo);

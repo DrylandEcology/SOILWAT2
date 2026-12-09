@@ -212,6 +212,7 @@
 #include "include/SW_SoilWater.h"    // for SW_SWC_snowloss, SW_SnowDepth
 #include "include/SW_Times.h"        // for Today, Yesterday
 #include "include/SW_VegProd.h"      // for WUE_INDEX
+#include "include/SW_Weather.h"      // for SW_WTH_cloudCover_with_dailyRSDS
 
 #ifdef SWDEBUG
 #include "include/filefuncs.h" // for LogError
@@ -375,6 +376,13 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
     } else {
         rsds = sw->WeatherSim.shortWaveRad;
         desc_rsds = sw->WeatherIn->desc_rsds;
+
+        /* Daily shortwave radiation overrides mean monthly cloud cover */
+        sw->WeatherSim.cloudCover = SW_WTH_cloudCover_with_dailyRSDS(
+            sw->WeatherSim.cloudCover,
+            rsds,
+            sw->WeatherIn->use_cloudCoverMonthly
+        );
     }
 
     sw->SoilWatSim.surfaceAlbedo =
