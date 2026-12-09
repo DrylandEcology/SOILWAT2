@@ -1419,52 +1419,26 @@ void SW_MKV_construct(size_t rng_seed, SW_MARKOV_INPUTS *SW_MarkovIn) {
 @param[out] LogInfo Holds information on warnings and errors
 */
 void allocateMKV(SW_MARKOV_INPUTS *SW_MarkovIn, LOG_INFO *LogInfo) {
-    size_t s = sizeof(double);
+    double **markovArrays[] = {
+        &SW_MarkovIn->wetprob,
+        &SW_MarkovIn->dryprob,
+        &SW_MarkovIn->avg_ppt,
+        &SW_MarkovIn->std_ppt,
+        &SW_MarkovIn->cfxw,
+        &SW_MarkovIn->cfxd,
+        &SW_MarkovIn->cfnw,
+        &SW_MarkovIn->cfnd
+    };
+    size_t nArrays = sizeof(markovArrays) / sizeof(markovArrays[0]);
 
-    SW_MarkovIn->wetprob =
-        (double *) Mem_Calloc(MAX_DAYS, s, "allocateMKV", LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
+    for (size_t arr = 0; arr < nArrays; arr++) {
+        *markovArrays[arr] = (double *) Mem_Calloc(
+            MAX_DAYS, sizeof(double), "allocateMKV", LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
     }
-
-    SW_MarkovIn->dryprob =
-        (double *) Mem_Calloc(MAX_DAYS, s, "allocateMKV", LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
-    }
-
-    SW_MarkovIn->avg_ppt =
-        (double *) Mem_Calloc(MAX_DAYS, s, "allocateMKV", LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
-    }
-
-    SW_MarkovIn->std_ppt =
-        (double *) Mem_Calloc(MAX_DAYS, s, "allocateMKV", LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
-    }
-
-    SW_MarkovIn->cfxw =
-        (double *) Mem_Calloc(MAX_DAYS, s, "allocateMKV", LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
-    }
-
-    SW_MarkovIn->cfxd =
-        (double *) Mem_Calloc(MAX_DAYS, s, "allocateMKV", LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
-    }
-
-    SW_MarkovIn->cfnw =
-        (double *) Mem_Calloc(MAX_DAYS, s, "allocateMKV", LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
-    }
-
-    SW_MarkovIn->cfnd =
-        (double *) Mem_Calloc(MAX_DAYS, s, "allocateMKV", LogInfo);
 }
 
 /**
@@ -1474,45 +1448,23 @@ void allocateMKV(SW_MARKOV_INPUTS *SW_MarkovIn, LOG_INFO *LogInfo) {
     related to temperature and weather generator
 */
 void deallocateMKV(SW_MARKOV_INPUTS *SW_MarkovIn) {
+    double **markovArrays[] = {
+        &SW_MarkovIn->wetprob,
+        &SW_MarkovIn->dryprob,
+        &SW_MarkovIn->avg_ppt,
+        &SW_MarkovIn->std_ppt,
+        &SW_MarkovIn->cfxw,
+        &SW_MarkovIn->cfxd,
+        &SW_MarkovIn->cfnw,
+        &SW_MarkovIn->cfnd
+    };
+    size_t nArrays = sizeof(markovArrays) / sizeof(markovArrays[0]);
 
-    if (!isnull(SW_MarkovIn->wetprob)) {
-        free(SW_MarkovIn->wetprob);
-        SW_MarkovIn->wetprob = NULL;
-    }
-
-    if (!isnull(SW_MarkovIn->dryprob)) {
-        free(SW_MarkovIn->dryprob);
-        SW_MarkovIn->dryprob = NULL;
-    }
-
-    if (!isnull(SW_MarkovIn->avg_ppt)) {
-        free(SW_MarkovIn->avg_ppt);
-        SW_MarkovIn->avg_ppt = NULL;
-    }
-
-    if (!isnull(SW_MarkovIn->std_ppt)) {
-        free(SW_MarkovIn->std_ppt);
-        SW_MarkovIn->std_ppt = NULL;
-    }
-
-    if (!isnull(SW_MarkovIn->cfxw)) {
-        free(SW_MarkovIn->cfxw);
-        SW_MarkovIn->cfxw = NULL;
-    }
-
-    if (!isnull(SW_MarkovIn->cfxd)) {
-        free(SW_MarkovIn->cfxd);
-        SW_MarkovIn->cfxd = NULL;
-    }
-
-    if (!isnull(SW_MarkovIn->cfnw)) {
-        free(SW_MarkovIn->cfnw);
-        SW_MarkovIn->cfnw = NULL;
-    }
-
-    if (!isnull(SW_MarkovIn->cfnd)) {
-        free(SW_MarkovIn->cfnd);
-        SW_MarkovIn->cfnd = NULL;
+    for (size_t arr = 0; arr < nArrays; arr++) {
+        if (!isnull(*markovArrays[arr])) {
+            free(*markovArrays[arr]);
+            *markovArrays[arr] = NULL;
+        }
     }
 }
 
