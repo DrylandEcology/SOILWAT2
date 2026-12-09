@@ -1263,6 +1263,7 @@ typedef struct {
         estWeathGenCoeff; /**< Estimate the weather generator coefficients
                                from available weather, instead of from
                                using values from mkv_prob.in and mkv_covar.in */
+    char imputeType[MAX_FILENAMESIZE];
 } SW_WEATHER_INPUTS;
 
 /* =================================================== */
@@ -1820,6 +1821,12 @@ typedef struct {
     IntU *nValidYearTMaxVar;
     IntU *nValidYearTMinVar;
 } SW_WGEN_COEFF_INFO;
+
+typedef struct {
+    double *values;
+    IntU length;
+    Bool isDaily;
+} SW_MARKOV_IMPUTE_SERIES;
 
 /* =================================================== */
 /*            SOILWAT2 netCDF structs/enums            */

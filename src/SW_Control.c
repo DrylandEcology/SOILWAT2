@@ -189,6 +189,7 @@ static void init_all_runs(
     LOG_INFO *main_LogInfo
 ) {
     const Bool propMissing = swFALSE;
+    const IntU imputeSpan = 5;
     char *typeCFTemp = "all";
 
     size_t site;
@@ -277,6 +278,8 @@ static void init_all_runs(
             nActiveSites,
             SW2_WET_LIMIT_CM,
             typeCFTemp,
+            SW_Domain->SW_ConstInfo.WeatherIn.imputeType,
+            imputeSpan,
             propMissing,
             siteLogs,
             main_LogInfo

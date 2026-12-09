@@ -63,6 +63,8 @@ void SW_MKV_est_weath_gen_coeff(
     size_t nActiveSites,
     double wetLimitCM,
     char *typeCFTemp,
+    char *imputeType,
+    IntU imputeSpan,
     Bool propMissing,
     LOG_INFO *siteLogs,
     LOG_INFO *mainLogInfo

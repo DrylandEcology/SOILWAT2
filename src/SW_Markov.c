@@ -1125,14 +1125,243 @@ static void calc_markov_covar_info(
 }
 
 /**
-@brief Check that the information calculated between
-`get_markov_covar_info()` & `calc_markov_covar_info()` is valid
+@brief Impute missing values in a circular series using neighboring means.
 
+For each missing value, averages the values at equal distances before and
+after it, wrapping around the series boundaries. A value is imputed only when
+all required neighbors are present. Existing non-missing values are unchanged.
+No values are imputed when the span is zero or is at least the series length.
+
+@param[in] inputSize Number of values in the series
+@param[in] imputeSpan Number of neighboring values on each side to use
+@param[in,out] valSet Series to scan and update in place
 */
-// static void check_valid_markov_covar_impute() {
-//    // Check for any missing coefficients
-//    // TODO: Look into the imputing
-// }
+static void impute_values_mean(
+    IntU inputSize, IntU imputeSpan, double valSet[]
+) {
+    if (inputSize == 0 || imputeSpan == 0 || imputeSpan >= inputSize) {
+        return;
+    }
+
+    const IntU nImputeVals = 2 * imputeSpan;
+
+    double imputeSum;
+    double behindVal;
+    double forwardVal;
+
+    IntU behindIndex;
+    IntU forwardIndex;
+
+    Bool canImpute;
+
+    for (IntU val = 0; val < inputSize; val++) {
+        if (!missing(valSet[val])) {
+            continue;
+        }
+
+        imputeSum = 0.;
+        canImpute = swTRUE;
+
+        for (IntU span = 1; span <= imputeSpan && !canImpute; span++) {
+            // Wrap around if the behind/forward index is less than
+            // index 0 and/or greater than inputSize - 1
+            behindIndex = (val + inputSize - span) % inputSize;
+            forwardIndex = (val + span) % inputSize;
+
+            behindVal = valSet[behindIndex];
+            forwardVal = valSet[forwardIndex];
+
+            canImpute = (Bool) !(missing(behindVal) || missing(forwardVal));
+
+            imputeSum += (behindVal + forwardVal);
+        }
+
+        if (canImpute) {
+            valSet[val] = imputeSum / nImputeVals;
+        }
+    }
+}
+
+/**
+@brief Count missing values in a series and optionally impute them.
+
+@param[in] inputSize Number of values in the series
+@param[in] imputeSpan Number of neighboring values on each side to use
+@param[in,out] valSet Series to scan and optionally update in place
+@param[in] imputeValues Whether to impute missing values
+
+@return Number of missing values found before imputation
+*/
+static IntU count_and_impute_values_mean(
+    IntU inputSize, IntU imputeSpan, double valSet[], Bool imputeValues
+) {
+    IntU nMissingVals = 0;
+
+    for (IntU val = 0; val < inputSize; val++) {
+        nMissingVals += missing(valSet[val]) ? 1 : 0;
+    }
+
+    if (imputeValues && nMissingVals > 0) {
+        impute_values_mean(inputSize, imputeSpan, valSet);
+    }
+
+    return nMissingVals;
+}
+
+/**
+@brief Impute one covariance-matrix cell across all weeks.
+
+Extracts the selected row/column cell from each week's covariance matrix,
+imputes the resulting weekly series when requested, and writes it back
+
+@param[in] imputeSpan Number of neighboring weeks on each side to use
+@param[in,out] v_cov Weekly covariance matrices to scan and update
+@param[in] row Covariance-matrix row (0 or 1)
+@param[in] col Covariance-matrix column (0 or 1)
+@param[in] imputeValues Whether to impute missing values
+
+@return Number of missing values found before imputation
+*/
+static IntU impute_v_cov_values_mean(
+    IntU imputeSpan,
+    double v_cov[MAX_WEEKS][2][2],
+    IntU row,
+    IntU col,
+    Bool imputeValues
+) {
+    double weeklyVals[MAX_WEEKS];
+
+    for (IntU week = 0; week < MAX_WEEKS; week++) {
+        weeklyVals[week] = v_cov[week][row][col];
+    }
+
+    const IntU nMissingVals = count_and_impute_values_mean(
+        MAX_WEEKS, imputeSpan, weeklyVals, imputeValues
+    );
+
+    for (IntU week = 0; week < MAX_WEEKS; week++) {
+        v_cov[week][row][col] = weeklyVals[week];
+    }
+
+    return nMissingVals;
+}
+
+/**
+@brief Impute one weekly-mean series from `u_cov`.
+
+Extracts the selected temperature column across all weeks, imputes the
+resulting series when requested, and writes it back
+
+@param[in] imputeSpan Number of neighboring weeks on each side to use
+@param[in,out] u_cov Weekly maximum/minimum temperature means to scan and update
+@param[in] col Temperature column (0 for maximum, 1 for minimum)
+@param[in] imputeValues Whether to impute missing values
+
+@return Number of missing values found before imputation
+*/
+static IntU impute_u_cov_values_mean(
+    IntU imputeSpan, double u_cov[MAX_WEEKS][2], IntU col, Bool imputeValues
+) {
+    double weeklyVals[MAX_WEEKS];
+
+    for (IntU week = 0; week < MAX_WEEKS; week++) {
+        weeklyVals[week] = u_cov[week][col];
+    }
+
+    const IntU nMissingVals = count_and_impute_values_mean(
+        MAX_WEEKS, imputeSpan, weeklyVals, imputeValues
+    );
+
+    for (IntU week = 0; week < MAX_WEEKS; week++) {
+        u_cov[week][col] = weeklyVals[week];
+    }
+
+    return nMissingVals;
+}
+
+/**
+@brief Check estimated Markov coefficients for missing values.
+
+When `imputeType` is `"mean"`, imputes missing values in daily and weekly
+coefficient series. Otherwise, logs a warning if any estimated values are
+missing. Missing-value totals are counted before imputation.
+
+@param[in] imputeType Imputation method; `"mean"` enables mean imputation
+@param[in] imputeSpan Number of neighboring values on each side to use
+@param[in,out] SW_MarkovIn Markov coefficients to check and optionally update
+@param[in,out] LogInfo Logging state updated if missing values remain without
+    imputation
+*/
+static void check_valid_markov_impute(
+    const char *imputeType,
+    IntU imputeSpan,
+    SW_MARKOV_INPUTS *SW_MarkovIn,
+    LOG_INFO *LogInfo
+) {
+    const Bool imputeTypeMean =
+        (Bool) (Str_CompareI((char *) imputeType, "mean") == 0);
+    const IntU nCovVarsSide = 2;
+
+    const SW_MARKOV_IMPUTE_SERIES series[] = {
+        {SW_MarkovIn->wetprob, MAX_DAYS, swTRUE},
+        {SW_MarkovIn->dryprob, MAX_DAYS, swTRUE},
+        {SW_MarkovIn->avg_ppt, MAX_WEEKS, swFALSE},
+        {SW_MarkovIn->std_ppt, MAX_WEEKS, swFALSE},
+        {SW_MarkovIn->cfxw, MAX_WEEKS, swFALSE},
+        {SW_MarkovIn->cfxd, MAX_WEEKS, swFALSE},
+        {SW_MarkovIn->cfnw, MAX_WEEKS, swFALSE},
+        {SW_MarkovIn->cfnd, MAX_WEEKS, swFALSE}
+    };
+    size_t nArrs = sizeof(series) / sizeof(series[0]);
+    IntU nMissingVals;
+
+    IntU nDaysMissing = 0;
+    IntU nWeeksMissing = 0;
+    IntU nDailyVars = 0;
+    IntU nWeeklyVars = 0;
+
+    for (size_t arr = 0; arr < nArrs; arr++) {
+        nMissingVals = count_and_impute_values_mean(
+            series[arr].length, imputeSpan, series[arr].values, imputeTypeMean
+        );
+
+        if (series[arr].isDaily) {
+            nDailyVars++;
+            nDaysMissing += nMissingVals;
+        } else {
+            nWeeklyVars++;
+            nWeeksMissing += nMissingVals;
+        }
+    }
+
+    for (IntU row = 0; row < nCovVarsSide; row++) {
+        for (IntU col = 0; col < nCovVarsSide; col++) {
+            nWeeksMissing += impute_v_cov_values_mean(
+                imputeSpan, SW_MarkovIn->v_cov, row, col, imputeTypeMean
+            );
+            nWeeklyVars++;
+        }
+
+        nWeeksMissing += impute_u_cov_values_mean(
+            imputeSpan, SW_MarkovIn->u_cov, row, imputeTypeMean
+        );
+        nWeeklyVars++;
+    }
+
+    if (!imputeTypeMean && (nDaysMissing > 0 || nWeeksMissing > 0)) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Weather-generator coefficient imputation is disabled. "
+            "%u days across %u daily variables and %u weeks across %u weekly "
+            "variables have missing values after estimation.",
+            nDaysMissing,
+            nDailyVars,
+            nWeeksMissing,
+            nWeeklyVars
+        );
+    }
+}
 
 /* =================================================== */
 /*             Global Function Definitions             */
@@ -1938,7 +2167,11 @@ Processes precipitation and daily maximum/minimum temperatures for each
 simulation year to estimate wet/dry transition probabilities, precipitation
 statistics, weekly temperature means and covariance, and wet/dry temperature
 correction offsets. Writes estimates to each active site's `MarkovIn`
-structure. In netCDF mode, weather is read one year at a time and the domain's
+structure, then checks the estimates for missing values. When `imputeType` is
+`"mean"`, missing values are imputed from neighboring values in the circular
+daily or weekly series when all required neighbors are present. Other
+`imputeType` values disable imputation and cause a warning if estimates are
+missing. In netCDF mode, weather is read one year at a time and the domain's
 weather-input state may be updated.
 
 @param[in,out] SW_Domain Domain and simulation state used to access weather
@@ -1954,6 +2187,11 @@ weather-input state may be updated.
 @param[in] typeCFTemp Temperature correction selection: `none`, `all`, `wet`,
     or `dry`. (default to "all" in SOILWAT2, rSOILWAT2 will have it's own
     user-provided value)
+@param[in] imputeType Imputation method; `"mean"` enables neighboring-mean
+    imputation, while other values disable imputation.
+@param[in] imputeSpan Number of neighboring values on each side used for mean
+    imputation. No values are imputed when the span is zero or at least the
+    series length.
 @param[in] propMissing Whether missing weather observations propagate to the
     estimated coefficients; if false, missing observations are excluded.
     (swFALSE for SOILWAT2, rSOILWAT2 will have it's own user-provided value)
@@ -1970,6 +2208,8 @@ void SW_MKV_est_weath_gen_coeff(
     size_t nActiveSites,
     double wetLimitCM,
     char *typeCFTemp,
+    char *imputeType,
+    IntU imputeSpan,
     Bool propMissing,
     LOG_INFO *siteLogs,
     LOG_INFO *mainLogInfo
@@ -2109,11 +2349,6 @@ void SW_MKV_est_weath_gen_coeff(
         }
     }
 
-    // Calculate info found in `mkv_prob.in`
-    // Function: `calc_markov_prob_info()`
-
-    // Calculate info found in `mkv_covar.in`
-    // Function: `calc_markov_covar_info()`
     for (site = 0; site < nActiveSites; site++) {
         calc_markov_prob_info(
             n_years,
@@ -2136,15 +2371,13 @@ void SW_MKV_est_weath_gen_coeff(
             SW_Runs[site].MarkovIn.u_cov,
             SW_Runs[site].MarkovIn.v_cov
         );
-    }
 
-    // Check valid estimates/finalize for information found in `mkv_prob.in`
-    for (site = 0; site < nActiveSites; site++) {
         check_valid_markov_prob_info(&SW_Runs[site].MarkovIn, &siteLogs[site]);
-    }
 
-    // Check valid estimates/finalize for information found in `mkv_covar.in`
-    // Function: `check_valid_markov_covar_impute()`
+        check_valid_markov_impute(
+            imputeType, imputeSpan, &SW_Runs[site].MarkovIn, &siteLogs[site]
+        );
+    }
 
 #if defined(SWNETCDF)
     SW_Domain->SW_PathInputs.weathStartFileIndex = prevWeathFileIndex;

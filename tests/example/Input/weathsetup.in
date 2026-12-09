@@ -16,7 +16,7 @@
 			# (seed with 0 to use current time)
 
 0                       # Estimate weather generator coefficients from available weather
-
+none                    # Imputation method to use on missing estimated weather generator coefficients if estimation is enabled (options: none - default, mean)
 
 #--- Flags to fix small problems in weather inputs
 0           # Swap min/max if min > max (air temperature, relative humidity)
