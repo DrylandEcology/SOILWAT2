@@ -255,8 +255,6 @@ static void check_valid_markov_prob_info(
             return;
         }
     }
-
-    // TODO: Implement imputation for missing probabilities if necessary
 }
 
 /**
@@ -2214,10 +2212,7 @@ void SW_MKV_est_weath_gen_coeff(
     handle_SW_WGEN_COEFF_INFO(alloc, nActiveSites, &coeffInfo, mainLogInfo);
     checkReturn(mainLogInfo->stopRun);
 
-    // Loop through all years of the simulation
     for (year = 0; year < n_years; year++) {
-        // If NC-mode
-        // Read current year's weather (read_weather_input)
 #if defined(SWNETCDF)
         SW_NCIN_read_inputs(
             SW_Runs,
@@ -2239,7 +2234,6 @@ void SW_MKV_est_weath_gen_coeff(
         yearIndex = year;
 #endif
 
-        // Loop through each site
         for (site = 0; site < nActiveSites; site++) {
             if (siteLogs[site].stopRun) {
                 continue; // Skip this site due to error
@@ -2247,15 +2241,11 @@ void SW_MKV_est_weath_gen_coeff(
 
             TimeInt week = 0;
 
-            // Calculate the relevant information for this year's weather;
-            // loop through every day of the year
             nDaysInYear = Time_get_lastdoy_y(year + SW_Domain->startyr);
             for (doy = 0; doy < nDaysInYear; doy++) {
                 Bool doyHasFollowWetDay = swFALSE;
                 Bool doyHasFollowDryDay = swFALSE;
 
-                // `mkv_prob.in`
-                // Function: `get_markov_prob_info()`
                 // NOLINTBEGIN(clang-analyzer-core.NullDereference)
                 get_markov_prob_info(
                     SW_Runs[site].RunIn.weathRunAllHist[yearIndex].ppt[doy],
@@ -2279,8 +2269,6 @@ void SW_MKV_est_weath_gen_coeff(
                 }
                 // NOLINTEND(clang-analyzer-core.NullDereference)
 
-                // `mkv_covar.in`
-                // Function: `get_markov_covar_info()`
                 get_markov_covar_info(
                     removeMissing,
                     doy,
@@ -2295,8 +2283,6 @@ void SW_MKV_est_weath_gen_coeff(
             }
         }
     }
-
-    // Calculate final values for `mkv_prob.in` values
 
     for (site = 0; site < nActiveSites; site++) {
         for (doy = 0; doy < MAX_DAYS; doy++) {
