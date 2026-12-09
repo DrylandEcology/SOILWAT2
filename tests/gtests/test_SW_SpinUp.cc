@@ -1,5 +1,6 @@
-#include "include/generic.h"        // for swTRUE
-#include "include/SW_Control.h"     // for SW_CTL_main, SW_CTL_run_spinup
+#include "include/generic.h"    // for swTRUE
+#include "include/rands.h"      // for RandUniIntRange
+#include "include/SW_Control.h" // for SW_CTL_prepare_simulation, SW_CTL_run_spinup
 #include "include/SW_datastructs.h" // for SW_RUN
 #include "include/SW_Defines.h"     // for TimeInt
 #include "include/SW_Domain.h"      // for SW_DOM_check_time
@@ -9,8 +10,11 @@
 #include "include/SW_Weather.h"     // for wgLOCF, SW_WTH_allocateAllWeather
 #include "include/Times.h"          // for Time_get_lastdoy_y
 #include "tests/gtests/sw_testhelpers.h" // for SpinUpFixtureTest
+#include "gmock/gmock.h"                 // for HasSubstr
 #include "gtest/gtest.h"                 // for Test, Message, TestPartResul...
 #include <string.h>                      // for memcpy, strstr
+
+using ::testing::HasSubstr;
 
 #if defined(SW2_SpinupEvaluation)
 #include "include/filefuncs.h"    // for OpenFile, CloseFile
@@ -42,8 +46,6 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeGreaterThanDuration) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_Run.ModelIn->SW_SpinUp.mode = 1;
     SW_Run.ModelIn->SW_SpinUp.scope = 27;
@@ -59,6 +61,11 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeGreaterThanDuration) {
     // Turn on spinup flag
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the spinup
     SW_CTL_run_spinup(
         &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -72,8 +79,7 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeGreaterThanDuration) {
     );
 
     // Run (a short) simulation
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -127,8 +133,6 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeEqualToDuration) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_Run.ModelIn->SW_SpinUp.mode = 1;
     SW_Run.ModelIn->SW_SpinUp.scope = 3;
@@ -144,6 +148,11 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeEqualToDuration) {
     // Turn on spinup flag
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the spinup
     SW_CTL_run_spinup(
         &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -151,8 +160,7 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeEqualToDuration) {
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run (a short) simulation
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -205,8 +213,6 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeLessThanDuration) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_Run.ModelIn->SW_SpinUp.mode = 1;
     SW_Run.ModelIn->SW_SpinUp.scope = 1;
@@ -222,6 +228,11 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeLessThanDuration) {
     // Turn on spinup flag
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the spinup
     SW_CTL_run_spinup(
         &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -229,8 +240,7 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeLessThanDuration) {
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run (a short) simulation
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -284,8 +294,6 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeGreaterThanDuration) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_Run.ModelIn->SW_SpinUp.mode = 2;
     SW_Run.ModelIn->SW_SpinUp.scope = 27;
@@ -301,6 +309,11 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeGreaterThanDuration) {
     // Turn on spinup flag
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the spinup
     SW_CTL_run_spinup(
         &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -308,8 +321,7 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeGreaterThanDuration) {
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run (a short) simulation
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -363,8 +375,6 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeEqualToDuration) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_Run.ModelIn->SW_SpinUp.mode = 2;
     SW_Run.ModelIn->SW_SpinUp.scope = 3;
@@ -380,6 +390,11 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeEqualToDuration) {
     // Turn on spinup flag
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the spinup
     SW_CTL_run_spinup(
         &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -387,8 +402,7 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeEqualToDuration) {
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run (a short) simulation
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -443,9 +457,6 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeLessThanDuration) {
         &LogInfo
     );
 
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
-
     SW_Run.ModelIn->SW_SpinUp.mode = 2;
     SW_Run.ModelIn->SW_SpinUp.scope = 1;
     SW_Run.ModelIn->SW_SpinUp.duration = 3;
@@ -460,6 +471,11 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeLessThanDuration) {
     // Turn on spinup flag
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the spinup
     SW_CTL_run_spinup(
         &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -467,8 +483,7 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeLessThanDuration) {
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run (a short) simulation
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -564,8 +579,6 @@ TEST_F(SpinUpFixtureTest, SpinupFinalizesWeatherOncePerYear) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Treat current values of 1980 as read (not yet finalized)
     SW_Run.RunIn.weathRunAllHist[0].finalized = swFALSE;
@@ -586,6 +599,11 @@ TEST_F(SpinUpFixtureTest, SpinupFinalizesWeatherOncePerYear) {
     SW_Run.ModelIn->SW_SpinUp.scope = 1;
     SW_Run.ModelIn->SW_SpinUp.duration = 3;
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_CTL_run_spinup(
         &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -662,7 +680,10 @@ TEST_F(SpinUpFixtureTest, SpinupBridgeStateIndependentOfStartDoy) {
             &runs[k]->VegProdSim,
             &LogInfo
         );
-        SW_VPD_init_run_calc(runs[k], &LogInfo);
+
+        SW_CTL_prepare_simulation(
+            &SW_Domain, NULL, &SW_Run_Template, runs[k], &LogInfo, &LogInfo
+        );
         sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         SW_CTL_run_spinup(
@@ -721,8 +742,6 @@ TEST_F(SpinUpFixtureTest, SpinupFillsMissingWeatherBeforeStartDoy) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Missing Tmax on days 2-99 of 1980 (1980 and 1981 not yet finalized);
     // scaling must not undo missingness of days that LOCF does not impute
@@ -755,6 +774,11 @@ TEST_F(SpinUpFixtureTest, SpinupFillsMissingWeatherBeforeStartDoy) {
     SW_Domain.firstSimDoy = 1;
     SW_Run.ModelIn->firstSimDoy = 1;
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     SW_CTL_run_spinup(
         &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
     );
@@ -784,6 +808,75 @@ TEST_F(SpinUpFixtureTest, SpinupFillsMissingWeatherBeforeStartDoy) {
 }
 
 // Evaluate spinup
+
+// Spin-up years are drawn by SW_CTL_prepare_simulation() and stored; mode 1
+// draws the same years as a fresh draw from the same random number generator
+TEST_F(SpinUpFixtureTest, SpinupYearsDrawnAndStored) {
+    TimeInt i;
+    const TimeInt duration = 5;
+    const TimeInt startyr = SW_Run.ModelIn->startyr;
+    const TimeInt mode2Expected[5] = {
+        startyr, startyr + 1, startyr + 2, startyr, startyr + 1
+    };
+    sw_random_t rng;
+
+    SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
+    SW_Run.ModelIn->SW_SpinUp.duration = duration;
+
+    // Mode 1: random resample
+    SW_Run.ModelIn->SW_SpinUp.mode = 1;
+    SW_Run.ModelIn->SW_SpinUp.scope = 10;
+    rng = SW_Run.ModelIn->SW_SpinUp.spinup_rng;
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    ASSERT_EQ(SW_Domain.SW_SpinUp.nYears, duration);
+    ASSERT_NE(SW_Domain.SW_SpinUp.years, nullptr);
+    for (i = 0; i < duration; i++) {
+        EXPECT_EQ(
+            SW_Domain.SW_SpinUp.years[i],
+            (TimeInt) RandUniIntRange(startyr, startyr + 9, &rng)
+        ) << "spin-up year "
+          << i;
+    }
+    EXPECT_EQ(
+        SW_Domain.SW_SpinUp.lastYear, SW_Domain.SW_SpinUp.years[duration - 1]
+    );
+
+    // Mode 2: sequence of the first `scope` years (drawn years are replaced)
+    SW_Run.ModelIn->SW_SpinUp.mode = 2;
+    SW_Run.ModelIn->SW_SpinUp.scope = 3;
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    ASSERT_EQ(SW_Domain.SW_SpinUp.nYears, duration);
+    for (i = 0; i < duration; i++) {
+        EXPECT_EQ(SW_Domain.SW_SpinUp.years[i], mode2Expected[i])
+            << "spin-up year " << i;
+    }
+}
+
+// The spin-up needs the years drawn by SW_CTL_prepare_simulation()
+TEST_F(SpinUpFixtureTest, SpinupRequiresDrawnYears) {
+    double *tempVals = NULL;
+
+    SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
+    SW_Run.ModelIn->SW_SpinUp.mode = 1;
+    SW_Run.ModelIn->SW_SpinUp.scope = 1;
+    SW_Run.ModelIn->SW_SpinUp.duration = 2;
+
+    SW_CTL_run_spinup(
+        &SW_Domain, tempVals, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+    EXPECT_THAT(LogInfo.errorMsg, HasSubstr("Spin-up years were not drawn"));
+}
 
 #ifdef SW2_SpinupEvaluation
 // Run SOILWAT2 unit tests with flag
@@ -820,9 +913,6 @@ TEST_F(SpinUpFixtureTest, SpinupEvaluation) {
         {2, 2, 2, 2, 2, 2, 2, 2}
     };
     double *tempVals = NULL;
-
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     const TimeInt endyr = SW_Run.ModelIn->endyr;
     const SW_MODEL_SIM savedModelSim = SW_Domain.SW_ConstInfo.ModelSim;
@@ -928,8 +1018,15 @@ TEST_F(SpinUpFixtureTest, SpinupEvaluation) {
                         test_tsInit[k3][i];
                 }
 
-                // Allocate and calculate CO2-effects
-                SW_VPD_init_run_calc(&local_sw, &local_LogInfo);
+                // Draw spin-up years (duration of k1), initialize vegetation
+                SW_CTL_prepare_simulation(
+                    &SW_Domain,
+                    NULL,
+                    &SW_Run_Template,
+                    &local_sw,
+                    &local_LogInfo,
+                    &local_LogInfo
+                );
                 sw_fail_on_error(ROOT_PROC, &local_LogInfo);
 
                 // Print initial values

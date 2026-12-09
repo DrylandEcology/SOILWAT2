@@ -360,6 +360,12 @@ void SW_WTH_init_ptrs(SW_WEATHER_HIST **allHist);
 
 void SW_WTH_deconstruct(SW_WEATHER_HIST **allHist);
 
+void SW_WTH_set_eoy_weather(
+    SW_WEATHER_SIM *SW_WeatherSim,
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt doy0
+);
+
 void SW_WTH_new_day(
     SW_WEATHER_INPUTS *SW_WeatherIn,
     SW_WEATHER_SIM *SW_WeatherSim,

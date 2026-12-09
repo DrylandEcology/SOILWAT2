@@ -161,6 +161,10 @@
   the simulation with an error when it is simulated or needed by annual
   climate predictors after `"EndDoy"` (days before `"StartDoy"` may be
   filled instead, see above) (@dschlaep).
+* Vegetation estimated from long-term climate (`"veg_method"` 1) now stops
+  with an error if weather of a day is missing after imputation (e.g., with
+  historical weather only); previously, missing values (999) entered the
+  climate normals (@dschlaep).
 
 
 ## Changes to inputs
@@ -208,6 +212,9 @@
   complete years (e.g., single-year simulation with `"StartDoy"` > 1).
 * New column `"ncStrideEnd"` via `"SW2_netCDF_input_variables.tsv"` with the
   last year of a strided weather data set (`NA` if unknown).
+* `"veg_method"` 1 of `"veg.in"` (vegetation estimated from long-term climate)
+  is currently an error in nc-enabled modes, and any `"veg_method"` other
+  than 0 is an error with STEPWAT2.
 
 ## Changes to outputs
 * nc-output file names for unstrided expandable output (for which the time

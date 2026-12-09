@@ -15,7 +15,7 @@ TEST_F(VegEstabFixtureTest, SimulateWithVegEstab) {
 
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -26,8 +26,6 @@ TEST_F(VegEstabFixtureTest, SimulateWithVegEstab) {
         &LogInfo
     );
 
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Turn on vegetation establishment and process inputs (but ignore use flag)
     SW_VES_read2(
@@ -45,6 +43,11 @@ TEST_F(VegEstabFixtureTest, SimulateWithVegEstab) {
     // Expect that vegetation establishment is turn on and contains species
     EXPECT_TRUE(SW_Run.VegEstabIn.use);
     EXPECT_GT(SW_Run.VegEstabIn.count, 0);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
     SW_CTL_run_single_site(

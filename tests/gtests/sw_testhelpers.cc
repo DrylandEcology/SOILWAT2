@@ -205,27 +205,59 @@ void setup_SW_Site_for_tests(
     SW_SiteIn->swrcpOM[1][3] = 0.864;
 }
 
+/** Set the simulation period of a test
+
+The first and last simulation year and the last day of the last year are
+set in the domain and copied to the model inputs (as SW_MDL_get_ModelRun()
+does), i.e., both describe the same simulation period. Weather inputs that
+are already held remain unchanged.
+
+Call this function before reading weather inputs, SW_VPD_init_run_mem(),
+and SW_CTL_prepare_simulation() to keep the number of years consistent.
+
+@param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs (including
+    the model inputs, SW_DOMAIN_CONST.ModelIn)
+@param[in] startyr First simulation year
+@param[in] endyr Last simulation year
+*/
+void swtest_set_simulation_years(
+    SW_DOMAIN *SW_Domain, TimeInt startyr, TimeInt endyr
+) {
+    SW_MODEL_INPUTS *SW_ModelIn = &SW_Domain->SW_ConstInfo.ModelIn;
+
+    SW_Domain->startyr = startyr;
+    SW_Domain->endyr = endyr;
+    SW_Domain->endend = Time_get_lastdoy_y(endyr);
+
+    SW_ModelIn->startyr = SW_Domain->startyr;
+    SW_ModelIn->endyr = SW_Domain->endyr;
+    SW_ModelIn->endend = SW_Domain->endend;
+}
+
 /** Shorten the simulation period of a test to its first years
 
 The first simulation year remains unchanged; the last simulation year
-and its last day are adjusted. The domain, and the weather inputs
-it holds, remain unchanged, i.e., the simulation uses the inputs of the
-first `nYears` years.
+and its last day are adjusted (see swtest_set_simulation_years()).
+Weather inputs that are already held remain unchanged, i.e., the
+simulation uses the inputs of the first `nYears` years.
 
 Call this function before SW_VPD_init_run_mem() and SW_VPD_init_run_calc()
 (and before reading weather inputs, if a test does so) to keep the number of
 years consistent.
 
-@param[in,out] SW_ModelIn Struct of type SW_MODEL_INPUTS holding basic
-    time information about the simulation
+@param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs (including
+    the model inputs, SW_DOMAIN_CONST.ModelIn)
 @param[in] nYears Number of simulation years (must not exceed the number of
     years of the current simulation period)
 
 @return Number of simulation years.
 */
-TimeInt swtest_shorten_simulation(SW_MODEL_INPUTS *SW_ModelIn, TimeInt nYears) {
-    SW_ModelIn->endyr = SW_ModelIn->startyr + nYears - 1;
-    SW_ModelIn->endend = Time_get_lastdoy_y(SW_ModelIn->endyr);
+TimeInt swtest_shorten_simulation(SW_DOMAIN *SW_Domain, TimeInt nYears) {
+    swtest_set_simulation_years(
+        SW_Domain, SW_Domain->startyr, SW_Domain->startyr + nYears - 1
+    );
 
     return nYears;
 }

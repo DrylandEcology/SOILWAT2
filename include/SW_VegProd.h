@@ -235,7 +235,6 @@ void estimateVegetationFromClimate(
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
     SW_WEATHER_HIST *Weather_hist,
     SW_MODEL_INPUTS *SW_ModelIn,
-    SW_MODEL_SIM *SW_ModelSim,
     Bool inNorthHem,
     int veg_method,
     LOG_INFO *LogInfo

@@ -117,6 +117,15 @@ void SW_CTL_RunSimSet(
 
 void SW_CTL_run_current_day(SW_RUN *sw, SW_OUT_DOM *OutDom, LOG_INFO *LogInfo);
 
+void SW_CTL_prepare_simulation(
+    SW_DOMAIN *SW_Domain,
+    const double *tempVals,
+    SW_RUN *sw_template,
+    SW_RUN *SW_Runs,
+    LOG_INFO *siteLogs,
+    LOG_INFO *main_LogInfo
+);
+
 void SW_CTL_run_spinup(
     SW_DOMAIN *SW_Domain,
     double *tempVals,

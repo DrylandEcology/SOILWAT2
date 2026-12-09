@@ -151,10 +151,20 @@ typedef struct {
     /** Whether spinup should be performed before a simulation is run */
     Bool spinup;
 
-    /** Last sampled spin-up year (0 if spin-up has not run);
+    /** Last sampled spin-up year (0 if spin-up years have not been drawn);
         source of weather that fills days outside the output period,
         see fill_weather_blocks() of SW_Control.c */
     TimeInt lastYear;
+
+    /** Sampled spin-up years (calendar years), array of size #nYears;
+        drawn by SW_CTL_prepare_simulation() and simulated by
+        SW_CTL_run_spinup() (NULL if not drawn).
+        Owned by \ref SW_DOMAIN.SW_SpinUp; the copy in
+        \ref SW_MODEL_INPUTS.SW_SpinUp is NULL. */
+    TimeInt *years;
+
+    /** Number of sampled spin-up years in #years */
+    TimeInt nYears;
 } SW_SPINUP;
 
 /* =================================================== */
@@ -215,6 +225,10 @@ typedef struct {
     Bool progRestarted; /**< The program is picking up where it left off
                            due exiting before simulations were complete
                            in a previous */
+
+    /** SW_CTL_prepare_simulation() has run since the last
+        SW_CTL_init_run(); required before the first simulated day */
+    Bool simPrepared;
 
 #ifdef STEPWAT
     /* Variables from GlobalType (STEPWAT2) used in SOILWAT2 */

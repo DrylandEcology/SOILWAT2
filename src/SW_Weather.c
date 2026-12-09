@@ -2768,6 +2768,36 @@ void SW_WTH_init_run(
 }
 
 /**
+@brief Store the weather of a day as the end-of-year weather
+
+The end-of-year weather is the "yesterday" with which the weather generator
+and LOCF imputation start the next year (see generateMissingWeather()).
+SW_WTH_new_day() stores the last simulated day of a year;
+SW_CTL_prepare_simulation() stores the last day of each year when it
+finalizes the weather of all years in calendar order.
+
+@param[in,out] SW_WeatherSim Struct of type SW_WEATHER_SIM holding all
+    meteorological simulation data
+@param[in] yearWeather Weather of one year
+@param[in] doy0 Day of year of the day to store (base0)
+*/
+void SW_WTH_set_eoy_weather(
+    SW_WEATHER_SIM *SW_WeatherSim,
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt doy0
+) {
+    SW_WeatherSim->eoy_temp_max = yearWeather->temp_max[doy0];
+    SW_WeatherSim->eoy_temp_min = yearWeather->temp_min[doy0];
+    SW_WeatherSim->eoy_ppt = yearWeather->ppt[doy0];
+    SW_WeatherSim->eoy_cloudCover = yearWeather->cloudcov_daily[doy0];
+    SW_WeatherSim->eoy_windSpeed = yearWeather->windspeed_daily[doy0];
+    SW_WeatherSim->eoy_relHumidity = yearWeather->r_humidity_daily[doy0];
+    SW_WeatherSim->eoy_shortWaveRad = yearWeather->shortWaveRad[doy0];
+    SW_WeatherSim->eoy_actualVaporPressure =
+        yearWeather->actualVaporPressure[doy0];
+}
+
+/**
 @brief Guarantees that today's weather will not be invalid via
 -_todays_weth().
 
@@ -2867,16 +2897,7 @@ void SW_WTH_new_day(
         allHist[inYrIndex].actualVaporPressure[doy0];
 
     if (doy == endDoy) {
-        SW_WeatherSim->eoy_temp_max = allHist[inYrIndex].temp_max[doy0];
-        SW_WeatherSim->eoy_temp_min = allHist[inYrIndex].temp_min[doy0];
-        SW_WeatherSim->eoy_ppt = allHist[inYrIndex].ppt[doy0];
-        SW_WeatherSim->eoy_cloudCover = allHist[inYrIndex].cloudcov_daily[doy0];
-        SW_WeatherSim->eoy_windSpeed = allHist[inYrIndex].windspeed_daily[doy0];
-        SW_WeatherSim->eoy_relHumidity =
-            allHist[inYrIndex].r_humidity_daily[doy0];
-        SW_WeatherSim->eoy_shortWaveRad = allHist[inYrIndex].shortWaveRad[doy0];
-        SW_WeatherSim->eoy_actualVaporPressure =
-            allHist[inYrIndex].actualVaporPressure[doy0];
+        SW_WTH_set_eoy_weather(SW_WeatherSim, &allHist[inYrIndex], doy0);
     }
 
     SW_WeatherSim->temp_avg = allHist[inYrIndex].temp_avg[doy0];

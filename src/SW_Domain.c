@@ -1441,6 +1441,8 @@ This function is used only by the unit-test fixture.
 void SW_DOM_deepCopy(SW_DOMAIN *source, SW_DOMAIN *dest, LOG_INFO *LogInfo) {
 
     memcpy(dest, source, sizeof(*dest));
+    dest->SW_SpinUp.years = NULL; // copied below
+    dest->SW_SpinUp.nYears = 0;
 
     SW_OUTDOM_deepCopy(&source->OutDom, &dest->OutDom, LogInfo);
     if (LogInfo->stopRun) {
@@ -1450,6 +1452,24 @@ void SW_DOM_deepCopy(SW_DOMAIN *source, SW_DOMAIN *dest, LOG_INFO *LogInfo) {
     SW_F_deepCopy(&source->SW_PathInputs, &dest->SW_PathInputs, LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
+    }
+
+    if (!isnull(source->SW_SpinUp.years)) {
+        dest->SW_SpinUp.years = (TimeInt *) Mem_Malloc(
+            sizeof(TimeInt) * source->SW_SpinUp.nYears,
+            "SW_DOM_deepCopy",
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        memcpy(
+            dest->SW_SpinUp.years,
+            source->SW_SpinUp.years,
+            sizeof(TimeInt) * source->SW_SpinUp.nYears
+        );
+        dest->SW_SpinUp.nYears = source->SW_SpinUp.nYears;
     }
 
 #if defined(SWNETCDF)
@@ -1499,6 +1519,9 @@ void SW_DOM_init_ptrs(SW_DOMAIN *SW_Domain) {
 
     SW_F_init_ptrs(&SW_Domain->SW_PathInputs);
 
+    SW_Domain->SW_SpinUp.years = NULL;
+    SW_Domain->SW_SpinUp.nYears = 0;
+
 #if defined(SWNETCDF)
     SW_NCIN_init_ptrs(&SW_Domain->netCDFInput);
 
@@ -1513,6 +1536,12 @@ void SW_DOM_deconstruct(SW_DOMAIN *SW_Domain) {
     unsigned int i;
 
     SW_F_deconstruct(&SW_Domain->SW_PathInputs);
+
+    if (!isnull(SW_Domain->SW_SpinUp.years)) {
+        free((void *) SW_Domain->SW_SpinUp.years);
+        SW_Domain->SW_SpinUp.years = NULL;
+    }
+    SW_Domain->SW_SpinUp.nYears = 0;
 
 #if defined(SWNETCDF)
     size_t site;

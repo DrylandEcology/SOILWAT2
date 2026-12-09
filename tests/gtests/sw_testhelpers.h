@@ -59,7 +59,11 @@ void setup_SW_Site_for_tests(
 );
 
 void swtest_init_args(int argc, char **argv, int *printVersionOnly);
-TimeInt swtest_shorten_simulation(SW_MODEL_INPUTS *SW_ModelIn, TimeInt nYears);
+void swtest_set_simulation_years(
+    SW_DOMAIN *SW_Domain, TimeInt startyr, TimeInt endyr
+);
+
+TimeInt swtest_shorten_simulation(SW_DOMAIN *SW_Domain, TimeInt nYears);
 void swtest_deepCopy(
     SW_DOMAIN *SW_Domain,
     SW_RUN *src,

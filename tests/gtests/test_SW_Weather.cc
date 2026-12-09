@@ -80,8 +80,7 @@ TEST_F(WeatherFixtureTest, WeatherNoMemoryLeakIfDecreasedNumberOfYears) {
     EXPECT_EQ(SW_Run.WeatherIn->n_years, 31);
 
     // Decrease number of years
-    SW_Run.ModelIn->startyr = 1981;
-    SW_Run.ModelIn->endyr = 1982;
+    swtest_set_simulation_years(&SW_Domain, 1981, 1982);
 
     // Real expectation is that there is no memory leak for `allHist`
     SW_WTH_read(
@@ -218,8 +217,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesYears) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
-    SW_Run.ModelIn->startyr = 1981;
-    SW_Run.ModelIn->endyr = 1982;
+    swtest_set_simulation_years(&SW_Domain, 1981, 1982);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     SW_WTH_read(
@@ -362,8 +360,7 @@ TEST_F(WeatherFixtureTest, ReadAllWeatherTooManyMissingForLOCFDeathTest) {
     // Set LOCF (temp) + 0 (PPT) method
     SW_Run.WeatherIn->generateWeatherMethod = wgLOCF;
 
-    SW_Run.ModelIn->startyr = year;
-    SW_Run.ModelIn->endyr = year;
+    swtest_set_simulation_years(&SW_Domain, year, year);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     SW_WTH_read(

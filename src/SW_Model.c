@@ -551,6 +551,9 @@ void SW_MDL_get_ModelRun(
         &SW_Domain->SW_SpinUp,
         sizeof(SW_ModelIn->SW_SpinUp)
     );
+    // Sampled spin-up years are owned by SW_Domain (not copied)
+    SW_ModelIn->SW_SpinUp.years = NULL;
+    SW_ModelIn->SW_SpinUp.nYears = 0;
 
     (void) LogInfo;
     (void) fileNames;

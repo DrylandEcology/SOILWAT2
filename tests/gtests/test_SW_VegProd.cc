@@ -337,8 +337,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
     double RelAbundanceL2Expected[7];
     double grassOutputExpected[3];
 
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 2010;
+    swtest_set_simulation_years(&SW_Domain, 1980, 2010);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     SW_Run.VegProdIn->veg_method = VEG_METHOD_LONG_EST;
@@ -707,7 +706,6 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         &SW_Run.RunIn.VegProdRunIn,
         SW_Run.RunIn.weathRunAllHist,
         SW_Run.ModelIn,
-        &SW_Domain.SW_ConstInfo.ModelSim,
         SW_Run.RunIn.ModelRunIn.isnorth,
         SW_Run.VegProdIn->veg_method,
         &LogInfo
@@ -2315,7 +2313,7 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
 
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     // Store default cover of vt1 and vt2 combined
     tc = SW_Run.RunIn.VegProdRunIn.veg.cov[vt1].fCover +
@@ -2357,6 +2355,11 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
     SW_CTL_init_run(&run_vt1, &LogInfo, &LogInfo);
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &run_vt1, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     SW_CTL_run_single_site(
         run_vt1.ModelIn->startyr,
         run_vt1.ModelIn->endyr,
@@ -2386,6 +2389,11 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
     run_vt2.RunIn.VegProdRunIn.veg.cov[vt2].fCover = tc;
 
     SW_CTL_init_run(&run_vt2, &LogInfo, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &run_vt2, &LogInfo, &LogInfo
+    );
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_Domain.SW_ConstInfo.ModelSim.yearIdx = 0;

@@ -47,7 +47,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceExample1) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
     SW_CTL_run_single_site(
@@ -76,7 +80,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSoilTemperature) {
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     // Turn on soil temperature simulations
     SW_Run.SiteIn->use_soil_temp = swTRUE;
@@ -89,7 +93,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSoilTemperature) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
     SW_CTL_run_single_site(
@@ -123,7 +131,7 @@ TEST_F(
     const TimeInt nYearsDynamicShort = 2;
     const TimeInt nYearsDynamicLong = 3;
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, nYearsDynamicLong + 2);
+        swtest_shorten_simulation(&SW_Domain, nYearsDynamicLong + 2);
 
     // Turn on soil temperature simulations
     SW_Run.SiteIn->use_soil_temp = swTRUE;
@@ -142,7 +150,10 @@ TEST_F(
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
@@ -172,7 +183,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithPondedWaterRunonRunoff) {
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     // Turn on impermeability of first soil layer, runon, and runoff
     SW_Run.RunIn.SoilRunIn.impermeability[0] = 0.95;
@@ -187,7 +198,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithPondedWaterRunonRunoff) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
     SW_CTL_run_single_site(
@@ -220,7 +235,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithWeatherGeneratorOnly) {
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -230,7 +245,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithWeatherGeneratorOnly) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Turn on Markov weather generator (and turn off use of historical weather)
     SW_Run.WeatherIn->generateWeatherMethod = wgMKV;
@@ -292,6 +306,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithWeatherGeneratorOnly) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -326,7 +345,7 @@ TEST_F(
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -336,7 +355,6 @@ TEST_F(
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Turn on Markov weather generator
     SW_Run.WeatherIn->generateWeatherMethod = wgMKV;
@@ -397,6 +415,11 @@ TEST_F(
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -425,7 +448,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithHighGravelVolume) {
     LyrIndex s;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -435,7 +458,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithHighGravelVolume) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Set high gravel volume in all soil layers
     ForEachSoilLayer(s, SW_Run.RunIn.SiteRunIn.n_layers) {
@@ -464,6 +486,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithHighGravelVolume) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -491,7 +518,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOneSoilLayer) {
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -501,7 +528,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOneSoilLayer) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     SW_Run.RunIn.SiteRunIn.n_layers = 1;
 
@@ -528,6 +554,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOneSoilLayer) {
         &SW_Run.WeatherSim.snow_age,
         1
     );
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
     SW_CTL_run_single_site(
@@ -556,7 +587,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMaxSoilLayers) {
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -566,7 +597,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMaxSoilLayers) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     SW_Run.RunIn.SiteRunIn.n_layers = MAX_LAYERS;
 
@@ -594,6 +624,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMaxSoilLayers) {
         SW_Run.RunIn.SiteRunIn.n_layers
     );
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -618,10 +653,14 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMaxSoilLayers) {
 }
 
 TEST_F(WaterBalanceFixtureTest, WaterBalanceWithVegetationFromClimate1) {
+#if defined(SWNETCDF)
+    GTEST_SKIP() << "veg_method 1 is not available with netCDF-based modes";
+#endif
+
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     // Select method to estimate vegetation from long-term climate
     SW_Run.VegProdIn->veg_method = VEG_METHOD_LONG_EST;
@@ -635,7 +674,10 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithVegetationFromClimate1) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
@@ -669,7 +711,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithVegetationFromClimate2) {
     const TimeInt nYearsDynamicShort = 2;
     const TimeInt nYearsDynamicLong = 3;
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, nYearsDynamicLong + 2);
+        swtest_shorten_simulation(&SW_Domain, nYearsDynamicLong + 2);
 
     // Select method to estimate vegetation dynamically
     // from short-term and long-term climate
@@ -698,7 +740,10 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithVegetationFromClimate2) {
     ); // exit test program if unexpected error
 
     // Re-calculate vegetation (accounting for spinup)
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
     sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the spinup & deactivate
@@ -740,7 +785,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOrganicMatter) {
     unsigned int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -750,7 +795,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOrganicMatter) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Set PTF (Cosby1984AndOthers handles OM only up to 8%)
     (void) snprintf(
@@ -791,6 +835,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithOrganicMatter) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -818,7 +867,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCvanGenuchten1980) {
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -828,7 +877,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCvanGenuchten1980) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Set SWRC and PTF (and SWRC parameter input filename)
     (void) snprintf(
@@ -895,6 +943,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCvanGenuchten1980) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -922,7 +975,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCFXW) {
     unsigned int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -932,7 +985,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCFXW) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Set SWRC and PTF (and SWRC parameter input filename)
     (void) snprintf(
@@ -1006,6 +1058,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSWRCFXW) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -1034,7 +1091,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymet) {
 
     TimeInt n_years;
 
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Point to Daymet weather data
     (void) snprintf(
@@ -1045,8 +1101,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymet) {
     );
 
     // Adjust simulation years: we have 2 years of Daymet inputs
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     SW_VPD_init_run_mem(
@@ -1137,6 +1192,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymet) {
     ); // exit test program if unexpected error
 
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -1174,7 +1234,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymetMonthlyCloudCover) {
     double H_gh;
     double H_gt;
 
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Point to Daymet weather data
     (void) snprintf(
@@ -1185,8 +1244,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymetMonthlyCloudCover) {
     );
 
     // Adjust simulation years: we have 2 years of Daymet inputs
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     SW_VPD_init_run_mem(
@@ -1288,6 +1346,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymetMonthlyCloudCover) {
     ));
 
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -1343,7 +1406,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithGridMET) {
 
     TimeInt n_years;
 
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Point to gridMET weather data
     (void) snprintf(
@@ -1354,8 +1416,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithGridMET) {
     );
 
     // Adjust simulation years: we have 2 years of gridMET inputs
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     // Describe daily gridMET inputs
@@ -1442,6 +1503,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithGridMET) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -1470,7 +1536,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype1) {
 
     TimeInt n_years;
 
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Switch directory to the input folder of the
     // first type of MACA (hursmin, hursmax)
@@ -1482,8 +1547,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype1) {
     );
 
     // Adjust simulation years: we have 2 years of MACA inputs
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     // Describe daily MACA inputs
@@ -1569,6 +1633,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype1) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -1597,7 +1666,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype2) {
 
     TimeInt n_years;
 
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Switch directory to the input folder of the
     // second type of MACA (huss)
@@ -1609,8 +1677,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype2) {
     );
 
     // Adjust simulation years: we have 2 years of MACA inputs
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 1981;
+    swtest_set_simulation_years(&SW_Domain, 1980, 1981);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     // Describe daily MACA inputs
@@ -1699,6 +1766,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype2) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
     // Run the simulation
     SW_CTL_run_single_site(
         SW_Run.ModelIn->startyr,
@@ -1727,7 +1799,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSpinup) {
     double *tempVals = NULL;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -1737,7 +1809,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSpinup) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Turn on spinup simulation
     SW_Run.ModelIn->SW_SpinUp.spinup = swTRUE;
@@ -1745,6 +1816,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithSpinup) {
     SW_Run.ModelIn->SW_SpinUp.mode = 1;
     SW_Run.ModelIn->SW_SpinUp.duration = 5;
     SW_Run.ModelIn->SW_SpinUp.scope = 3;
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the spinup & deactivate
     SW_CTL_run_spinup(
@@ -1781,7 +1857,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDynamicAlbedo) {
     int i;
     // Shorten simulation period
     const TimeInt n_years =
-        swtest_shorten_simulation(SW_Run.ModelIn, swtest_nYearsShort);
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     SW_VPD_init_run_mem(
         SW_Run.VegProdIn->veg_method,
@@ -1791,10 +1867,14 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDynamicAlbedo) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Turn on dynamic albedo
     SW_Run.SiteIn->methodAlbedo = albedoDynamic1;
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
     SW_CTL_run_single_site(
@@ -1831,7 +1911,6 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMonthlyShortwaveRadiation) {
         &SW_Run.VegProdSim,
         &LogInfo
     );
-    SW_VPD_init_run_calc(&SW_Run, &LogInfo);
 
     // Use mean monthly shortwave radiation (example climate.in);
     // turn off cloud cover, which is then derived from radiation
@@ -1888,6 +1967,11 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMonthlyShortwaveRadiation) {
     sw_fail_on_error(
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Run the simulation
     SW_CTL_run_single_site(
