@@ -2051,7 +2051,8 @@ deficit is not negative.
 @param cloudcov Average cloud cover [%]
 @param[out] LogInfo Holds information on warnings and errors
 
-@return Potential evapotranspiration [cm / day], at least 0.01 cm / day;
+@return Potential evapotranspiration [cm / day], not negative; zero if
+    the Penman (1948) estimate is negative (no minimum value);
     \ref SW_MISSING (with an error) if cloud cover or actual vapor pressure
     are missing or if the inputs result in a non-finite value
 */
@@ -2214,7 +2215,9 @@ double petfunc(
         return SW_MISSING; // Exit function prematurely due to error
     }
 
-    return fmax(0.1 * pet, 0.01); // PET [cm / day]
+    // No evaporative demand if negative (i.e., condensation or deposition,
+    // which are not simulated); no minimum value
+    return fmax(0.1 * pet, 0.); // PET [cm / day]
 }
 
 /**

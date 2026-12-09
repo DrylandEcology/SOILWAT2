@@ -2215,7 +2215,8 @@ TEST(AtmDemSimTest, PETpetfuncLimitsVaporPressure) {
     EXPECT_GT(petDry, petIce);
 }
 
-// Test that `petfunc()` returns at least 0.01 cm / day and errors on NaN
+// Test that `petfunc()` returns zero without evaporative demand and errors on
+// NaN
 TEST(AtmDemSimTest, PETpetfuncNaN) {
     LOG_INFO LogInfo;
     sw_init_logs(NULL, &LogInfo);
@@ -2231,10 +2232,10 @@ TEST(AtmDemSimTest, PETpetfuncNaN) {
     double pet;
 
     // No irradiation and saturated air: net radiation is negative and
-    // so is the unconstrained PET, i.e., PET is the minimum value
+    // so is the unconstrained PET, i.e., PET is zero
     pet = petfunc(H_gt, temp, elev, reflec, vp, 0., cloudcov, &LogInfo);
     sw_fail_on_error(ROOT_PROC, &LogInfo);
-    EXPECT_DOUBLE_EQ(pet, 0.01);
+    EXPECT_DOUBLE_EQ(pet, 0.);
 
     // NaN input (wind speed) results in an error
     pet = petfunc(H_gt, temp, elev, reflec, vp, NAN, cloudcov, &LogInfo);
@@ -2285,7 +2286,7 @@ TEST(AtmDemSimTest, PETpetfunc) {
     double const avgtemps[] = {-30, -20, -10, 0, 10, 20, 30, 40, 50, 60};
     // Expected PET
     double const expected_pet_avgtemps[] = {
-        0.0100,
+        0.0053,
         0.0135,
         0.0299,
         0.0576,

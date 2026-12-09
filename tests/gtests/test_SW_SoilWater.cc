@@ -272,6 +272,32 @@ TEST(SoilWaterTest, SnowAgeDuringSnowmelt) {
     EXPECT_DOUBLE_EQ(snow_age, 0.) << "Age resets when pack disappears";
 }
 
+// Test that `SW_SWC_snowloss()` removes snow only with evaporative demand
+TEST(SoilWaterTest, SnowlossRequiresEvaporativeDemand) {
+    double snowpack = 1.;
+    double snowloss;
+
+    // No evaporative demand (PET = 0): no snow loss
+    snowloss = SW_SWC_snowloss(0., &snowpack);
+    EXPECT_DOUBLE_EQ(snowloss, 0.);
+    EXPECT_DOUBLE_EQ(snowpack, 1.);
+
+    // Snow loss is half of PET
+    snowloss = SW_SWC_snowloss(0.2, &snowpack);
+    EXPECT_DOUBLE_EQ(snowloss, 0.1);
+    EXPECT_DOUBLE_EQ(snowpack, 0.9);
+
+    // Snow loss is limited by the snowpack
+    snowloss = SW_SWC_snowloss(4., &snowpack);
+    EXPECT_DOUBLE_EQ(snowloss, 0.9);
+    EXPECT_DOUBLE_EQ(snowpack, 0.);
+
+    // No snowpack: no snow loss
+    snowloss = SW_SWC_snowloss(0.2, &snowpack);
+    EXPECT_DOUBLE_EQ(snowloss, 0.);
+    EXPECT_DOUBLE_EQ(snowpack, 0.);
+}
+
 // Test the 'SW_SoilWater' functions 'SWRC_SWCtoSWP' and `SWRC_SWPtoSWC`
 TEST(SoilWaterTest, SoilWaterTranslateBetweenSWCandSWP) {
     LOG_INFO LogInfo;

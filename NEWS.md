@@ -11,6 +11,7 @@
     high latitudes and with a low sun (#540)
   * Estimation of potential evaporation is improved for
     relative or specific humidity inputs (#541)
+  * Potential evapotranspiration is now zero when Penman's estimate is negative
 
 * The simulation approach is now space-before-time instead of time-before-space
   (#485; @N1ckP3rsl3y).
@@ -144,6 +145,10 @@
 * Estimated potential evaporation coefficients are now correct also
   if a soils is shallower than 15 cm or if the top soil layer is
   impermeable (@N1ckP3rsl3y, @dschlaep).
+* Potential evapotranspiration no longer has a minimum value of
+  0.01 cm/day; it is zero if Penman's estimate is negative. Previously,
+  the minimum value produced sublimation and evaporation on days with little
+  or no evaporative demand (@dschlaep).
 * A partial last simulation year (`"EndDoy"` before December 31) no longer
   corrupts annual climate predictors where they are used, i.e., vegetation
   estimated from long-term climate and, in a single-year simulation, dynamic
