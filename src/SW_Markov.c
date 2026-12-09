@@ -219,30 +219,34 @@ void (*test_mvnorm)(double *, double *, double, double, double, double, double, 
 #endif
 
 /**
-@brief Validate estimated wet- and dry-day probabilities for every day of year.
+@brief Validate and bound estimated wet- and dry-day probabilities.
 
-Both probabilities must be finite and within the inclusive range [0, 1]. If an
-invalid value is found, log an error identifying the day and return without
-modifying the probabilities.
+For each day, if both probabilities are finite, snap them to [0, 1]. If either
+is non-finite, log an error identifying the day and return; probabilities for
+earlier days may already have been snapped.
 
-@param[in] MarkovIn Markov weather-generator inputs containing the probabilities
-    to validate.
+@param[in,out] MarkovIn Markov weather-generator inputs whose probabilities are
+    checked and snapped.
 @param[in,out] LogInfo Logging state updated if a probability is invalid.
 */
 static void check_valid_markov_prob_info(
     const SW_MARKOV_INPUTS *MarkovIn, LOG_INFO *LogInfo
 ) {
     for (TimeInt doy = 0; doy < MAX_DAYS; doy++) {
-        if (!isfinite(MarkovIn->wetprob[doy]) ||
-            LT(MarkovIn->wetprob[doy], 0.) || GT(MarkovIn->wetprob[doy], 1.) ||
-            !isfinite(MarkovIn->dryprob[doy]) ||
-            LT(MarkovIn->dryprob[doy], 0.) || GT(MarkovIn->dryprob[doy], 1.)) {
+        if (isfinite(MarkovIn->wetprob[doy]) &&
+            isfinite(MarkovIn->dryprob[doy])) {
 
+            MarkovIn->wetprob[doy] = fmin(MarkovIn->wetprob[doy], 1.0);
+            MarkovIn->wetprob[doy] = fmax(MarkovIn->wetprob[doy], 0.0);
+
+            MarkovIn->dryprob[doy] = fmin(MarkovIn->dryprob[doy], 1.0);
+            MarkovIn->dryprob[doy] = fmax(MarkovIn->dryprob[doy], 0.0);
+        } else {
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Estimated Markov probabilities for day %d are out of range "
-                "[0, 1]: wetprob = %f, dryprob = %f.",
+                "Estimated Markov probabilities for day %d are not finite"
+                ": wetprob = %f, dryprob = %f.",
                 doy + 1,
                 MarkovIn->wetprob[doy],
                 MarkovIn->dryprob[doy]
