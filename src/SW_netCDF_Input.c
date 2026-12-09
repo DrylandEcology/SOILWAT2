@@ -13649,6 +13649,14 @@ void SW_NCIN_handle_cache_vals(
                     main_LogInfo
                 );
 
+                /* Sync after every write (as for output files): without it,
+                   HDF5 metadata of many variables accumulate until HDF5
+                   flushes them within a collective write, in which some
+                   processes then wait in MPI-IO and others in a barrier
+                   (deadlock); called by all processes, also after an error
+                   of this process */
+                nc_sync(cacheFileID);
+
                 checkJumpToLabel(main_LogInfo->stopRun, freeMem);
             }
         }
