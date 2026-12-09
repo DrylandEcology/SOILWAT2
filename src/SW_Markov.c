@@ -274,6 +274,7 @@ static void init_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
     coeffInfo->nYearsWithFollowDry = NULL;
     coeffInfo->nYearsWithYestWet = NULL;
     coeffInfo->nYearsWithYestDry = NULL;
+    coeffInfo->nYearsValidDefYears = NULL;
     coeffInfo->wTmax_C = NULL;
     coeffInfo->wTmin_C = NULL;
     coeffInfo->tMaxVar = NULL;
@@ -316,7 +317,7 @@ static void free_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
     const IntU nDoubleArrs = 2;
     const IntU nWeeklyDoubleArrs = 15;
     const IntU nWeeklyIntArrs = 15;
-    const IntU nSize2DArrs = 5;
+    const IntU nSize2DArrs = 6;
 
     double **doubleArrs[] = {&coeffInfo->doyPPTAvg, &coeffInfo->doyPPTSqr};
     double **weeklyDoubleArrs[] = {
@@ -358,7 +359,8 @@ static void free_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
         &coeffInfo->nYearsWithFollowWet,
         &coeffInfo->nYearsWithFollowDry,
         &coeffInfo->nYearsWithYestWet,
-        &coeffInfo->nYearsWithYestDry
+        &coeffInfo->nYearsWithYestDry,
+        &coeffInfo->nYearsValidDefYears
     };
 
     IntU index;
@@ -417,7 +419,7 @@ static void handle_SW_WGEN_COEFF_INFO(
     const IntU nDoubleArrs = 2;
     const IntU nWeeklyDoubleArrs = 15;
     const IntU nWeeklyIntArrs = 15;
-    const IntU nSize2DArrs = 5;
+    const IntU nSize2DArrs = 6;
 
     IntU index;
     size_t site;
@@ -492,7 +494,8 @@ static void handle_SW_WGEN_COEFF_INFO(
             &(*coeffInfo)[site].nYearsWithFollowWet,
             &(*coeffInfo)[site].nYearsWithFollowDry,
             &(*coeffInfo)[site].nYearsWithYestWet,
-            &(*coeffInfo)[site].nYearsWithYestDry
+            &(*coeffInfo)[site].nYearsWithYestDry,
+            &(*coeffInfo)[site].nYearsValidDefYears
         };
 
         (*coeffInfo)[site].pptMissing = (Bool *) Mem_Calloc(
@@ -556,24 +559,26 @@ day of observed weather.
 
 A day is wet when `ppt` is not missing and exceeds `wetLimitCM`. Wet-day
 precipitation updates the running mean and squared-deviation accumulator.
-Missing precipitation is recorded in `pptMissing` and does not update those
-statistics. A missing day is treated as dry when updating `yestWet`. The
-function also records whether the previous day was wet or dry, then updates
-`yestWet` with the classification of the current day.
+Missing precipitation is recorded in `pptMissing`, does not update those
+statistics, and is treated as dry when updating `yestWet`. The function records
+whether the previous day was wet or dry, then updates `yestWet` with the
+current day's classification.
 
 @param[in] ppt Observed precipitation for the current day.
-@param[in] wetLimitCM Precipitation threshold above which a day is considered
-wet.
+@param[in] wetLimitCM Precipitation threshold; a non-missing value strictly
+above it is considered wet.
 @param[in,out] nWetDays Running count of wet days.
-@param[in,out] pptMissing Flag indicating whether any precipitation value is
-missing.
-@param[in,out] yestWet In/out flag for whether the current day is wet; on input
-it represents the previous day's wet/dry state.
-@param[in,out] doyPPTAvg In/out running mean of wet-day precipitation.
-@param[in,out] doyPPTSqr In/out running squared-deviation accumulator for
-wet-day precipitation.
-@param[in,out] doyHasFollowWet Set to true when the previous day was wet.
-@param[in,out] doyHasFollowDry Set to true when the previous day was dry.
+@param[in,out] pptMissing Whether any precipitation value for this day of year
+has been missing.
+@param[in,out] yestWet Previous day's wet/dry state on input; updated to the
+current day's classification.
+@param[in,out] doyPPTAvg Running mean of wet-day precipitation.
+@param[in,out] doyPPTSqr Running squared-deviation accumulator for wet-day
+precipitation.
+@param[in,out] nYearsValidDefYears Count incremented when the current day is
+classified as wet.
+@param[in,out] doyHasFollowWet Set to true if the previous day was wet.
+@param[in,out] doyHasFollowDry Set to true if the previous day was dry.
 */
 static void get_markov_prob_info(
     double ppt,
@@ -583,21 +588,27 @@ static void get_markov_prob_info(
     Bool *yestWet,
     double *doyPPTAvg,
     double *doyPPTSqr,
+    size_t *nYearsValidDefYears,
     Bool *doyHasFollowWet,
     Bool *doyHasFollowDry
 ) {
     double prevMean = *doyPPTAvg;
+    Bool missingPPT = missing(ppt);
 
-    Bool isWet = (Bool) (!missing(ppt) && GT(ppt, wetLimitCM));
-
-    *nWetDays += isWet ? 1 : 0;
+    Bool isWet = (Bool) (!missingPPT && GT(ppt, wetLimitCM));
 
     if (isWet) {
+        (*nWetDays)++;
+
         *doyPPTAvg = get_running_mean(*nWetDays, prevMean, ppt);
         *doyPPTSqr = get_running_sqr(prevMean, *doyPPTAvg, ppt);
     }
 
-    *pptMissing = (Bool) (*pptMissing || missing(ppt));
+    if (!missingPPT) {
+        (*nYearsValidDefYears)++;
+    }
+
+    *pptMissing = (Bool) (*pptMissing || missingPPT);
 
     if (*yestWet) {
         *doyHasFollowWet = *yestWet;
@@ -612,31 +623,33 @@ static void get_markov_prob_info(
 @brief Calculate the wet- and dry-day transition probabilities for each day
 of the year from observed precipitation counts.
 
-These returned values are part of the input file `mkv_prob.in`
+These values provide the wet- and dry-day probabilities used in `mkv_prob.in`.
 
-For each day, `wetProb` is the probability of precipitation following a wet
-day, and `dryProb` is the probability of precipitation following a dry day.
-If there are no observations for the corresponding previous-day condition,
-the overall wet-day frequency for that day is used instead.
+For each day, `wetProb` is the probability of a wet day following a wet day,
+and `dryProb` is the probability of a wet day following a dry day. If there
+are no observations for the corresponding previous-day condition, the baseline
+wet-day frequency is used. That baseline is calculated from `nWetDays` and
+`nYearsValidDefYears`.
 
-@param[in] n_years Number of years in the simulation to average specific
-doy's information across all years
-@param[in] nWetDays Number of wet days observed for each day of a year.
+@param[in] nYearsValidDefYears Number of valid observations found (not missing)
+    across all years for the baseline wet-day frequency, for each day of the
+year.
+@param[in] nWetDays Number of wet days observed for each day of the year.
 @param[in] nYearsWithFollowWet Number of wet days following a wet day for each
     day of the year.
 @param[in] nYearsWithFollowDry Number of wet days following a dry day for each
     day of the year.
-@param[in] nYearsWithYestWet Number of years with a wet previous day for
+@param[in] nYearsWithYestWet Number of observations with a wet previous day for
     each day of the year.
-@param[in] nYearsWithYestDry Number of years with a dry previous day for
+@param[in] nYearsWithYestDry Number of observations with a dry previous day for
     each day of the year.
-@param[out] wetProb Output probability of a wet day following a wet day, for
-each day of the year.
-@param[out] dryProb Output probability of a wet day following a dry day, for
-each day of the year.
+@param[out] wetProb Probability of a wet day following a wet day, for each day
+    of the year.
+@param[out] dryProb Probability of a wet day following a dry day, for each day
+    of the year.
 */
 static void calc_markov_prob_info(
-    TimeInt n_years,
+    const size_t *nYearsValidDefYears,
     const size_t *nWetDays,
     const size_t *nYearsWithFollowWet,
     const size_t *nYearsWithFollowDry,
@@ -649,7 +662,8 @@ static void calc_markov_prob_info(
 
     for (TimeInt doy = 0; doy < MAX_DAYS; doy++) {
         // Probablity of a wet day for this doy
-        wetDayProbDef = (double) nWetDays[doy] / (double) n_years;
+        wetDayProbDef =
+            (double) nWetDays[doy] / (double) nYearsValidDefYears[doy];
 
         // Probablity of this doy to be a wet day following a wet day
         wetProb[doy] = wetDayProbDef;
@@ -2251,6 +2265,7 @@ void SW_MKV_est_weath_gen_coeff(
                     &coeffInfo[site].yestWet,
                     &coeffInfo[site].doyPPTAvg[doy],
                     &coeffInfo[site].doyPPTSqr[doy],
+                    &coeffInfo[site].nYearsValidDefYears[doy],
                     &doyHasFollowWetDay,
                     &doyHasFollowDryDay
                 );
@@ -2307,7 +2322,7 @@ void SW_MKV_est_weath_gen_coeff(
 
     for (site = 0; site < nActiveSites; site++) {
         calc_markov_prob_info(
-            n_years,
+            coeffInfo[site].nYearsValidDefYears,
             coeffInfo[site].nWetDays,
             coeffInfo[site].nYearsWithFollowWet,
             coeffInfo[site].nYearsWithFollowDry,

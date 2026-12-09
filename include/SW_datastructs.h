@@ -1787,6 +1787,7 @@ typedef struct {
     size_t *nYearsWithFollowDry;
     size_t *nYearsWithYestWet;
     size_t *nYearsWithYestDry;
+    size_t *nYearsValidDefYears;
 
     // mkv_covar.in
     double *wTmax_C;
