@@ -2906,6 +2906,8 @@ for (k0 in seq_len(nrow(listTestRuns))) {
         ),
         ncStrideYears = weatherStrideYears,
         ncStrideStart = listTestRuns[k0, "weatherStrideStart"],
+        # Data set without a known last year: last file ends with its stride
+        ncStrideEnd = NA,
         ncStridePattern = weatherStridePattern
       )
     }
@@ -3053,10 +3055,8 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       RNetCDF::close.nc(nc)
 
       #--- ....*** inWeather sw2: split into files of several years ------
-      # File names follow the stride; the last file ends with the last
-      # simulation year (see generate_weather_filenames() of SOILWAT2);
-      # files contain only years with weather data, e.g., the first file
-      # may start later than its name suggests
+      # File names span full strides ("ncStrideEnd" is NA); files contain
+      # only years with weather data
       if (useWeatherStride) {
         yearsWeather <- sweather[[calendarForcing]][, "Year", drop = TRUE]
         endYearWeather <- listTestRuns[k0, "simEndYear"]
@@ -3067,7 +3067,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
         )
 
         for (yr1 in startYearsFiles) {
-          yr2 <- min(yr1 + weatherStrideYears - 1L, endYearWeather)
+          yr2 <- yr1 + weatherStrideYears - 1L
           fname_weatherFile <- if (identical(weatherStridePattern, "%4d")) {
             sprintf("weather_%4d.nc", yr1)
           } else {

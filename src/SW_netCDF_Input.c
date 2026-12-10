@@ -41,19 +41,23 @@
 /*                   Local Defines                     */
 /* --------------------------------------------------- */
 
-#define NIN_VAR_INPUTS 23
+#define NIN_VAR_INPUTS 24
 
 /* Maximum number of variables per input key */
 #define SW_INNMAXVARS 32
 
-/* Indices within `inWeathStrideInfo` for stride year and stride start */
+/* Indices within `inWeathStrideInfo` for stride years, stride start, and
+   stride end (last year of the weather data set) */
 #define SW_INSTRIDEYR 0
 #define SW_INSTRIDESTART 1
+#define SW_INSTRIDEEND 2
+#define SW_NSTRIDEINFO 3
 
 #define CACHE_VERSION_NAME "cache_version"
 #define CACHE_VERSION 3
 
 /** The tsv nc-input file must contain the following column names */
+// clang-format off
 static const char *const expectedColNames[] = {
     "SW2 input group",
     "SW2 variable",
@@ -74,11 +78,13 @@ static const char *const expectedColNames[] = {
     "ncTAxisName",
     "ncStrideYears",
     "ncStrideStart",
+    "ncStrideEnd",
     "ncStridePattern",
     "ncCalendarOverride",
     "ncVAxisName",
     "Comment"
 };
+// clang-format on
 
 /** Values of the column "SW2 units" of the tsv nc-input file */
 static const char *const swInVarUnits[SW_NINKEYSNC][SW_INNMAXVARS] = {
@@ -4621,28 +4627,40 @@ static void alloc_weath_input_files(
 }
 
 /*
-@brief Generate expected input weather file names based on various
-information provided by the user
+@brief Generate expected input weather file names
 
-@param[in] weathNameFormat User-inputted weather file name format for
-every weather variable
-@param[in] strideInfo Specifies the start/number of years that the
-weather files will follow
-@param[in] weatherInputInfo Specifies
-@param[in] startYr Start year of the simulation
-@param[in] endYr End year of the simulation
-@param[in] readInVars A list of flags specifying the variables that are
-to be read in within the weather input key
-@param[out] outWeathFileNames Generated input file names based on stride
-informatoin
-@param[out] ncWeatherInStartEndYrs Specifies that start/end years of each input
-weather file
-@param[out] numncWeatherInFiles Specifies the number of input files each
-weather variable has
-@param[out] weathStartFileIndex Specifies the index, or file number,
-the generated list of files should start (i.e., we should not assume
-all lists of files start at index 0)
-@param[out] LogInfo LogInfo Holds information on warnings and errors
+Strided input: file `k` covers the years `start + k * n` to
+`start + (k + 1) * n - 1` (`n` years per stride), also the last file;
+the stride that contains the end year of the data set ends with that year.
+Example: n = 5, start 1950, end 2005; EndYear 2003: "1950-1954", ...,
+"2000-2004"; EndYear 2005: ..., "2005-2005".
+
+Unstrided input (`n` is "Inf"): one file from the start to the end year of
+the data set (first/last simulation year if not provided), e.g.,
+"1950-2005".
+
+Errors: data set start after EndYear; data set end before data set start;
+no file overlaps StartYear.
+Warnings: data set start after StartYear (the first file must contain the
+earlier days); data set end before EndYear (later strides are not capped).
+
+@param[in] weathNameFormat File name format of each weather variable,
+    e.g., "weather_%4d-%4d.nc"
+@param[in] strideInfo Years per stride, start year, and end year of the
+    data set (-1 if "Inf" or "NA")
+@param[in] weatherInputInfo Input information of each weather variable
+    (uses the variable name and the stride pattern)
+@param[in] startYr First year of the simulation
+@param[in] endYr Last year of the simulation
+@param[in] readInVars Flags of the weather variables to read
+    (index 0: any variable; variable `v` at `v + 1`)
+@param[out] outWeathFileNames File names `[variable][file]`
+@param[out] ncWeatherInStartEndYrs First and last year of each file
+    `[file][0, 1]`
+@param[out] numncWeatherInFiles Number of files (same for every variable)
+@param[out] weathStartFileIndex Index of the first file that contains
+    StartYear
+@param[out] LogInfo Holds information on warnings and errors
 */
 static void generate_weather_filenames(
     char **weathNameFormat,
@@ -4660,6 +4678,7 @@ static void generate_weather_filenames(
 
     int numStYr = strideInfo[SW_INSTRIDEYR];
     int numStStart = strideInfo[SW_INSTRIDESTART];
+    int numStEnd = strideInfo[SW_INSTRIDEEND];
     int weathVar;
     char *stridePattern = NULL;
     unsigned int beginFileYr;
@@ -4667,12 +4686,62 @@ static void generate_weather_filenames(
     Bool doubleStrVal = swFALSE;
     Bool singleStrVal = swFALSE;
     Bool naStrVal = swFALSE;
+    Bool isUnstrided;
     int sprintfRes = 0;
     int numWeathIn = -1;
     int inFileNum;
     const int infNAVal = -1;
 
     char newFileName[MAX_FILENAMESIZE] = {'\0'};
+
+    if (numStStart > infNAVal && numStEnd > infNAVal && numStEnd < numStStart) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Stride end year (%d) of weather inputs is earlier than the "
+            "stride start year (%d).",
+            numStEnd,
+            numStStart
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* Unstrided input (one file): the file covers the years from the stride
+       start to the stride end; the first/last simulation year is used
+       if the stride start/end is not provided */
+    isUnstrided = (Bool) (numStYr == infNAVal);
+    if (isUnstrided) {
+        if (numStStart == infNAVal) {
+            numStStart = (int) startYr;
+        }
+        numStYr =
+            ((numStEnd > infNAVal) ? numStEnd : (int) endYr) - numStStart + 1;
+    }
+
+    /* Warn once (all weather variables share the stride information) */
+    if (numStStart > (int) startYr && numStStart <= (int) endYr) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Stride start year (%d) of weather inputs is later than the "
+            "start year of the simulation (%u): the first weather file "
+            "is expected to contain days before %d.",
+            numStStart,
+            startYr,
+            numStStart
+        );
+    }
+
+    if (numStEnd > infNAVal && numStEnd < (int) endYr) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Stride end year (last year of the weather data set; %d) is "
+            "earlier than the end year of the simulation (%u).",
+            numStEnd,
+            endYr
+        );
+    }
 
     for (weathVar = 1; weathVar < numVarsInKey[eSW_InWeather]; weathVar++) {
         if (!readInVars[weathVar + 1]) {
@@ -4698,16 +4767,11 @@ static void generate_weather_filenames(
             return; /* Exit function prematurely due to error */
         }
 
-        if (numStYr == infNAVal) {
-            numStYr = (int) (endYr - startYr + 1);
-            numStStart = (int) startYr;
-        }
-
         /* Calculate the number of weather files and start/end year of
            the first one */
         if (numWeathIn == -1) {
             numWeathIn =
-                (naStrVal) ?
+                (naStrVal || isUnstrided) ?
                     1 :
                     (int) ceil((double) (endYr - numStStart + 1) / numStYr);
             *numncWeatherInFiles = numWeathIn;
@@ -4715,6 +4779,10 @@ static void generate_weather_filenames(
 
         beginFileYr = numStStart;
         endFileYr = beginFileYr + numStYr - 1;
+        if (numStEnd > infNAVal && beginFileYr <= (unsigned int) numStEnd &&
+            endFileYr > (unsigned int) numStEnd) {
+            endFileYr = numStEnd;
+        }
 
         SW_NCIN_alloc_weath_input_info(
             outWeathFileNames,
@@ -4738,15 +4806,15 @@ static void generate_weather_filenames(
 
             *numncWeatherInFiles = 1;
 
-            (*ncWeatherInStartEndYrs)[0][0] = endYr - numStYr + 1;
-            (*ncWeatherInStartEndYrs)[0][1] = endYr;
+            (*ncWeatherInStartEndYrs)[0][0] = beginFileYr;
+            (*ncWeatherInStartEndYrs)[0][1] = endFileYr;
 
             continue;
         }
 
         /* Generate every input file */
         inFileNum = 0;
-        while (beginFileYr <= endYr) {
+        while (inFileNum < numWeathIn && beginFileYr <= endYr) {
             if (doubleStrVal) {
                 sprintfRes = snprintf(
                     newFileName,
@@ -4794,11 +4862,14 @@ static void generate_weather_filenames(
             (*ncWeatherInStartEndYrs)[inFileNum][0] = beginFileYr;
             (*ncWeatherInStartEndYrs)[inFileNum][1] = endFileYr;
 
+            /* The last file ends with its stride (not with EndYear),
+               capped by the stride end (last year of the data set) for the
+               stride that contains it */
             beginFileYr += numStYr;
-            if (endFileYr + numStYr <= endYr) {
-                endFileYr += numStYr;
-            } else {
-                endFileYr = endYr;
+            endFileYr = beginFileYr + numStYr - 1;
+            if (numStEnd > infNAVal && beginFileYr <= (unsigned int) numStEnd &&
+                endFileYr > (unsigned int) numStEnd) {
+                endFileYr = numStEnd;
             }
 
             inFileNum++;
@@ -4821,6 +4892,15 @@ static void generate_weather_filenames(
         );
     }
 }
+
+#ifdef SWDEBUG
+// since `generate_weather_filenames` is static we cannot do unit tests unless
+// we set it up as an externed function pointer
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+void (*test_generate_weather_filenames)(char **, const int[], char ***, TimeInt, TimeInt, const Bool[], char ****, unsigned int ***, unsigned int *, unsigned int *, LOG_INFO *) =
+    &generate_weather_filenames;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
 
 /**
 @brief Get the type of a given variable
@@ -6059,6 +6139,19 @@ static void calc_temporal_weather_indices(
 
         /* Increment file and reset all information for a new file */
         if (year > weatherEnd) {
+            if (fileIndex + 1 >= numWeathFiles) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "No weather input file covers the year %u "
+                    "(last file '%s' ends with %u).",
+                    year,
+                    weathInFiles[fileIndex],
+                    weatherEnd
+                );
+                goto freeMem;
+            }
+
             SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0] =
                 (unsigned int) tempStart;
             fileIndex++;
@@ -11382,7 +11475,7 @@ void SW_NCIN_read_input_vars(
         "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t"
         "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t"
         "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t"
-        "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]";
+        "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]";
 
 #if defined(SWDEBUG)
     /* 9 = length of each `%255[^\t]\t` specifier in readLineFormat */
@@ -11404,9 +11497,10 @@ void SW_NCIN_read_input_vars(
        the default value so we can tell that the value hasn't been set yet
 
        0: number of years within a stride
-       1: stride start year */
-    int inWeathStrideInfo[2] = {-2, -2};
-    int tempStrideInfo[2];
+       1: stride start year
+       2: stride end year (last year of the weather data set) */
+    int inWeathStrideInfo[SW_NSTRIDEINFO] = {-2, -2, -2};
+    int tempStrideInfo[SW_NSTRIDEINFO];
 
     const int keyInd = 0;
     const int SWVarNameInd = 1;
@@ -11427,10 +11521,11 @@ void SW_NCIN_read_input_vars(
     const int ncTAxisInd = 16;
     const int ncStYrInd = 17;
     const int ncStStartInd = 18;
-    const int ncStPatInd = 19;
-    const int ncCalendarInd = 20;
-    const int ncVAxisInd = 21;
-    const int userComInd = 22;
+    const int ncStEndInd = 19;
+    const int ncStPatInd = 20;
+    const int ncCalendarInd = 21;
+    const int ncVAxisInd = 22;
+    const int userComInd = 23;
 
     int inKey = -1;
     int inVarNum = -1;
@@ -11442,9 +11537,9 @@ void SW_NCIN_read_input_vars(
     Bool isIndexFile = swFALSE;
     Bool isAllVegVar = swFALSE;
 
-    /* Acceptable non-numerical values for stride year and stride start,
-       respectively */
-    const char *accStrVal[] = {"Inf", "NA"};
+    /* Acceptable non-numerical values for stride year, stride start, and
+       stride end, respectively */
+    const char *accStrVal[SW_NSTRIDEINFO] = {"Inf", "NA", "NA"};
     char **varInfoPtr = NULL;
 
     MyFileName = SW_PathInputs->txtInFiles[eNCIn];
@@ -11481,6 +11576,7 @@ void SW_NCIN_read_input_vars(
             input[ncTAxisInd],
             input[ncStYrInd],
             input[ncStStartInd],
+            input[ncStEndInd],
             input[ncStPatInd],
             input[ncCalendarInd],
             input[ncVAxisInd],
@@ -11606,8 +11702,9 @@ void SW_NCIN_read_input_vars(
                 if (inKey == eSW_InWeather && !isIndexFile) {
                     strInfoInd = SW_INSTRIDEYR;
 
-                    /* Copy stride number of years and stride start year*/
-                    for (index = ncStYrInd; index <= ncStStartInd; index++) {
+                    /* Copy stride number of years, stride start year, and
+                       stride end year */
+                    for (index = ncStYrInd; index <= ncStEndInd; index++) {
                         if (strcmp(input[index], accStrVal[strInfoInd]) == 0) {
                             tempStrideInfo[strInfoInd] = -1;
                         } else {
@@ -11636,20 +11733,25 @@ void SW_NCIN_read_input_vars(
                     /* If the stride informatoin has never been set before,
                        set it; once it's set, check to make sure that the
                        succeeding weather input variables have the same
-                       stride start/number of years */
+                       stride start/end/number of years */
                     if (inWeathStrideInfo[0] == -2) {
-                        inWeathStrideInfo[0] = tempStrideInfo[0];
-                        inWeathStrideInfo[1] = tempStrideInfo[1];
+                        for (index = 0; index < SW_NSTRIDEINFO; index++) {
+                            inWeathStrideInfo[index] = tempStrideInfo[index];
+                        }
                     } else {
-                        if (inWeathStrideInfo[0] != tempStrideInfo[0] ||
-                            inWeathStrideInfo[1] != tempStrideInfo[1]) {
+                        if (inWeathStrideInfo[SW_INSTRIDEYR] !=
+                                tempStrideInfo[SW_INSTRIDEYR] ||
+                            inWeathStrideInfo[SW_INSTRIDESTART] !=
+                                tempStrideInfo[SW_INSTRIDESTART] ||
+                            inWeathStrideInfo[SW_INSTRIDEEND] !=
+                                tempStrideInfo[SW_INSTRIDEEND]) {
 
                             LogError(
                                 LogInfo,
                                 LOGERROR,
                                 "Weather variable '%s' does not have the same "
-                                "stride start year and/or length as the "
-                                "other weather variable(s).",
+                                "stride start year, end year, and/or length "
+                                "as the other weather variable(s).",
                                 input[ncVarNameInd]
                             );
 
@@ -11713,6 +11815,7 @@ void SW_NCIN_read_input_vars(
                     copyInfo = (Bool) (infoIndex != doInputInd &&
                                        infoIndex != ncStYrInd &&
                                        infoIndex != ncStStartInd &&
+                                       infoIndex != ncStEndInd &&
                                        infoIndex != ncCalendarInd &&
                                        infoIndex != ncFileNameInd);
 

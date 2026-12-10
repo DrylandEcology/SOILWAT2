@@ -206,6 +206,8 @@
 * `"SpinupScope"` of `"domain.in"` now counts complete simulation years.
   It is an error if spinup is requested and the scope exceeds the number of
   complete years (e.g., single-year simulation with `"StartDoy"` > 1).
+* New column `"ncStrideEnd"` via `"SW2_netCDF_input_variables.tsv"` with the
+  last year of a strided weather data set (`NA` if unknown).
 
 ## Changes to outputs
 * nc-output file names for unstrided expandable output (for which the time

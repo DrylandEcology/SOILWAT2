@@ -62,7 +62,7 @@ Columns of interest, and excludes:
     - Input key and input name
     - "do input" flags in value
     - Input file name/pattern
-    - St years and stride years start
+    - Stride years, stride start, and stride end
     - Calendar override
     - User comment */
 #define NUM_INPUT_INFO 15
@@ -310,6 +310,14 @@ size_t SW_NCIN_calc_dyn_mem(
     TimeInt n_years,
     TimeInt startDoy
 );
+
+#ifdef SWDEBUG
+// Test hooks: function pointers to static functions, defined in the source
+// file (declared here so that the compiler checks the signatures)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+extern void (*test_generate_weather_filenames)(char **, const int[], char ***, TimeInt, TimeInt, const Bool[], char ****, unsigned int ***, unsigned int *, unsigned int *, LOG_INFO *);
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
 
 #ifdef __cplusplus
 }
