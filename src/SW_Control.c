@@ -190,7 +190,7 @@ static void init_all_runs(
 ) {
     const Bool propMissing = swFALSE;
     const IntU imputeSpan = 5;
-    char *typeCFTemp = "all";
+    char *typeCFTemp = (char *) "all";
 
     size_t site;
     Bool fatalError = swTRUE;

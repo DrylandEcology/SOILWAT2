@@ -1075,10 +1075,10 @@ static void calc_markov_covar_info(
     double u_cov[][2],
     double v_cov[][2][2]
 ) {
-    Bool noneType = (Bool) (Str_CompareI(typeCFTemp, "none") == 0);
-    Bool allType = (Bool) (Str_CompareI(typeCFTemp, "all") == 0);
-    Bool wetType = (Bool) (Str_CompareI(typeCFTemp, "wet") == 0);
-    Bool dryType = (Bool) (Str_CompareI(typeCFTemp, "dry") == 0);
+    Bool noneType = (Bool) (Str_CompareI(typeCFTemp, (char *) "none") == 0);
+    Bool allType = (Bool) (Str_CompareI(typeCFTemp, (char *) "all") == 0);
+    Bool wetType = (Bool) (Str_CompareI(typeCFTemp, (char *) "wet") == 0);
+    Bool dryType = (Bool) (Str_CompareI(typeCFTemp, (char *) "dry") == 0);
 
     double weekMaxAvg;
     double weekMinAvg;
@@ -1198,7 +1198,7 @@ static void impute_values_mean(
         imputeSum = 0.;
         canImpute = swTRUE;
 
-        for (IntU span = 1; span <= imputeSpan && !canImpute; span++) {
+        for (IntU span = 1; span <= imputeSpan && canImpute; span++) {
             // Wrap around if the behind/forward index is less than
             // index 0 and/or greater than inputSize - 1
             behindIndex = (val + inputSize - span) % inputSize;
@@ -1315,6 +1315,20 @@ static IntU impute_u_cov_values_mean(
     return nMissingVals;
 }
 
+#ifdef SWDEBUG
+// Expose the static imputation helpers to unit tests.
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+void (*test_impute_values_mean)(IntU, IntU, double[]) = &impute_values_mean;
+IntU (*test_count_and_impute_values_mean)(IntU, IntU, double[], Bool) =
+    &count_and_impute_values_mean;
+IntU (*test_impute_v_cov_values_mean)(
+    IntU, double[MAX_WEEKS][2][2], IntU, IntU, Bool
+) = &impute_v_cov_values_mean;
+IntU (*test_impute_u_cov_values_mean)(IntU, double[MAX_WEEKS][2], IntU, Bool) =
+    &impute_u_cov_values_mean;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
+
 /**
 @brief Check estimated Markov coefficients for missing values.
 
@@ -1335,7 +1349,7 @@ static void check_valid_markov_impute(
     LOG_INFO *LogInfo
 ) {
     const Bool imputeTypeMean =
-        (Bool) (Str_CompareI((char *) imputeType, "mean") == 0);
+        (Bool) (Str_CompareI((char *) imputeType, (char *) "mean") == 0);
     const IntU nCovVarsSide = 2;
 
     const SW_MARKOV_IMPUTE_SERIES series[] = {

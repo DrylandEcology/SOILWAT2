@@ -18,6 +18,14 @@ extern void (*test_mvnorm)(double *, double *, double, double, double, double, d
 extern void (*test_temp_correct_wetdry)(
     double *, double *, double, double, double, double, double
 );
+extern void (*test_impute_values_mean)(IntU, IntU, double[]);
+extern IntU (*test_count_and_impute_values_mean)(IntU, IntU, double[], Bool);
+extern IntU (*test_impute_v_cov_values_mean)(
+    IntU, double[MAX_WEEKS][2][2], IntU, IntU, Bool
+);
+extern IntU (*test_impute_u_cov_values_mean)(
+    IntU, double[MAX_WEEKS][2], IntU, Bool
+);
 
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -406,5 +414,140 @@ TEST(WeatherGeneratorTest, WeatherGeneratorWetDryTemperatureCorrection) {
     EXPECT_LE(tmin, tmax);
 
     SW_MKV_deconstruct(&SW_MarkovIn);
+}
+
+TEST(WeatherGeneratorTest, ImputeValuesMeanUsesCircularNeighbors) {
+    IntU const nValues = 4;
+    IntU const imputeSpan = 1;
+    double const missingValue = SW_MISSING;
+    double const expectedMean = 3.;
+    double const expectedWrappedMean = 5.;
+    double values[] = {1., missingValue, 5., 7.};
+    double wrappedValues[] = {missingValue, 2., 4., 8.};
+
+    (test_impute_values_mean)(nValues, imputeSpan, values);
+
+    EXPECT_DOUBLE_EQ(values[0], 1.);
+    EXPECT_DOUBLE_EQ(values[1], expectedMean);
+    EXPECT_DOUBLE_EQ(values[2], 5.);
+    EXPECT_DOUBLE_EQ(values[3], 7.);
+
+    (test_impute_values_mean)(nValues, imputeSpan, wrappedValues);
+    EXPECT_DOUBLE_EQ(wrappedValues[0], expectedWrappedMean);
+}
+
+TEST(WeatherGeneratorTest, ImputeValuesMeanLeavesUnfillableValuesMissing) {
+    IntU const nValues = 4;
+    IntU const imputeSpan = 1;
+    IntU const shortSeriesSize = 3;
+    IntU const zeroSpan = 0;
+    IntU const largeSpan = nValues + 1;
+    double const missingValue = SW_MISSING;
+    double values[] = {1., missingValue, missingValue, 4.};
+    double zeroSpanValues[] = {1., missingValue, 3.};
+
+    (test_impute_values_mean)(nValues, imputeSpan, values);
+
+    EXPECT_DOUBLE_EQ(values[0], 1.);
+    EXPECT_TRUE(missing(values[1]));
+    EXPECT_TRUE(missing(values[2]));
+    EXPECT_DOUBLE_EQ(values[3], 4.);
+
+    (test_impute_values_mean)(shortSeriesSize, zeroSpan, zeroSpanValues);
+    EXPECT_TRUE(missing(zeroSpanValues[1]));
+
+    (test_impute_values_mean)(shortSeriesSize, shortSeriesSize, zeroSpanValues);
+    EXPECT_TRUE(missing(zeroSpanValues[1]));
+
+    (test_impute_values_mean)(shortSeriesSize, largeSpan, zeroSpanValues);
+    EXPECT_TRUE(missing(zeroSpanValues[1]));
+}
+
+TEST(WeatherGeneratorTest, CountAndImputeValuesMeanCountsBeforeImputation) {
+    IntU const nValues = 4;
+    IntU const imputeSpan = 1;
+    IntU const expectedMissingCount = 1;
+    double const missingValue = SW_MISSING;
+    double const expectedMean = 4.;
+    double values[] = {2., missingValue, 6., 8.};
+    double unchangedValues[] = {2., missingValue, 6., 8.};
+
+    EXPECT_EQ(
+        (test_count_and_impute_values_mean) (nValues, imputeSpan, values, swTRUE
+        ),
+        expectedMissingCount
+    );
+    EXPECT_DOUBLE_EQ(values[1], expectedMean);
+
+    EXPECT_EQ(
+        (test_count_and_impute_values_mean) (nValues,
+                                             imputeSpan,
+                                             unchangedValues,
+                                             swFALSE),
+        expectedMissingCount
+    );
+    EXPECT_TRUE(missing(unchangedValues[1]));
+}
+
+TEST(WeatherGeneratorTest, ImputeVCovValuesMeanUpdatesSelectedCell) {
+    IntU const imputeSpan = 1;
+    IntU const row = 1;
+    IntU const col = 0;
+    IntU const nCovarianceVars = 2;
+    IntU const expectedMissingCount = 1;
+    double const missingValue = SW_MISSING;
+    double const rowOffset = 100.;
+    double const colOffset = 10.;
+    double const previousWeekValue = 10.;
+    double const nextWeekValue = 30.;
+    double const expectedMean = 20.;
+    double v_cov[MAX_WEEKS][2][2];
+
+    for (IntU week = 0; week < MAX_WEEKS; week++) {
+        for (IntU cellRow = 0; cellRow < nCovarianceVars; cellRow++) {
+            for (IntU cellCol = 0; cellCol < nCovarianceVars; cellCol++) {
+                v_cov[week][cellRow][cellCol] =
+                    rowOffset * cellRow + colOffset * cellCol + week;
+            }
+        }
+    }
+
+    v_cov[0][row][col] = previousWeekValue;
+    v_cov[1][row][col] = missingValue;
+    v_cov[2][row][col] = nextWeekValue;
+
+    EXPECT_EQ(
+        (test_impute_v_cov_values_mean) (imputeSpan, v_cov, row, col, swTRUE),
+        expectedMissingCount
+    );
+    EXPECT_DOUBLE_EQ(v_cov[1][row][col], expectedMean);
+}
+
+TEST(WeatherGeneratorTest, ImputeUCovValuesMeanUpdatesSelectedColumn) {
+    IntU const imputeSpan = 1;
+    IntU const col = 1;
+    IntU const expectedMissingCount = 1;
+    double const missingValue = SW_MISSING;
+    double const colOffset = 100.;
+    double const previousWeekValue = 2.;
+    double const nextWeekValue = 8.;
+    double const expectedMean = 5.;
+    double u_cov[MAX_WEEKS][2];
+
+    for (IntU week = 0; week < MAX_WEEKS; week++) {
+        for (IntU currentCol = 0; currentCol < 2; currentCol++) {
+            u_cov[week][currentCol] = colOffset * currentCol + week;
+        }
+    }
+
+    u_cov[0][col] = previousWeekValue;
+    u_cov[1][col] = missingValue;
+    u_cov[2][col] = nextWeekValue;
+
+    EXPECT_EQ(
+        (test_impute_u_cov_values_mean) (imputeSpan, u_cov, col, swTRUE),
+        expectedMissingCount
+    );
+    EXPECT_DOUBLE_EQ(u_cov[1][col], expectedMean);
 }
 } // namespace
