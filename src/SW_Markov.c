@@ -591,7 +591,8 @@ static void get_markov_prob_info(
 
         coeffInfo->doyPPTAvg[doy] =
             get_running_mean(coeffInfo->nWetDays[doy], prevMean, ppt);
-        coeffInfo->doyPPTSqr[doy] =
+
+        coeffInfo->doyPPTSqr[doy] +=
             get_running_sqr(prevMean, coeffInfo->doyPPTAvg[doy], ppt);
     }
 
@@ -785,7 +786,7 @@ static void handle_var_running_sqr(
     } else {
         (*nValidVals)++;
 
-        *val = get_running_sqr(prevMean, currMean, weeklyVal);
+        *val += get_running_sqr(prevMean, currMean, weeklyVal);
     }
 }
 
