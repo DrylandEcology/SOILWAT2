@@ -1219,6 +1219,38 @@ static size_t n_cache_dyn_years(TimeInt nYearsDynamicLong) {
 }
 
 /**
+@brief Check if a variable of category `SW_VEGPROD_SIM` is stored in the
+cache file
+
+All variables of the category are cached with dynamic vegetation
+(`veg_method` 2); with only a dynamic lower boundary of soil temperature
+(`methodMaxDepthSoilTemperature` 1), the annual mean air temperature history
+(`annTemp`) and its long-term mean (`annTempLongAvg`) are cached, i.e., the
+values that `update_veg_yearly()` uses and updates in that case.
+
+The variables are identified by their names in `cacheVarNames[][]`
+(not by their positions), so that the selection does not depend on the
+order of the variables within the category.
+
+@param[in] varName Name of the cache variable (see `cacheVarNames[][]`)
+@param[in] dynVegProd Flag if vegetation is estimated dynamically
+@param[in] maxDepthTemp Flag if the lower boundary of soil temperature is
+    the long-term mean air temperature
+
+@return swTRUE if the variable is cached, swFALSE otherwise
+*/
+static Bool cache_vegprodsim_var_selected(
+    const char *varName, Bool dynVegProd, Bool maxDepthTemp
+) {
+    if (dynVegProd) {
+        return swTRUE;
+    }
+
+    return (Bool) (maxDepthTemp && (strcmp(varName, "annTemp") == 0 ||
+                                    strcmp(varName, "annTempLongAvg") == 0));
+}
+
+/**
 @brief Reset values of inactive sites in an array before use to fill
 values of the same type for netCDFs, i.e., NC_FILL_DOUBLE, NC_FILL_UINT,
 NC_FILL_INT
@@ -13325,10 +13357,14 @@ void SW_NCIN_create_cache_file(
                      sw_template->VegEstabIn.use));
 
         nVars = nCacheVarsInCats[category];
-        nVars = (category == vegProdSimCat && maxDepthTemp && !dynVegProd) ?
-                    1 :
-                    nVars;
         for (var = 0; var < nVars && handleCat; var++) {
+            if (category == vegProdSimCat &&
+                !cache_vegprodsim_var_selected(
+                    cacheVarNames[category][var], dynVegProd, maxDepthTemp
+                )) {
+                continue;
+            }
+
             dimIdx = startDimIdx;
             globalDimIdx = 0;
 
@@ -13625,11 +13661,14 @@ void SW_NCIN_handle_cache_vals(
                      vegEstabCount > 0));
 
         nCacheVars = nCacheVarsInCats[cacheCat];
-        nCacheVars =
-            (cacheCat == vegProdSimCat && maxDepthTemp && !dynVegProd) ?
-                1 :
-                nCacheVars;
         for (cacheVar = 0; cacheVar < nCacheVars && handleCat; cacheVar++) {
+            if (cacheCat == vegProdSimCat &&
+                !cache_vegprodsim_var_selected(
+                    cacheVarNames[cacheCat][cacheVar], dynVegProd, maxDepthTemp
+                )) {
+                continue;
+            }
+
             size_t start[MAX_NUM_DIMS] = {0};
             size_t count[MAX_NUM_DIMS] = {0};
             startNDims = 1;

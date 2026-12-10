@@ -155,6 +155,20 @@ listTestRuns <- utils::read.csv(
 
 stopifnot(anyDuplicated(listTestRuns[["testrun"]]) == 0L)
 
+# Slow dynamics are set separately, so that each option that selects cached
+# state variables (see `SW_NCIN_handle_cache_vals()`) can be tested alone:
+#   * dynTsoilBoundary: soil temperature at maximum depth from the long-term
+#     mean air temperature (methodMaxDepthSoilTemperature = 1)
+#   * dynAlbedo: dynamic surface albedo (methodAlbedo = 1)
+#   * dynVegetation: dynamic vegetation (veg_method = 2)
+stopifnot(
+  vapply(
+    listTestRuns[c("dynTsoilBoundary", "dynAlbedo", "dynVegetation")],
+    function(x) all(x %in% c("yes", "no")),
+    FUN.VALUE = NA
+  )
+)
+
 nTotalTestRuns <- nrow(listTestRuns)
 
 if (reqTestRuns > 0L) {
@@ -2024,7 +2038,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     )
   }
 
-  if (identical(listTestRuns[k0, "slowDynamics"], "yes")) {
+  if (identical(listTestRuns[k0, "dynTsoilBoundary"], "yes")) {
     # Activate slow-dynamic estimation of soil temperature boundary
     setTxtInput(
       filename = fname,
@@ -2038,7 +2052,9 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       value = 999, # junk value
       classic = TRUE
     )
+  }
 
+  if (identical(listTestRuns[k0, "dynAlbedo"], "yes")) {
     # Activate dynamic surface albedo
     setTxtInput(
       filename = fname,
@@ -2103,7 +2119,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   fname_tasclim <- file.path(dir_site, "tas-clim.nc")
 
   if (
-    !identical(listTestRuns[k0, "slowDynamics"], "yes") &&
+    !identical(listTestRuns[k0, "dynTsoilBoundary"], "yes") &&
       !file.exists(fname_tasclim)
   ) {
     tasclim <- round(
@@ -2153,7 +2169,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   fname_soilalbedo <- file.path(dir_site, "albedosoil.nc")
 
   if (
-    identical(listTestRuns[k0, "slowDynamics"], "yes") &&
+    identical(listTestRuns[k0, "dynAlbedo"], "yes") &&
       !file.exists(fname_soilalbedo)
   ) {
     alpha_soil_dry <- round(swin@site@AlbedoSoilDry, digits = nDigsSite)
@@ -2245,7 +2261,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   #--- ..** inSite: set ncinputs.tsv ------
   toggleNCInputTSV(filename = fname_ncintsv, inkeys = "inSite", value = 1L)
 
-  if (identical(listTestRuns[k0, "slowDynamics"], "yes")) {
+  if (identical(listTestRuns[k0, "dynTsoilBoundary"], "yes")) {
     # Deactivate Tsoil_constant as input
     toggleNCInputTSV(
       filename = fname_ncintsv,
@@ -2253,7 +2269,9 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       sw2vars = "Tsoil_constant",
       value = 0L
     )
-  } else {
+  }
+
+  if (!identical(listTestRuns[k0, "dynAlbedo"], "yes")) {
     # Deactivate soil albedo parameters as input
     toggleNCInputTSV(
       filename = fname_ncintsv,
@@ -2289,7 +2307,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   #--- ..** inSite: set siteparam.in ------
   fname <- file.path(dir_testRun, "Input", "siteparam.in")
 
-  if (identical(listTestRuns[k0, "slowDynamics"], "yes")) {
+  if (identical(listTestRuns[k0, "dynAlbedo"], "yes")) {
     # Soil albedo parameters from nc-inputs (not from txt-inputs)
     setTxtInput(
       filename = fname,
@@ -2826,7 +2844,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   #--- ..** inVeg: set veg.in ------
   fname <- file.path(dir_testRun, "Input", "veg.in")
 
-  if (identical(listTestRuns[k0, "slowDynamics"], "yes")) {
+  if (identical(listTestRuns[k0, "dynVegetation"], "yes")) {
     setTxtInput(
       filename = fname,
       tag = "# 0 - Use composition and biomass inputs from veg.in or veg.nc$",
@@ -2934,7 +2952,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       # Dynamic vegetation is undefined without precipitation (0 / 0):
       # use weather of example site at every site/gridcell
       useExampleWeatherEverywhere <- identical(
-        listTestRuns[k0, "slowDynamics"],
+        listTestRuns[k0, "dynVegetation"],
         "yes"
       )
       tmax <- round(

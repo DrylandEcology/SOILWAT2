@@ -115,6 +115,7 @@ implementedReferences <- c(
   "example-spinup",
   "example-spinup-slowDyn",
   "example-spinup-slowDyn-unlimitedTime",
+  "example-spinup-dynTsoil",
   "example-spinup-startDoy100",
   "example-monthlyRSDS"
 )
@@ -229,8 +230,15 @@ for (k0 in seq_along(dir_refRuns)) {
   }
 
   #--- * Turn on (slow) dynamics ----
-  # (vegetation, soil temperature boundary, albedo)
-  if (grepl("slowDyn", basename(dir_refRuns[[k0]]), fixed = TRUE)) {
+  # "slowDyn": soil temperature boundary, albedo, and vegetation;
+  # "dynTsoil": soil temperature boundary only
+  # (see columns "dynTsoilBoundary", "dynAlbedo", "dynVegetation" of
+  # "metadata_testRuns.csv")
+  hasSlowDyn <- grepl("slowDyn", basename(dir_refRuns[[k0]]), fixed = TRUE)
+  hasDynTsoil <- hasSlowDyn ||
+    grepl("dynTsoil", basename(dir_refRuns[[k0]]), fixed = TRUE)
+
+  if (hasDynTsoil) {
     fname <- file.path(dir_refRuns[[k0]], "Input", "siteparam.in")
     setTxtInput(
       filename = fname,
@@ -244,6 +252,10 @@ for (k0 in seq_along(dir_refRuns)) {
       value = 999, # junk value
       classic = TRUE
     )
+  }
+
+  if (hasSlowDyn) {
+    fname <- file.path(dir_refRuns[[k0]], "Input", "siteparam.in")
     setTxtInput(
       filename = fname,
       tag = "# method for surface albedo",
