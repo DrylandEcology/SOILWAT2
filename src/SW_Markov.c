@@ -565,56 +565,75 @@ current day's classification.
 @param[in] ppt Observed precipitation for the current day.
 @param[in] wetLimitCM Precipitation threshold; a non-missing value strictly
 above it is considered wet.
-@param[in,out] nWetDays Running count of wet days.
-@param[in,out] pptMissing Whether any precipitation value for this day of year
-has been missing.
-@param[in,out] yestWet Previous day's wet/dry state on input; updated to the
-current day's classification.
-@param[in,out] doyPPTAvg Running mean of wet-day precipitation.
-@param[in,out] doyPPTSqr Running squared-deviation accumulator for wet-day
-precipitation.
-@param[in,out] nYearsValidDefYears Count incremented when the current day is
-classified as wet.
-@param[in,out] doyHasFollowWet Set to true if the previous day was wet.
-@param[in,out] doyHasFollowDry Set to true if the previous day was dry.
+@param[in] doy Zero-based day of year currently being processed.
+@param[in] firstDayOfSim Whether the current day is the first day of the
+simulation.
+@param[in,out] coeffInfo Weather-generation coefficient information to update
+for the current day.
 */
 static void get_markov_prob_info(
     double ppt,
     double wetLimitCM,
-    size_t *nWetDays,
-    Bool *pptMissing,
-    Bool *yestWet,
-    double *doyPPTAvg,
-    double *doyPPTSqr,
-    size_t *nYearsValidDefYears,
-    Bool *doyHasFollowWet,
-    Bool *doyHasFollowDry
+    TimeInt doy,
+    Bool firstDayOfSim,
+    SW_WGEN_COEFF_INFO *coeffInfo
 ) {
-    double prevMean = *doyPPTAvg;
-    Bool missingPPT = missing(ppt);
+    // NOLINTBEGIN(clang-analyzer-core.NullDereference)
+    double prevMean = coeffInfo->doyPPTAvg[doy];
+    Bool missingPPT = (Bool) missing(ppt);
 
     Bool isWet = (Bool) (!missingPPT && GT(ppt, wetLimitCM));
+    Bool doyHasFollowWetDay = swFALSE;
+    Bool doyHasFollowDryDay = swFALSE;
 
     if (isWet) {
-        (*nWetDays)++;
+        coeffInfo->nWetDays[doy]++;
 
-        *doyPPTAvg = get_running_mean(*nWetDays, prevMean, ppt);
-        *doyPPTSqr = get_running_sqr(prevMean, *doyPPTAvg, ppt);
+        coeffInfo->doyPPTAvg[doy] =
+            get_running_mean(coeffInfo->nWetDays[doy], prevMean, ppt);
+        coeffInfo->doyPPTSqr[doy] =
+            get_running_sqr(prevMean, coeffInfo->doyPPTAvg[doy], ppt);
     }
 
     if (!missingPPT) {
-        (*nYearsValidDefYears)++;
+        coeffInfo->nYearsValidDefYears[doy]++;
     }
 
-    *pptMissing = (Bool) (*pptMissing || missingPPT);
+    coeffInfo->pptMissing[doy] =
+        (Bool) (coeffInfo->pptMissing[doy] || missingPPT);
 
-    if (*yestWet) {
-        *doyHasFollowWet = *yestWet;
-    } else {
-        *doyHasFollowDry = (Bool) (!*yestWet);
+    if (!firstDayOfSim) {
+        if (coeffInfo->yestWet) {
+            doyHasFollowWetDay = coeffInfo->yestWet;
+        } else {
+            doyHasFollowDryDay = (Bool) (!coeffInfo->yestWet);
+        }
     }
 
-    *yestWet = isWet;
+    coeffInfo->yestWet = isWet;
+
+    if (!firstDayOfSim) {
+        if (doyHasFollowWetDay) {
+            coeffInfo->nYearsWithYestWet[doy]++;
+
+            // Wet day follows a wet yesterday, `yest` is updated
+            // to today's status
+            if (isWet) {
+                coeffInfo->nYearsWithFollowWet[doy]++;
+            }
+        }
+
+        if (doyHasFollowDryDay) {
+            coeffInfo->nYearsWithYestDry[doy]++;
+
+            // Dry day follows a wet yesterday, `yest` is updated
+            // to today's status
+            if (!isWet) {
+                coeffInfo->nYearsWithFollowDry[doy]++;
+            }
+        }
+    }
+    // NOLINTEND(clang-analyzer-core.NullDereference)
 }
 
 /**
@@ -2243,30 +2262,15 @@ void SW_MKV_est_weath_gen_coeff(
 
             nDaysInYear = Time_get_lastdoy_y(year + SW_Domain->startyr);
             for (doy = 0; doy < nDaysInYear; doy++) {
-                Bool doyHasFollowWetDay = swFALSE;
-                Bool doyHasFollowDryDay = swFALSE;
 
                 // NOLINTBEGIN(clang-analyzer-core.NullDereference)
                 get_markov_prob_info(
                     SW_Runs[site].RunIn.weathRunAllHist[yearIndex].ppt[doy],
                     wetLimitCM,
-                    &coeffInfo[site].nWetDays[doy],
-                    &coeffInfo[site].pptMissing[doy],
-                    &coeffInfo[site].yestWet,
-                    &coeffInfo[site].doyPPTAvg[doy],
-                    &coeffInfo[site].doyPPTSqr[doy],
-                    &coeffInfo[site].nYearsValidDefYears[doy],
-                    &doyHasFollowWetDay,
-                    &doyHasFollowDryDay
+                    doy,
+                    (Bool) (year == 0 && doy == 0),
+                    &coeffInfo[site]
                 );
-
-                if (doyHasFollowWetDay) {
-                    coeffInfo[site].nYearsWithFollowWet[doy]++;
-                }
-
-                if (doyHasFollowDryDay) {
-                    coeffInfo[site].nYearsWithFollowDry[doy]++;
-                }
                 // NOLINTEND(clang-analyzer-core.NullDereference)
 
                 get_markov_covar_info(
