@@ -1790,6 +1790,9 @@ typedef struct {
     size_t *nYearsValidDefYears;
 
     // mkv_covar.in
+    Bool *wTMaxMissing;
+    Bool *wTMinMissing;
+
     double *wTmax_C;
     double *wTmin_C;
     double *tMaxVar;
