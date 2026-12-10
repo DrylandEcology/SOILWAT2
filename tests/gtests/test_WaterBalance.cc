@@ -34,6 +34,26 @@ namespace {
    all example years are slow with sanitizers.
 */
 
+/* In nc mode, the daily simulation takes the weather of each year from the
+   template run (`SW_Run_Template`) and not from `SW_Run`: copy the weather
+   that a test prepared in `SW_Run`; otherwise, nothing to do */
+void copyWeatherToTemplate(
+    SW_RUN *templateRun, const SW_RUN *testRun, TimeInt n_years
+) {
+#if defined(SWNETCDF)
+    TimeInt i;
+
+    for (i = 0; i < n_years; i++) {
+        templateRun->RunIn.weathRunAllHist[i] =
+            testRun->RunIn.weathRunAllHist[i];
+    }
+#else
+    (void) templateRun;
+    (void) testRun;
+    (void) n_years;
+#endif
+}
+
 // default run == 'testing' example1 (all example years)
 TEST_F(WaterBalanceFixtureTest, WaterBalanceExample1) {
     int i;
@@ -1191,6 +1211,8 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymet) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    copyWeatherToTemplate(&SW_Run_Template, &SW_Run, n_years);
+
     SW_Domain.SW_ConstInfo.ModelSim.doOutput = swFALSE;
     SW_CTL_prepare_simulation(
         &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -1327,14 +1349,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithDaymetMonthlyCloudCover) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
-#if defined(SWNETCDF)
-    // nc mode: the daily simulation takes the weather of each year from the
-    // template (not from `SW_Run`)
-    for (i = 0; i < (int) n_years; i++) {
-        SW_Run_Template.RunIn.weathRunAllHist[i] =
-            SW_Run.RunIn.weathRunAllHist[i];
-    }
-#endif
+    copyWeatherToTemplate(&SW_Run_Template, &SW_Run, n_years);
 
     // Daily weather holds interpolated mean monthly cloud cover
     lastDoy = Time_get_lastdoy_y(SW_Run.ModelIn->endyr);
@@ -1503,6 +1518,8 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithGridMET) {
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
 
+    copyWeatherToTemplate(&SW_Run_Template, &SW_Run, n_years);
+
     SW_CTL_prepare_simulation(
         &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
     );
@@ -1632,6 +1649,8 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype1) {
     sw_fail_on_error(
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
+
+    copyWeatherToTemplate(&SW_Run_Template, &SW_Run, n_years);
 
     SW_CTL_prepare_simulation(
         &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
@@ -1765,6 +1784,8 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithMACAtype2) {
     sw_fail_on_error(
         ROOT_PROC, &LogInfo
     ); // exit test program if unexpected error
+
+    copyWeatherToTemplate(&SW_Run_Template, &SW_Run, n_years);
 
     SW_CTL_prepare_simulation(
         &SW_Domain, NULL, &SW_Run_Template, &SW_Run, &LogInfo, &LogInfo
