@@ -1,18 +1,18 @@
 #include "include/generic.h"        // for Bool, swTRUE, swFALSE, GT
 #include "include/SW_Carbon.h"      // for SW_CBN_deconstruct, SW_CBN_alloc_ppm
-#include "include/SW_Control.h"     // for SW_CTL_clear_model
+#include "include/SW_Control.h"     // for SW_CTL_clear_model, SW_CTL_init_run
 #include "include/SW_datastructs.h" // for SW_CLIMATE_CLIM, SW_CLIMATE...
 #include "include/SW_Defines.h"     // for SW_MISSING, NVEGTYPES, ForE...
 #include "include/SW_Main_lib.h"    // for sw_fail_on_error
 #include "include/SW_Model.h"       // for SW_MDL_new_year
 #include "include/SW_VegProd.h"     // for estimatePotNatVegComposition
 #include "include/SW_Weather.h"     // for calcSiteClimate, SW_WTH_read
-#include "include/Times.h"          // for Aug
+#include "include/Times.h"          // for Aug, isleapyear
 #include "tests/gtests/sw_testhelpers.h" // for VegProdFixtureTest, tol6, tol3
 #include "gmock/gmock.h"                 // for HasSubstr, MakePredicateFor...
 #include "gtest/gtest.h"                 // for Test, Message, TestPartResul...
 #include <stddef.h>                      // for NULL
-#include <string.h>                      // for memcpy, memset
+#include <string.h>                      // for memcmp, memcpy, memset
 
 using ::testing::HasSubstr;
 
@@ -2075,6 +2075,130 @@ TEST_F(VegProdFixtureTest, CalcAnnClimConditions) {
 
     SW_VPD_deconstruct(&SW_VegProdSim);
     SW_WTH_deconstruct(&SW_Run.RunIn.weathRunAllHist);
+}
+
+TEST_F(VegProdFixtureTest, VegProdCalcDailyVegAfterRestart) {
+    /*  ================================================================
+            Tests that `SW_VPD_calc_daily_veg()` recalculates the daily
+            vegetation arrays that `SW_VPD_new_year()` produced, i.e.,
+            the daily arrays after a restart within a year (where they
+            are not restored from a cache file) are identical to those
+            of an uninterrupted simulation;
+            for a leap year and a non-leap year
+
+            Note: this tests the recalculation, not its call site;
+            that `begin_year_site()` calls `SW_VPD_calc_daily_veg()` after
+            a restart within a year is checked only by the restart runs
+            of the ncTestRuns
+        ================================================================  */
+    const int nDailyVars = 10;
+    const TimeInt nTestYears = 2;
+    TimeInt testYear;
+    TimeInt doy;
+    int k;
+    int iv;
+    int nDiffs;
+
+    VegTypeSim *vegSim = &SW_Run.VegProdSim.veg;
+    VegTypeSim expVegSim;
+
+    double(*dailyArrays[])[MAX_DAYS + 1] = {
+        vegSim->litter_daily,
+        vegSim->biomass_daily,
+        vegSim->pct_live_daily,
+        vegSim->veg_height_daily,
+        vegSim->lai_conv_daily,
+        vegSim->lai_live_daily,
+        vegSim->bLAI_total_daily,
+        vegSim->biolive_daily,
+        vegSim->biodead_daily,
+        vegSim->total_agb_daily
+    };
+    double(*expDailyArrays[])[MAX_DAYS + 1] = {
+        expVegSim.litter_daily,
+        expVegSim.biomass_daily,
+        expVegSim.pct_live_daily,
+        expVegSim.veg_height_daily,
+        expVegSim.lai_conv_daily,
+        expVegSim.lai_live_daily,
+        expVegSim.bLAI_total_daily,
+        expVegSim.biolive_daily,
+        expVegSim.biodead_daily,
+        expVegSim.total_agb_daily
+    };
+
+    // Example inputs start with a leap year (1980)
+    ASSERT_EQ(isleapyear(SW_Run.ModelIn->startyr), swTRUE);
+
+    // Allocate and calculate run-specific values, e.g., co2_multipliers
+    SW_CTL_init_run(&SW_Run, &LogInfo, &LogInfo);
+    sw_fail_on_error(
+        ROOT_PROC, &LogInfo
+    ); // exit test program if unexpected error
+
+    for (testYear = 0; testYear < nTestYears; testYear++) {
+        SW_Run.ModelSim->year = SW_Run.ModelIn->startyr + testYear;
+        SW_MDL_new_year(SW_Run.ModelIn, SW_Run.ModelSim);
+
+        // Uninterrupted simulation: daily arrays from `SW_VPD_new_year()`;
+        // no dynamic vegetation or soil temperature boundary, i.e.,
+        // annual predictors are not needed
+        SW_VPD_new_year(
+            SW_Run.RunIn.weathRunAllHist,
+            SW_Run.ModelSim,
+            &SW_Run.VegProdSim,
+            &SW_Run.SoilSim,
+            SW_Run.VegProdIn->isBiomAsIf100Cover,
+            VEG_METHOD_FILE,
+            SW_Run.ModelSim->yearIdx,
+            SW_Run.VegProdIn->nYearsDynamicShort,
+            SW_Run.VegProdIn->nYearsDynamicLong,
+            0,
+            &SW_Run.RunIn.VegProdRunIn,
+            vegSim,
+            &SW_Run.VegProdIn->veg,
+            &LogInfo
+        );
+        sw_fail_on_error(
+            ROOT_PROC, &LogInfo
+        ); // exit test program if unexpected error
+
+        memcpy(&expVegSim, vegSim, sizeof(VegTypeSim));
+
+        // Restart within the year: daily arrays hold other values
+        for (iv = 0; iv < nDailyVars; iv++) {
+            ForEachVegType(k) {
+                for (doy = 0; doy <= MAX_DAYS; doy++) {
+                    dailyArrays[iv][k][doy] = SW_MISSING;
+                }
+            }
+        }
+
+        SW_VPD_calc_daily_veg(
+            SW_Run.ModelSim,
+            &SW_Run.RunIn.VegProdRunIn,
+            SW_Run.VegProdIn->isBiomAsIf100Cover,
+            vegSim,
+            &SW_Run.VegProdIn->veg
+        );
+
+        // Daily arrays are base1 and cover all days of the year;
+        // values must be identical (bitwise)
+        nDiffs = 0;
+        for (iv = 0; iv < nDailyVars; iv++) {
+            ForEachVegType(k) {
+                if (memcmp(
+                        &dailyArrays[iv][k][1],
+                        &expDailyArrays[iv][k][1],
+                        sizeof(double) * SW_Run.ModelSim->lastdoy
+                    ) != 0) {
+                    nDiffs++;
+                }
+            }
+        }
+
+        EXPECT_EQ(nDiffs, 0) << "year = " << SW_Run.ModelSim->year;
+    }
 }
 
 TEST_F(VegProdFixtureTest, CalcVegPredictorVals) {

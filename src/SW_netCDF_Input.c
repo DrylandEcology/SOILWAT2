@@ -54,7 +54,7 @@
 #define SW_NSTRIDEINFO 3
 
 #define CACHE_VERSION_NAME "cache_version"
-#define CACHE_VERSION 3
+#define CACHE_VERSION 4
 
 /** The tsv nc-input file must contain the following column names */
 // clang-format off
@@ -413,18 +413,15 @@ static const char *const possInKeys[] = {
 };
 
 /** Cache file information */
-static const int nCacheDims = 10;
-static const int nCacheCategories = 18;
-static const int eiv_max_daysp1 = 0;
-static const int eiv_max_layers = 1;
-static const int eiv_max_years = 2;
-static const int eiv_max_species = 3;
-static const int eiv_pft = 4;
-static const int eiv_periods = 5;
-static const int eiv_max_rgr = 6;
-static const int eiv_bio_effects = 7;
-static const int eiv_vegestab_count = 8;
-static const int eiv_long_dyn = 9;
+static const int nCacheDims = 7;
+static const int nCacheCategories = 17;
+static const int eiv_max_layers = 0;
+static const int eiv_max_species = 1;
+static const int eiv_pft = 2;
+static const int eiv_periods = 3;
+static const int eiv_max_rgr = 4;
+static const int eiv_vegestab_count = 5;
+static const int eiv_long_dyn = 6;
 
 static const int nCacheVarsInCats[] = {
     1,  /* SW_DOMAIN */
@@ -433,7 +430,6 @@ static const int nCacheVarsInCats[] = {
     2,  /* SW_ST_SIM */
     7,  /* SW_VEGESTAB_SIM */
     44, /* SW_VEGPROD_SIM */
-    11, /* SW_VEGPROD_SIM - VegTypeSim */
     9,  /* SW_SOILWAT_SIM */
     18, /* SW_WEATHER_OUTPUTS - accu */
     18, /* SW_WEATHER_OUTPUTS - oagg */
@@ -534,19 +530,6 @@ static const char *const cacheVarNames[][53] = {
      "grass3_fcover",
      "grass4_fcover",
      "bare_fcover"},
-
-    /* SW_VEGPROD_SIM - VegTypeSim */
-    {"litter_daily",
-     "biomass_daily",
-     "pct_live_daily",
-     "veg_height_daily",
-     "lai_conv_daily",
-     "lai_live_daily",
-     "bLAI_total_daily",
-     "biolive_daily",
-     "biodead_daily",
-     "total_agb_daily",
-     "co2_multipliers"},
 
     /* SW_SOILWAT_SIM */
     {"swcBulkYest",  /* "Yesterday" value */
@@ -777,19 +760,6 @@ static const int cacheVarTypes[][53] = {
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE},
 
-    /* SW_VEGPROD_SIM via VegTypeSim */
-    {NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE},
-
     /* SW_SOILWAT_SIM */
     {NC_DOUBLE,
      NC_DOUBLE,
@@ -887,14 +857,11 @@ static const int cacheSetVarTypes[] = {
 };
 
 static const char *const cacheDimNames[] = {
-    "max_daysp1",
     "max_layers",
-    "max_years",
     "max_species",
     "pft",
     "out_periods",
     "max_st_rgr",
-    "bio_effects",
     "vegestab_count",
     "long_dyn"
 };
@@ -983,19 +950,6 @@ static const int cacheVarDims[][53][4] = {
      {-1},
      {-1},
      {-1}},
-
-    /* SW_VEGPROD_SIM - VegTypeSim */
-    {{eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_bio_effects, eiv_max_years, -1}},
 
     /* SW_SOILWAT_SIM */
     {{eiv_max_layers, -1},
@@ -1184,14 +1138,11 @@ static const int cacheVarDims[][53][4] = {
 };
 
 static const size_t cacheDimSizes[] = {
-    (size_t) MAX_DAYS + 1,
     (size_t) MAX_LAYERS,
-    (size_t) NC_UNLIMITED,
     (size_t) MAX_NSPECIES,
     (size_t) NVEGTYPES,
     (size_t) SW_OUTNPERIODS,
     (size_t) MAX_ST_RGR,
-    (size_t) 2, /* Number of CO2 effects */
     (size_t) 0, /* Fill at runtime - vegetation establishment count */
     (size_t) 0  /* Fill at runtime - long dynamic years */
 };
@@ -1391,7 +1342,6 @@ static void handle_temp_cache_mem(
 @brief Find the biggest cache variable size we may need to write out
 for each possible type - double, unsigned integer, and integer
 
-@param[in] n_years Number of years to be written out
 @param[in] vegEstabCount Number of vegetation establishment species
 @param[in] nYearsDynamicLong Number of years over which long-term vegetation
 predictors are summarized
@@ -1407,7 +1357,6 @@ type unsigned integer
 type unsigned 64-bit integer
 */
 static void find_largest_type_size(
-    TimeInt n_years,
     IntU vegEstabCount,
     TimeInt nYearsDynamicLong,
     size_t nSitesInSubDom,
@@ -1438,14 +1387,11 @@ static void find_largest_type_size(
                 dimIndex = cacheVarDims[cacheCat][cacheVar][cacheDim];
                 dimSize = cacheDimSizes[dimIndex];
 
-                if (dimSize == 0 || dimSize == NC_UNLIMITED) {
-                    dimSize = n_years; // For eiv_max_years
-                    if (dimIndex != eiv_max_years) {
-                        // eiv_vegestab_count or eiv_long_dyn
-                        dimSize = (dimIndex == eiv_vegestab_count) ?
-                                      vegEstabCount :
-                                      n_cache_dyn_years(nYearsDynamicLong);
-                    }
+                if (dimSize == 0) {
+                    // Set at runtime: eiv_vegestab_count or eiv_long_dyn
+                    dimSize = (dimIndex == eiv_vegestab_count) ?
+                                  vegEstabCount :
+                                  n_cache_dyn_years(nYearsDynamicLong);
                 }
 
                 currentSize *= dimSize;
@@ -1486,7 +1432,6 @@ dimension size to read or write to file
 @param[in] startNumDims The starting index of dimensions for the variable
 @param[in] cacheCat Cache variable category index getting rearranged
 @param[in] cacheVar Cache variable index getting rearranged
-@param[in] n_years Number of years in simulation to be written out
 @param[in] nYearsDynamicLong Number of years over which long-term vegetation
 predictors are summarized
 @param[in] vegEstabCount Number of vegetation establishment species in
@@ -1501,7 +1446,6 @@ static void set_cache_count(
     int startNumDims,
     int cacheCat,
     int cacheVar,
-    TimeInt n_years,
     IntU vegEstabCount,
     TimeInt nYearsDynamicLong,
     Bool *hasPd,
@@ -1516,14 +1460,11 @@ static void set_cache_count(
         dimIndex = cacheVarDims[cacheCat][cacheVar][globalIndex];
 
         dimSize = cacheDimSizes[dimIndex];
-        if (dimSize == 0 || dimSize == NC_UNLIMITED) {
-            dimSize = n_years; // For eiv_max_years
-            if (dimIndex != eiv_max_years) {
-                // eiv_vegestab_count or eiv_long_dyn
-                dimSize = (dimIndex == eiv_vegestab_count) ?
-                              vegEstabCount :
-                              n_cache_dyn_years(nYearsDynamicLong);
-            }
+        if (dimSize == 0) {
+            // Set at runtime: eiv_vegestab_count or eiv_long_dyn
+            dimSize = (dimIndex == eiv_vegestab_count) ?
+                          vegEstabCount :
+                          n_cache_dyn_years(nYearsDynamicLong);
         }
 
         *numElem *= (dimIndex != eiv_periods) ? dimSize : 1;
@@ -1552,7 +1493,6 @@ of type SW_RUN containing all information in the simulation
 be returned with any site-specific errors/warnings
 @param[in] cacheCat Cache variable category index getting rearranged
 @param[in] cacheVar Cache variable index getting rearranged
-@param[in] n_years Number of years to be written out
 @param[in] finishedYear A flag to indicate if the year has finished in it's
 entirety, meaning we can use the last year's rng state rather than "two" years
 ago
@@ -1577,7 +1517,6 @@ static void rearrange_cache_values(
     LOG_INFO *siteLogs,
     int cacheCat,
     int cacheVar,
-    TimeInt n_years,
     Bool finishedYear,
     TimeInt vegReadWrite,
     size_t nYearsDynHist,
@@ -1592,10 +1531,6 @@ static void rearrange_cache_values(
     uint64_t *tempIntU64
 ) {
     const int varType = cacheVarTypes[cacheCat][cacheVar];
-    const int vegTypeSimCO2Index = 6;
-    const int vegTypeVarCO2Index = 10;
-    const size_t nBio = 2;
-    const size_t co2MultSize = ((size_t) NVEGTYPES) * n_years * nBio;
     const Bool vegEstabCat = (Bool) (cacheCat == nCacheCategories - 2 ||
                                      cacheCat == nCacheCategories - 1);
     const int mkvRngState = (finishedYear || !storeOutput) ? 1 : 0;
@@ -1607,12 +1542,7 @@ static void rearrange_cache_values(
     OutPeriod pd;
     size_t elem;
     size_t resIdx;
-    size_t tmpResIdx;
-    size_t vegIndex;
-    size_t yearIndex;
-    size_t bioIndex;
     void *writePtr = NULL;
-    double *co2Val;
     Bool indLargerThanNLongDyn;
     Bool elemFilled;
 
@@ -1744,19 +1674,6 @@ static void rearrange_cache_values(
                      .RunIn.VegProdRunIn.veg.cov[SW_GRASS4]
                      .fCover,
                  (void *) &SW_Runs[site].RunIn.VegProdRunIn.bare_cov.fCover},
-
-                /* SW_VEGPROD_SIM - VegTypeSim */
-                {(void *) &SW_Runs[site].VegProdSim.veg.litter_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.biomass_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.pct_live_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.veg_height_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.lai_conv_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.lai_live_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.bLAI_total_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.biolive_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.biodead_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.total_agb_daily,
-                 NULL /* co2_multiplier is handled differently below */},
 
                 /* SW_SOILWAT_SIM */
                 {(void *) &SW_Runs[site]
@@ -1973,65 +1890,44 @@ static void rearrange_cache_values(
                     }
                 }
 
-                if (cacheCat != vegTypeSimCO2Index ||
-                    cacheVar != vegTypeVarCO2Index) {
-                    if (storeOutput) {
-                        switch (varType) {
-                        case NC_INT:
-                            tempInts[resIdx] =
-                                ((int *) vars[cacheCat][cacheVar])[elem];
-                            break;
-                        case NC_DOUBLE:
-                            tempDoubles[resIdx] =
-                                ((double *) vars[cacheCat][cacheVar])[elem];
-                            break;
-                        case NC_UINT64:
-                            // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
-                            tempIntU64[resIdx] =
-                                ((uint64_t *) vars[cacheCat][cacheVar])[elem];
-                            break;
-                        default: /* NC_UINT */
-                            tempUInts[resIdx] =
-                                ((IntU *) vars[cacheCat][cacheVar])[elem];
-                            break;
-                        }
-                    } else {
-                        switch (varType) {
-                        case NC_INT:
-                            ((int *) vars[cacheCat][cacheVar])[elem] =
-                                tempInts[resIdx];
-                            break;
-                        case NC_DOUBLE:
-                            ((double *) vars[cacheCat][cacheVar])[elem] =
-                                tempDoubles[resIdx];
-                            break;
-                        case NC_UINT64:
-                            ((uint64_t *) vars[cacheCat][cacheVar])[elem] =
-                                tempIntU64[resIdx];
-                            break;
-                        default: /* NC_UINT */
-                            ((IntU *) vars[cacheCat][cacheVar])[elem] =
-                                tempUInts[resIdx];
-                            break;
-                        }
+                if (storeOutput) {
+                    switch (varType) {
+                    case NC_INT:
+                        tempInts[resIdx] =
+                            ((int *) vars[cacheCat][cacheVar])[elem];
+                        break;
+                    case NC_DOUBLE:
+                        tempDoubles[resIdx] =
+                            ((double *) vars[cacheCat][cacheVar])[elem];
+                        break;
+                    case NC_UINT64:
+                        // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
+                        tempIntU64[resIdx] =
+                            ((uint64_t *) vars[cacheCat][cacheVar])[elem];
+                        break;
+                    default: /* NC_UINT */
+                        tempUInts[resIdx] =
+                            ((IntU *) vars[cacheCat][cacheVar])[elem];
+                        break;
                     }
                 } else {
-                    tmpResIdx = resIdx;
-                    tmpResIdx %= co2MultSize;
-
-                    vegIndex = tmpResIdx / (nBio * n_years);
-                    bioIndex = (tmpResIdx / n_years) % nBio;
-                    yearIndex = tmpResIdx % n_years;
-
-                    co2Val =
-                        &SW_Runs[site]
-                             .VegProdSim.veg
-                             .co2_multipliers[vegIndex][bioIndex][yearIndex];
-
-                    if (storeOutput) {
-                        tempDoubles[resIdx] = *co2Val;
-                    } else {
-                        *co2Val = tempDoubles[resIdx];
+                    switch (varType) {
+                    case NC_INT:
+                        ((int *) vars[cacheCat][cacheVar])[elem] =
+                            tempInts[resIdx];
+                        break;
+                    case NC_DOUBLE:
+                        ((double *) vars[cacheCat][cacheVar])[elem] =
+                            tempDoubles[resIdx];
+                        break;
+                    case NC_UINT64:
+                        ((uint64_t *) vars[cacheCat][cacheVar])[elem] =
+                            tempIntU64[resIdx];
+                        break;
+                    default: /* NC_UINT */
+                        ((IntU *) vars[cacheCat][cacheVar])[elem] =
+                            tempUInts[resIdx];
+                        break;
                     }
                 }
             }
@@ -13128,7 +13024,6 @@ void SW_NCIN_create_cache_file(
 
     char progTimeDate[MAX_FILENAMESIZE] = "\0";
 
-    const int maxTimeIdx = 2;
     const Bool simDomDiscrete = SW_Domain->isSimDomDiscrete;
     const IntU vegEstabCount = sw_template->VegEstabIn.count;
     const char *freq = "fx";
@@ -13159,7 +13054,7 @@ void SW_NCIN_create_cache_file(
 
     IntU cacheVersion = CACHE_VERSION;
 
-    int cacheDimIDs[] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    int cacheDimIDs[] = {-1, -1, -1, -1, -1, -1, -1};
     int dim;
     int category;
     int nVars;
@@ -13193,7 +13088,7 @@ void SW_NCIN_create_cache_file(
     char *cacheFileName = SW_Domain->SW_PathInputs.txtInFiles[eNCCache];
 
     /* Deflate level 1: the cache variables have fixed maximum sizes (e.g.,
-       MAX_LAYERS, MAX_DAYS + 1) and cover inactive sites (fill values), which
+       MAX_LAYERS, MAX_NSPECIES) and cover inactive sites (fill values), which
        compress well; the size of the cache file largely determines how long
        caching takes at the end of a stopped run */
     const int deflateLevel = 1;
@@ -13321,7 +13216,7 @@ void SW_NCIN_create_cache_file(
 
     for (dim = 0; dim < nCacheDims; dim++) {
         dimSize = cacheDimSizes[dim];
-        if (cacheDimSizes[dim] == 0 && dim != maxTimeIdx) {
+        if (cacheDimSizes[dim] == 0) {
             dimSize =
                 (dim == eiv_long_dyn) ?
                     n_cache_dyn_years(
@@ -13505,7 +13400,6 @@ void SW_NCIN_handle_cache_vals(
     LOG_INFO *siteLogs,
     LOG_INFO *main_LogInfo
 ) {
-    const int timeDimIdx = 2;
     const int progDayCat = 0;
     const Bool allocate = swTRUE;
     const Bool deallocate = swFALSE;
@@ -13530,12 +13424,11 @@ void SW_NCIN_handle_cache_vals(
     uint64_t *tempIntU64 = NULL;
     TimeInt endProgDay;
     Bool progDayCatSel;
-    size_t tempNYears = 0;
-    size_t n_years =
-        (size_t) ((size_t) SW_Domain->endyr - SW_Domain->startyr + 1);
     /* Annual vegetation history arrays hold spinup and simulation years
        of the current run (see `SW_VPD_init_run_mem()`) */
-    const size_t nYearsDynHist = n_years + SW_Domain->SW_SpinUp.duration;
+    const size_t nYearsDynHist = (size_t) SW_Domain->endyr -
+                                 SW_Domain->startyr + 1 +
+                                 SW_Domain->SW_SpinUp.duration;
     size_t vegReadWrite = 0;
     size_t site;
 
@@ -13602,15 +13495,7 @@ void SW_NCIN_handle_cache_vals(
         checkJumpToLabel(main_LogInfo->stopRun, freeMem);
     }
 
-    SW_NC_get_dimlen_from_dimname(
-        cacheFileID, cacheDimNames[timeDimIdx], &tempNYears, main_LogInfo
-    );
-    checkJumpToLabel(main_LogInfo->stopRun, freeMem);
-
-    n_years = (read) ? tempNYears : n_years;
-
     find_largest_type_size(
-        n_years,
         vegEstabCount,
         SW_Domain->SW_ConstInfo.VegProdIn.nYearsDynamicLong,
         SW_Domain->nSitesInSubDom,
@@ -13729,7 +13614,6 @@ void SW_NCIN_handle_cache_vals(
                 startNDims,
                 cacheCat,
                 cacheVar,
-                n_years,
                 vegEstabCount,
                 SW_Domain->SW_ConstInfo.VegProdIn.nYearsDynamicLong,
                 &hasPd,
@@ -13758,7 +13642,6 @@ void SW_NCIN_handle_cache_vals(
                     siteLogs,
                     cacheCat,
                     cacheVar,
-                    n_years,
                     finishedYear,
                     vegReadWrite,
                     nYearsDynHist,

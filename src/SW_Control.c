@@ -555,6 +555,17 @@ static void begin_year_site(SW_RUN *sw, LOG_INFO *siteLog) {
             sw->SiteIn->methodMaxDepthSoilTemperature,
             &sw->VegProdSim
         );
+
+        // Daily vegetation of this year is not cached: recalculate it from
+        // the monthly values and the cover of this year (inputs, or cached
+        // for dynamic vegetation)
+        SW_VPD_calc_daily_veg(
+            sw->ModelSim,
+            &sw->RunIn.VegProdRunIn,
+            sw->VegProdIn->isBiomAsIf100Cover,
+            &sw->VegProdSim.veg,
+            &sw->VegProdIn->veg
+        );
     }
 
     // SW_SKY_new_year(): Update daily climate variables from monthly values

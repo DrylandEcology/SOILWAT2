@@ -98,7 +98,7 @@ vegtype variable forb and forb.cov.fCover
 #include "include/SW_Defines.h" // for ForEachVegType, NVEGTYPES, SW_SHRUB
 #include "include/SW_Files.h"   // for eVegProd
 #include "include/SW_Weather.h" // for deallocateClimateStructs, alloca...
-#include "include/Times.h" // for interpolate_monthlyValues, Time_init_model
+#include "include/Times.h"      // for interpolate_monthlyValues, Time_init_m...
 #include <math.h>               // for log, pow
 #include <stdio.h>              // for sscanf, NULL, FILE
 #include <stdlib.h>             // for free
@@ -2408,27 +2408,10 @@ void SW_VPD_new_year(
     *
     */
 
-    TimeInt doy; /* base1 */
-    TimeInt yearIdx = SW_ModelSim->yearIdx;
     TimeInt yearIdxSpinSim = SW_ModelSim->yearIdxSpinSim;
-    int k;
-    int mon;
     Bool allocAnnTemp = (Bool) (methodMaxDepthSoilTemperature == 1);
     Bool annTempOnly =
         (Bool) (allocAnnTemp && veg_method != VEG_METHOD_DYN_EST);
-
-    VegTypeRunIn *vegRunIn = &SW_VegProdRunIn->veg; // array of NVEGTYPES
-
-    // Interpolation is to be in base1 in `interpolate_monthlyValues()`
-    Bool interpAsBase1 = swTRUE;
-
-    /* Monthly biomass after CO2 effects */
-    double biomass_after_CO2[MAX_MONTHS];
-
-    /* Monthly biomass at 100% cover */
-    double biomassAsIf100Cover[MAX_MONTHS];
-    double litterAsIf100Cover[MAX_MONTHS];
-
 
     /* Update dynamic vegetation or boundary conditions of soil temperature */
     if ((allocAnnTemp || veg_method == VEG_METHOD_DYN_EST)) {
@@ -2457,6 +2440,62 @@ void SW_VPD_new_year(
         }
     }
 
+    SW_VPD_calc_daily_veg(
+        SW_ModelSim, SW_VegProdRunIn, isBiomAsIf100Cover, vegSim, vegIn
+    );
+}
+
+/**
+@brief Calculate daily vegetation of the current year from monthly values
+
+Monthly biomass, litter, percent live biomass, and LAI conversion are
+adjusted for CO2 effects (`co2_multipliers` of the current year), scaled to
+100% cover (unless inputs are already as if 100% cover), and interpolated
+to daily values; additional daily variables (e.g., vegetation height,
+live and dead biomass, leaf area indices) are derived from these.
+
+Called by `SW_VPD_new_year()` and, after a restart within a year, by
+`begin_year_site()` because the daily arrays are not stored in the cache
+file.
+
+@param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
+    time information about the simulation run (days of the current year)
+@param[in] SW_VegProdRunIn Struct of type SW_VEGPROD_RUN_INPUTS that
+    holds run-specific input information about vegetation production
+    (monthly values and cover)
+@param[in] isBiomAsIf100Cover Spatial reference of biomass inputs
+    (are inputs as if 100% cover)
+        - false (0): values as is (at given cover)
+        - true (1), values as if cover was 100%
+@param[in,out] vegSim A struct of type VegTypeSim holding NVEGTYPES amount
+    of values describing all vegetation types purely during simulations;
+    `co2_multipliers` are used, daily arrays are calculated
+@param[in] vegIn A struct of type VegTypeIn holding arrays of size
+    NVEGTYPES to hold static simulation data for each simulation type
+*/
+void SW_VPD_calc_daily_veg(
+    SW_MODEL_SIM *SW_ModelSim,
+    SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
+    Bool isBiomAsIf100Cover,
+    VegTypeSim *vegSim,
+    VegTypeIn *vegIn
+) {
+    TimeInt doy; /* base1 */
+    TimeInt yearIdx = SW_ModelSim->yearIdx;
+    int k;
+    int mon;
+
+    VegTypeRunIn *vegRunIn = &SW_VegProdRunIn->veg; // array of NVEGTYPES
+
+    // Interpolation is to be in base1 in `interpolate_monthlyValues()`
+    Bool interpAsBase1 = swTRUE;
+
+    /* Monthly biomass after CO2 effects */
+    double biomass_after_CO2[MAX_MONTHS];
+
+    /* Monthly biomass at 100% cover */
+    double biomassAsIf100Cover[MAX_MONTHS];
+    double litterAsIf100Cover[MAX_MONTHS];
 
     /* Calculate daily vegetation from monthly & adjust for aCO2 */
     ForEachVegType(k) {
