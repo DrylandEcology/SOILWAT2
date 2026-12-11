@@ -2291,11 +2291,9 @@ void SW_MKV_est_weath_gen_coeff(
         );
         checkJumpToLabel(mainLogInfo->stopRun, freeMem);
 #else
-        (void) tempVals;
-#endif
-
-#if !defined(SWNETCDF)
         yearIndex = year;
+
+        (void) tempVals;
 #endif
 
         for (site = 0; site < nActiveSites; site++) {
