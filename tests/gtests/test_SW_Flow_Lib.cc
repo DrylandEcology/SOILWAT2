@@ -678,9 +678,7 @@ TEST(SWFlowTest, SWFlowTranspWeightedAvg) {
         &SW_SoilRunIn,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     ForEachSoilLayer(i, n_layers) {
         // example: swc as mean of wilting point and field capacity
@@ -701,9 +699,7 @@ TEST(SWFlowTest, SWFlowTranspWeightedAvg) {
         SW_SHRUB,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Must always be non negative.
     EXPECT_GE(swp_avg, 0);
@@ -730,9 +726,7 @@ TEST(SWFlowTest, SWFlowTranspWeightedAvg) {
         &SW_SoilRunIn,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     ForEachSoilLayer(i, n_layers) {
         // example: swc as mean of wilting point and field capacity
@@ -753,9 +747,7 @@ TEST(SWFlowTest, SWFlowTranspWeightedAvg) {
         SW_SHRUB,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Must always be non negative.
     EXPECT_GE(swp_avg, 0);
@@ -779,9 +771,7 @@ TEST(SWFlowTest, SWFlowTranspWeightedAvg) {
         SW_SHRUB,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // No plant roots -> missing swp_avg
     EXPECT_TRUE(missing(swp_avg));
@@ -878,9 +868,7 @@ TEST(SWFlowTest, SWFlowPotentialSoilEvaporation) {
             &SW_SoilRunIn,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         ForEachSoilLayer(i, nelyrs) {
             // example: swc as mean of wilting point and field capacity
@@ -907,9 +895,7 @@ TEST(SWFlowTest, SWFlowPotentialSoilEvaporation) {
             &bserate,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // expect baresoil evaporation rate = 0 if totagb >= Es_param_limit
         EXPECT_DOUBLE_EQ(bserate, 0.)
@@ -937,9 +923,7 @@ TEST(SWFlowTest, SWFlowPotentialSoilEvaporation) {
             &bserate,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // expect baresoil evaporation rate = 0 if PET = 0
         EXPECT_DOUBLE_EQ(bserate, 0.)
@@ -963,9 +947,7 @@ TEST(SWFlowTest, SWFlowPotentialSoilEvaporation) {
             &bserate,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // expect baresoil evaporation rate = 0 if fbse = 0
         EXPECT_DOUBLE_EQ(bserate, 0.) << "pot_soil_evap != 0 if fbse = 0 for "
@@ -989,9 +971,7 @@ TEST(SWFlowTest, SWFlowPotentialSoilEvaporation) {
             &bserate,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // expect baresoil evaporation rate > 0
         // if totagb >= Es_param_limit & swc > 0
@@ -1057,9 +1037,7 @@ TEST(SWFlowTest, SWFlowPotentialSoilEvaporation2) {
             &SW_SoilRunIn,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         ForEachSoilLayer(i, nelyrs) {
             // example: swc as mean of wilting point and field capacity
@@ -1082,9 +1060,7 @@ TEST(SWFlowTest, SWFlowPotentialSoilEvaporation2) {
             swc,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         if (nelyrs == 1) {
             EXPECT_NEAR(bserate, 0.062997815, tol6)
@@ -1372,9 +1348,7 @@ TEST(SWFlowTest, SWFlowRemoveFromSoil) {
             &SW_SoilRunIn,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         ForEachSoilLayer(i, nlyrs) {
             // Setup: initial swc to some example value, here SWC at 20% VWC
@@ -1405,9 +1379,7 @@ TEST(SWFlowTest, SWFlowRemoveFromSoil) {
             lyrFrozen,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // Check expectation of no change from original values
         qty_sum = 0.;
@@ -1450,9 +1422,7 @@ TEST(SWFlowTest, SWFlowRemoveFromSoil) {
             lyrFrozen,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // Check expectation of no change from original values
         qty_sum = 0.;
@@ -1495,9 +1465,7 @@ TEST(SWFlowTest, SWFlowRemoveFromSoil) {
             lyrFrozen,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // Check values of qty[] and swc[]
         qty_sum = 0.;
@@ -1598,9 +1566,7 @@ TEST(SWFlowTest, SWFlowPercolateUnsaturated) {
             &SW_SoilRunIn,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // Initialize soil arrays to be independent of soil texture...
         ForEachSoilLayer(i, nlyrs) {
@@ -1878,9 +1844,7 @@ TEST(SWFlowTest, SWFlowHydraulicRedistribution) {
             &SW_SoilRunIn,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         ForEachSoilLayer(i, nlyrs) {
             // example data based on soil:
@@ -1905,9 +1869,7 @@ TEST(SWFlowTest, SWFlowHydraulicRedistribution) {
             scale,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // Expection: no hydred in top layer
         EXPECT_DOUBLE_EQ(hydred[0], 0.);

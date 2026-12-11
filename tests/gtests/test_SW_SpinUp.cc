@@ -89,9 +89,7 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeGreaterThanDuration) {
         &SW_Run,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < n; i++) {
         // Check soil temp after spinup
@@ -170,9 +168,7 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeEqualToDuration) {
         &SW_Run,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < n; i++) {
         // Check soil temp after spinup
@@ -250,9 +246,7 @@ TEST_F(SpinUpFixtureTest, Mode1WithScopeLessThanDuration) {
         &SW_Run,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < n; i++) {
         // Check soil temp after spinup
@@ -331,9 +325,7 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeGreaterThanDuration) {
         &SW_Run,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < n; i++) {
         // Check soil temp after spinup
@@ -412,9 +404,7 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeEqualToDuration) {
         &SW_Run,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < n; i++) {
         // Check soil temp after spinup
@@ -493,9 +483,7 @@ TEST_F(SpinUpFixtureTest, Mode2WithScopeLessThanDuration) {
         &SW_Run,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < n; i++) {
         // Check soil temp after spinup
@@ -933,9 +921,7 @@ TEST_F(SpinUpFixtureTest, SpinupEvaluation) {
         sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
     fp = OpenFile(fname, "w", &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Column names
     (void) fprintf(
@@ -1131,9 +1117,7 @@ TEST_F(SpinUpFixtureTest, SpinupEvaluation) {
     } // end of loop over test_duration
 
     CloseFile(&fp, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 }
 #endif // end of SW2_SpinupEvaluation_Test
 

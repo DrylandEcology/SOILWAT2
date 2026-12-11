@@ -42,9 +42,7 @@ TEST_F(CarbonFixtureTest, CarbonInReadInputFile) {
         SW_Run.VegProdIn->vegYear,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_TRUE(isnull(SW_Run.CarbonIn->ppm));
 
@@ -76,9 +74,7 @@ TEST_F(CarbonFixtureTest, CarbonInReadInputFile) {
         SW_Run.VegProdIn->vegYear,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_GT(SW_Run.CarbonIn->ppmVegRef, 0.);
 
@@ -106,9 +102,7 @@ TEST_F(CarbonFixtureTest, CarbonInCO2multipliers) {
         &LogInfo
     );
     SW_VPD_init_run_calc(&SW_Run, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     (void) snprintf(
         SW_Run.CarbonIn->scenario,
@@ -127,9 +121,7 @@ TEST_F(CarbonFixtureTest, CarbonInCO2multipliers) {
         SW_Run.VegProdIn->vegYear,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_CBN_init_run(
         &SW_Run.VegProdIn->veg,
@@ -139,9 +131,7 @@ TEST_F(CarbonFixtureTest, CarbonInCO2multipliers) {
         SW_Run.ModelIn->endyr,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (yrIdx = 0; yrIdx < n_years; yrIdx++) {
         ForEachVegType(k) {

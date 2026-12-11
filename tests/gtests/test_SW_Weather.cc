@@ -24,9 +24,7 @@ TEST_F(WeatherFixtureTest, WeatherDefaultValues) {
     SW_SKY_read(
         SW_Domain.SW_PathInputs.txtInFiles, &SW_Run.RunIn.SkyRunIn, &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     readAllWeather(
         SW_Run.RunIn.weathRunAllHist,
@@ -50,9 +48,7 @@ TEST_F(WeatherFixtureTest, WeatherDefaultValues) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Test first day of first year in `allHist` to make sure correct
     // temperature max/min/avg and precipitation values
@@ -94,9 +90,7 @@ TEST_F(WeatherFixtureTest, WeatherNoMemoryLeakIfDecreasedNumberOfYears) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_EQ(SW_Run.WeatherIn->n_years, 2);
 }
@@ -125,9 +119,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesDays) {
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_read(
         SW_Run.WeatherIn,
@@ -140,9 +132,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesDays) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -160,9 +150,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesDays) {
         SW_Run.WeatherSim.trivialScaling,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Expect that missing input values (from 1980) are filled by the weather
@@ -213,9 +201,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesYears) {
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     swtest_set_simulation_years(&SW_Domain, 1981, 1982);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
@@ -231,9 +217,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesYears) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -251,9 +235,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesYears) {
         SW_Run.WeatherSim.trivialScaling,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check everyday's value and check that it is not `MISSING`
@@ -285,9 +267,7 @@ TEST_F(WeatherFixtureTest, WeatherWeatherGeneratorOnly) {
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Change directory to get input files with some missing data
     (void) snprintf(
@@ -308,9 +288,7 @@ TEST_F(WeatherFixtureTest, WeatherWeatherGeneratorOnly) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -328,9 +306,7 @@ TEST_F(WeatherFixtureTest, WeatherWeatherGeneratorOnly) {
         SW_Run.WeatherSim.trivialScaling,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Check everyday's value and check that it is not `MISSING`
     for (year = 0; year < 31; year++) {
@@ -374,9 +350,7 @@ TEST_F(WeatherFixtureTest, ReadAllWeatherTooManyMissingForLOCFDeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -414,9 +388,7 @@ TEST_F(WeatherFixtureTest, ClimateVariableClimateFromDefaultWeather) {
     // Allocate memory
     // 31 = number of years used in test
     allocateClimateStructs(31, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // ------ Check climate variables for default weather ------
@@ -529,9 +501,7 @@ TEST_F(WeatherFixtureTest, ClimateVariableClimateFromOneYearWeather) {
     // Allocate memory
     // 1 = number of years used in test
     allocateClimateStructs(1, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // ------ Check climate variables for one year of default weather ------
 
@@ -656,9 +626,7 @@ TEST_F(WeatherFixtureTest, ClimateFromDefaultWeatherSouth) {
     // Allocate memory
     // 31 = number of years used in test
     allocateClimateStructs(31, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // ------ Check climate variables for default weather ------
@@ -775,14 +743,10 @@ TEST_F(WeatherFixtureTest, ClimateVariableClimateFromConstantWeather) {
 
     // Allocate memory
     allocateClimateStructs(n_years, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_allocateAllWeather(&allHist, n_years, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // ------ Check climate variables for constant weather = 1 ------
@@ -961,9 +925,7 @@ TEST_F(WeatherFixtureTest, WeatherReadInitialization) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_FLOAT_EQ(SW_Run.RunIn.weathRunAllHist[0].temp_max[0], -.52);
 }
@@ -985,9 +947,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyInputPrioritization) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Read in all weather
     SW_WTH_read(
@@ -1001,9 +961,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyInputPrioritization) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Test the middle of January in year 1980 and see if it's not equal to
     // SW_Run.RunIn.SkyRunIn.r_humidity[0],
@@ -1164,9 +1122,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_temp_max ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1197,9 +1153,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_temp_min ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1230,9 +1184,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_precip ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1263,9 +1215,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_skyCover ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1297,9 +1247,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_wind ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1331,9 +1279,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_rH ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1365,9 +1311,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_actVapPress ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1434,9 +1378,7 @@ TEST_F(WeatherFixtureTest, WeatherScalingHumidityConsistency) {
     for (k = 0; k < 4; k++) {
         deallocateAllWeather(&allHist);
         SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
         memcpy(&allHist[0], refHist, sizeof(allHist[0]));
 
         memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -3465,9 +3407,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Switch directory to gridmet input folder
     (void) snprintf(
@@ -3540,9 +3480,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Transfer values from temporary to permanent location (`SW_WEATHER_HIST`)
     SW_WTH_setWeatherValues(
@@ -3558,9 +3496,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
         &LogInfo
     );
     deallocate_temp_weather(1, &tempWeatherHist);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Check that weather contains reasonable values
     checkYearlyWeather(
@@ -3573,9 +3509,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
         1,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that no value is missing
@@ -3592,9 +3526,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
             MAX_DAYS,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
 
@@ -3689,9 +3621,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Switch directory to daymet input folder
     (void) snprintf(
@@ -3764,9 +3694,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Transfer values from temporary to permanent location (`SW_WEATHER_HIST`)
     SW_WTH_setWeatherValues(
@@ -3782,9 +3710,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
         &LogInfo
     );
     deallocate_temp_weather(1, &tempWeatherHist);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that weather contains reasonable values
@@ -3798,9 +3724,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
         1,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check vapor pressure
@@ -3876,9 +3800,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Switch directory to the input folder of the
     // first type of MACA (hursmin, hursmax)
@@ -3951,9 +3873,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Transfer values from temporary to permanent location (`SW_WEATHER_HIST`)
     SW_WTH_setWeatherValues(
@@ -3969,9 +3889,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
         &LogInfo
     );
     deallocate_temp_weather(1, &tempWeatherHist);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Check that weather contains reasonable values
     checkYearlyWeather(
@@ -3984,9 +3902,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
         1,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that no value is missing
@@ -4003,9 +3919,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
             MAX_DAYS,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
 
@@ -4116,9 +4030,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Switch directory to the input folder of the
     // second type of MACA (huss)
@@ -4194,9 +4106,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Transfer values from temporary to permanent location (`SW_WEATHER_HIST`)
     SW_WTH_setWeatherValues(
@@ -4212,9 +4122,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
         &LogInfo
     );
     deallocate_temp_weather(1, &tempWeatherHist);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Check that weather contains reasonable values
     checkYearlyWeather(
@@ -4227,9 +4135,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
         1,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that no value is missing
@@ -4246,9 +4152,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
             MAX_DAYS,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
 
@@ -4380,9 +4284,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyLOCFInputValues) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Turn off flags for monthly values along with daily flags
     // so all daily variables aside from max/min temperature and precipiation
@@ -4402,9 +4304,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyLOCFInputValues) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Setup values/flags for `generateMissingWeather()` to deal with
     SW_Run.WeatherIn->generateWeatherMethod = wgLOCF;
@@ -4430,9 +4330,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyLOCFInputValues) {
         366,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Test to see if the first year of cloud cover, actual vapor pressure and
     // wind speed has been filled with cloudCovTestVal, actVapPressTestVal,
@@ -4494,9 +4392,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyInputWrongColumnNumberDeathTest) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Set SW_WEATHER_INPUTS's n_input_forcings to a number that is
     // not the columns being read in
@@ -4537,9 +4433,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyInputBadTemperatureDeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Make temperature unreasonable (not within [-100, 100])
     SW_Run.RunIn.weathRunAllHist[0].temp_max[0] = -102.;
@@ -4580,9 +4474,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyInputBadPrecipitationDeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Make precipitation unresonable (< 0)
     SW_Run.RunIn.weathRunAllHist[0].ppt[0] = -1.;
@@ -4623,9 +4515,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyInputBadHumidityDeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Make relative humidity unreasonable (< 0%)
     SW_Run.RunIn.weathRunAllHist[0].r_humidity_daily[0] = -.1252;

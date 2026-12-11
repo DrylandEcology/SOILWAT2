@@ -58,9 +58,7 @@ TEST_F(VegEstabFixtureTest, SimulateWithVegEstab) {
         &SW_Run,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Expect valid 'day of year' 1-366 output for each species from the
