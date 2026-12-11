@@ -501,6 +501,167 @@ getSpinupParam <- function() {
 }
 
 
+#--- * Modified test weather ------
+
+#' Days with missing air temperature of test weather
+#'
+#' Used by the scripts that create reference runs (script 00) and testRuns
+#' (script 01) so that their weather agrees.
+#' Each day lies after the first year of the example weather (1980) and the
+#' same day of the previous year has valid air temperature; thus, a stale
+#' mean air temperature from the previous year would go undetected.
+#'
+#' @return A data frame with columns "Year", "DOY", and "variable"
+#'   (column name of the missing variable).
+getMissingTempDays <- function() {
+  data.frame(
+    Year = c(1981L, 1985L, 1985L, 1985L, 1990L),
+    DOY = c(196L, 100L, 101L, 102L, 200L),
+    variable = c("Tmax_C", "Tmax_C", "Tmax_C", "Tmin_C", "Tmin_C")
+  )
+}
+
+#' Create test weather from the example weather
+#'
+#' Used by the scripts that create reference runs (script 00) and testRuns
+#' (script 01) so that their weather agrees.
+#'
+#' @param x A data frame of daily weather with columns "Year", "DOY",
+#'   "Tmax_C", "Tmin_C", "PPT_cm", and "rHavg_pct" in a standard calendar
+#'   (see `rSOILWAT2::dbW_weatherData_to_dataframe()`).
+#' @param dailyHumidity A character string: "no" (no daily humidity),
+#'   "hurs" (daily relative humidity [%]), or "huss" (daily specific
+#'   humidity [g kg-1]).
+#' @param missingTemp A character string: "yes" sets air temperature on the
+#'   days of `getMissingTempDays()` to missing (`NA`), "no" does not.
+#' @param elevation A numeric value. Site elevation [m a.s.l.];
+#'   required if `dailyHumidity` is "huss".
+#' @param nDigits An integer value. Number of digits of humidity values.
+#'
+#' @return `x` with a column "hurs" or "huss" if requested by
+#'   `dailyHumidity`, and with missing air temperature if requested by
+#'   `missingTemp`.
+#'
+#' @section Details:
+#'   * Relative humidity is the daily relative humidity of the example
+#'     weather (`x[["rHavg_pct"]]`).
+#'   * Specific humidity is calculated from that relative humidity and from
+#'     mean daily air temperature (before air temperature is set to missing)
+#'     with saturation vapor pressure of Tetens (1930), atmospheric pressure
+#'     from elevation (Allen et al. 1998, eq. 7), and
+#'     `q = 0.622 e / (p - 0.378 e)`; values are plausible but need not
+#'     agree with those of SOILWAT2.
+createTestWeather <- function(
+  x,
+  dailyHumidity = c("no", "hurs", "huss"),
+  missingTemp = c("no", "yes"),
+  elevation = NULL,
+  nDigits = 4L
+) {
+  dailyHumidity <- match.arg(dailyHumidity)
+  missingTemp <- match.arg(missingTemp)
+
+  vars <- c("Year", "DOY", "Tmax_C", "Tmin_C", "PPT_cm", "rHavg_pct")
+  stopifnot(
+    vars %in% colnames(x),
+    !anyNA(x[, vars, drop = FALSE])
+  )
+
+  if (identical(dailyHumidity, "hurs")) {
+    x[["hurs"]] <- round(x[["rHavg_pct"]], digits = nDigits)
+  }
+
+  if (identical(dailyHumidity, "huss")) {
+    stopifnot(is.finite(elevation))
+    tavg <- (x[["Tmax_C"]] + x[["Tmin_C"]]) / 2.0
+    # Saturation vapor pressure [kPa]
+    svp <- 0.6108 * exp(17.27 * tavg / (tavg + 237.3))
+    # Actual vapor pressure [kPa]
+    vp <- x[["rHavg_pct"]] / 100.0 * svp
+    # Atmospheric pressure [kPa]
+    pressure <- 101.3 * ((293.0 - 0.0065 * elevation) / 293.0)^5.26
+    # Specific humidity [g kg-1]
+    x[["huss"]] <- round(
+      1000.0 * 0.622 * vp / (pressure - 0.378 * vp),
+      digits = nDigits
+    )
+  }
+
+  if (identical(missingTemp, "yes")) {
+    mdays <- getMissingTempDays()
+    for (k in seq_len(nrow(mdays))) {
+      ids <- which(
+        x[["Year"]] == mdays[k, "Year"] & x[["DOY"]] == mdays[k, "DOY"]
+      )
+      stopifnot(length(ids) == 1L)
+      x[ids, mdays[k, "variable"]] <- NA
+    }
+  }
+
+  x
+}
+
+#' Write test weather as SOILWAT2 daily weather text files
+#'
+#' @param x A data frame as returned by `createTestWeather()`.
+#' @param path A character string. Path to the folder of the weather files.
+#' @param prefix A character string. Prefix of the weather file names
+#'   (followed by the year).
+#'
+#' @return Invisibly, the names of the written files.
+#'
+#' @section Details:
+#'   Columns are day of year, maximum and minimum air temperature [C],
+#'   precipitation [cm], and, if present, daily relative humidity [%]
+#'   ("hurs") or specific humidity [g kg-1] ("huss"), i.e., the order of the
+#'   corresponding flags in `weathsetup.in`. Missing values are written as
+#'   999 (`SW_MISSING`).
+writeTestWeatherTxt <- function(x, path, prefix = "weath") {
+  varsHumidity <- intersect(c("hurs", "huss"), colnames(x))
+  stopifnot(length(varsHumidity) <= 1L)
+  vars <- c("DOY", "Tmax_C", "Tmin_C", "PPT_cm", varsHumidity)
+
+  years <- unique(x[["Year"]])
+  fnames <- file.path(path, paste0(prefix, ".", years))
+
+  for (k in seq_along(years)) {
+    xy <- x[x[["Year"]] == years[[k]], vars, drop = FALSE]
+    xy[] <- lapply(
+      xy,
+      function(v) {
+        res <- as.character(v)
+        res[is.na(v)] <- "999"
+        res
+      }
+    )
+    writeLines(
+      c(
+        paste0("#", paste(vars, collapse = "\t")),
+        apply(xy, MARGIN = 1L, FUN = paste, collapse = "\t")
+      ),
+      con = fnames[[k]]
+    )
+  }
+
+  invisible(fnames)
+}
+
+#' Replace mean monthly values of a variable in `climate.in`
+#'
+#' @param filename A character string. Path to `climate.in`.
+#' @param tag A character string. Regular expression that matches the comment
+#'   line above the values.
+#' @param values A numeric vector of twelve monthly values.
+setTxtClimate <- function(filename, tag, values) {
+  stopifnot(length(values) == 12L)
+  fin <- readLines(filename)
+  idLine <- grep(pattern = tag, x = fin)
+  stopifnot(length(idLine) == 1L, idLine < length(fin))
+  fin[[idLine + 1L]] <- paste(values, collapse = "\t")
+  writeLines(fin, con = filename)
+}
+
+
 #--- * SOILWAT2-related functions ------
 
 copySW2Example <- function(from, to) {
@@ -2838,6 +2999,10 @@ compareNCWeather <- function(
     ) |>
       units::set_units(value = output[["units"]], mode = "standard") |>
       units::drop_units()
+
+    # Days with missing input: output is imputed, i.e., compare only days
+    # with input values
+    currentVals[is.na(targetVals)] <- NA
 
     # Output starts on StartDoy: days before StartDoy must lack output
     # (assumes that shared time starts on January 1 of the first year)

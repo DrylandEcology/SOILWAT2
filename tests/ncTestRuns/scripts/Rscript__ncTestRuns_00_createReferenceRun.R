@@ -92,6 +92,8 @@ toggleNCInputTSV <- NULL
 setTxtInput <- NULL
 runSW2 <- NULL
 getSW2WeekLength <- NULL
+createTestWeather <- NULL
+writeTestWeatherTxt <- NULL
 
 res <- lapply(
   list.files(path = dir_R, pattern = ".R$", full.names = TRUE),
@@ -117,7 +119,9 @@ implementedReferences <- c(
   "example-spinup-slowDyn-unlimitedTime",
   "example-spinup-dynTsoil",
   "example-spinup-startDoy100",
-  "example-monthlyRSDS"
+  "example-monthlyRSDS",
+  "example-dailyHURS-missingTemp-imputeLOCF",
+  "example-dailyHUSS"
 )
 
 
@@ -199,6 +203,77 @@ for (k0 in seq_along(dir_refRuns)) {
       filename = fname,
       tag = "# Mean monthly sky cover$",
       value = 0L,
+      classic = TRUE
+    )
+  }
+
+  #--- * Modified daily weather (dailyHURS, dailyHUSS, missingTemp) ------
+  # Same weather as testRuns (script 01): daily relative humidity ("hurs")
+  # or specific humidity ("huss") instead of mean monthly relative humidity;
+  # missing air temperature on a few days (see `getMissingTempDays()`)
+  refName <- basename(dir_refRuns[[k0]])
+  dailyHumidity <- if (grepl("dailyHURS", refName, fixed = TRUE)) {
+    "hurs"
+  } else if (grepl("dailyHUSS", refName, fixed = TRUE)) {
+    "huss"
+  } else {
+    "no"
+  }
+  missingTemp <- if (grepl("missingTemp", refName, fixed = TRUE)) {
+    "yes"
+  } else {
+    "no"
+  }
+
+  if (!identical(dailyHumidity, "no") || identical(missingTemp, "yes")) {
+    stopifnot(requireNamespace("rSOILWAT2", quietly = TRUE))
+    swin <- rSOILWAT2::sw_exampleData
+
+    xweather <- rSOILWAT2::dbW_weatherData_to_dataframe(
+      swin@weatherHistory
+    ) |>
+      rSOILWAT2::dbW_convert_to_GregorianYears() |>
+      as.data.frame() |>
+      createTestWeather(
+        dailyHumidity = dailyHumidity,
+        missingTemp = missingTemp,
+        elevation = swin@site@IntrinsicSiteParams[["Altitude"]]
+      )
+
+    writeTestWeatherTxt(
+      xweather,
+      path = file.path(dir_refRuns[[k0]], "Input", "data_weather")
+    )
+
+    fname <- file.path(dir_refRuns[[k0]], "Input", "weathsetup.in")
+
+    if (!identical(dailyHumidity, "no")) {
+      setTxtInput(
+        filename = fname,
+        tag = switch(
+          EXPR = dailyHumidity,
+          hurs = "# Relative humidity \\[\\%\\]$",
+          huss = "# Specific humidity \\[g kg-1\\]$"
+        ),
+        value = 1L,
+        classic = TRUE
+      )
+      setTxtInput(
+        filename = fname,
+        tag = "# Mean monthly relative humidity$",
+        value = 0L,
+        classic = TRUE
+      )
+    }
+  }
+
+  #--- * Impute missing weather with LOCF (imputeLOCF) ------
+  if (grepl("imputeLOCF", basename(dir_refRuns[[k0]]), fixed = TRUE)) {
+    fname <- file.path(dir_refRuns[[k0]], "Input", "weathsetup.in")
+    setTxtInput(
+      filename = fname,
+      tag = "# 0 = use historical data only$",
+      value = 3L,
       classic = TRUE
     )
   }

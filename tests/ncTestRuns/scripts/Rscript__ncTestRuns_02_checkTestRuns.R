@@ -275,10 +275,8 @@ fnames_ref <- lapply(
 )
 # Reference output is missing if all selected test runs use the weather
 # generator and are expected to fail (see above)
-stopifnot(
-  any(lengths(fnames_ref) > 0L) ||
-    (expectWGenFailure && all(listTestRuns[["inWeather"]] == "wGen"))
-)
+allWGen <- all(listTestRuns[["inWeather"]] %in% c("wGen", "wGenNC"))
+stopifnot(any(lengths(fnames_ref) > 0L) || (expectWGenFailure && allWGen))
 
 
 #------ . ------
@@ -341,7 +339,7 @@ for (k0 in seq_len(nTestRuns)) {
 
   # Weather generator fails if weeks are not 7 days long (see above)
   expectWGenError <- expectWGenFailure &&
-    identical(listTestRuns[k0, "inWeather"], "wGen")
+    listTestRuns[k0, "inWeather"] %in% c("wGen", "wGenNC")
 
   if (expectWGenError) {
     resTestRuns[k0, "Expectation"] <- "error"
@@ -574,7 +572,8 @@ for (k0 in seq_len(nTestRuns)) {
         outkeysWithMsg <- NULL
 
         checkMethod <- if (
-          listTestRuns[k0, "inWeather"] %in% c("sw2", "wGen")
+          listTestRuns[k0, "inWeather"] %in%
+            c("sw2", "wGen", "wGenNC", "txt")
         ) {
           if (
             isTRUE(
@@ -741,9 +740,10 @@ for (k0 in seq_len(nTestRuns)) {
 
       #--- ....*** Compare daily weather between input/output ------
       # This section checks values only for the example site
+      # (no nc weather inputs: "txt"; weather not from inputs: "wGen*")
       if (
         any(
-          identical(listTestRuns[k0, "inWeather"], "wGen"),
+          listTestRuns[k0, "inWeather"] %in% c("wGen", "wGenNC", "txt"),
           identical(tolower(listTestRuns[k0, "packOutput"]), "yes")
         )
       ) {
