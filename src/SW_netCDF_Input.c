@@ -53,6 +53,16 @@
 #define SW_INSTRIDEEND 2
 #define SW_NSTRIDEINFO 3
 
+/* Start of the attribute "comment" of the index variables of an index file
+   that SOILWAT2 created */
+#define INDEX_COMMENT_PREFIX \
+    "Spatial index (base 0) between simulation domain and inputs"
+
+/* Text attribute of the index variables of an index file that a user
+   provided: the value "yes" declares a mapping that intentionally differs from
+   the one that SOILWAT2 creates (a mismatch is then a warning, not an error) */
+#define INDEX_CUSTOM_MAPPING_ATT "custom_mapping"
+
 #define CACHE_VERSION_NAME "cache_version"
 #define CACHE_VERSION 4
 
@@ -4907,10 +4917,11 @@ static Bool spatial_var_is_2d(int ncFileID, char *yName, LOG_INFO *LogInfo) {
 @brief Retrieve the dimension sizes of a given variable
 
 @param[in] ncFileID Identifier of the open netCDF file to write all informatio
-@param[in] numDims Number of dimensions to read
+@param[in] numDims Number of dimensions to read (1 or 2); the variable must
+have exactly this number of dimensions
 @param[out] dimSizes All dimension sizes that the variable contains
 @param[in] varName Variable to get the dimension size(s) of
-@param[in] varID Current variable identifier
+@param[out] varID Identifier of the variable
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_var_dimsizes(
@@ -4922,6 +4933,7 @@ static void get_var_dimsizes(
     LOG_INFO *LogInfo
 ) {
     int index;
+    int nDims = 0;
     int dimID[2] = {0};
 
     char filePath[MAX_FILENAMESIZE] = "\0";
@@ -4932,30 +4944,45 @@ static void get_var_dimsizes(
         return;
     }
 
+    if (nc_inq_varid(ncFileID, varName, varID) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not get identifier of the variable '%s' in %s.",
+            varName,
+            fileName
+        );
+        return;
+    }
+
+    /* Check the number of dimensions first: `nc_inq_vardimid()` writes
+       one value per dimension */
+    if (nc_inq_varndims(ncFileID, *varID, &nDims) != NC_NOERR ||
+        nDims != numDims) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The variable '%s' in %s must have %d dimension(s).",
+            varName,
+            fileName,
+            numDims
+        );
+        return;
+    }
+
+    if (nc_inq_vardimid(ncFileID, *varID, dimID) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not get the identifiers of the dimension of the "
+            "variable '%s' in %s.",
+            varName,
+            fileName
+        );
+        return;
+    }
+
     for (index = 0; index < numDims; index++) {
-        if (nc_inq_varid(ncFileID, varName, varID) != NC_NOERR) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Could not get identifier of the variable '%s' in %s.",
-                varName,
-                fileName
-            );
-            return;
-        }
-
-        if (nc_inq_vardimid(ncFileID, *varID, dimID) != NC_NOERR) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Could not get the identifiers of the dimension of the "
-                "variable '%s' in %s.",
-                varName,
-                fileName
-            );
-            return;
-        }
-
         SW_NC_get_dimlen_from_dimid(
             ncFileID, dimID[index], dimSizes[index], LogInfo
         );
@@ -4972,6 +4999,11 @@ values of the programs domain
 @param[out] domCoordArrs List holding the arrays to be allocated
 @param[in] domCoordSizes List holding the sizes that the arrays should be
 @param[in] numCoords Number of variables to allocate
+@param[in] domFileID Domain file identifier
+@param[out] allocArrays Specifies which variables exist and were allocated
+@param[in] varNames Names of the coordinate variables
+@param[in] isSimDomDiscrete Is simulation domain discrete (site-based)?
+    Otherwise, the simulation domain is gridded.
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void alloc_dom_coord_info(
@@ -4981,6 +5013,7 @@ static void alloc_dom_coord_info(
     int domFileID,
     Bool allocArrays[],
     char *varNames[],
+    Bool isSimDomDiscrete,
     LOG_INFO *LogInfo
 ) {
     size_t coordArr;
@@ -4993,8 +5026,11 @@ static void alloc_dom_coord_info(
 
         if (allocArrays[coordArr]) {
             allocSize = *domCoordSizes[coordArr];
-            if (numCoords > numGeo && coordArr < (size_t) numGeo) {
-                allocSize *= *domCoordSizes[coordArr + 1];
+            if (numCoords > numGeo && coordArr < (size_t) numGeo &&
+                !isSimDomDiscrete) {
+                /* Geographic coordinates of a projected gridded domain are
+                   2-D: lat(y, x), lon(y, x) */
+                allocSize = *domCoordSizes[0] * *domCoordSizes[1];
             }
 
             *domCoordArrs[coordArr] = (double *) Mem_Malloc(
@@ -5165,6 +5201,7 @@ static void read_domain_coordinates(
         domFileID,
         allocArrays,
         domCoordVarNames,
+        isSimDomDiscrete,
         LogInfo
     );
     if (LogInfo->stopRun) {
@@ -5377,23 +5414,29 @@ static void get_1D_input_coordinates(
 /**
 @brief Read two-dimensional input coordinate variables from an input file
 
+Values are returned in (y, x) order, i.e., value [row * xSize + col],
+also if the coordinate variables are stored as (x, y).
+
 @param[in] SW_netCDFIn Constant netCDF input file information
 @param[in] ncFileID Identifier of the open netCDF file to write all information
 @param[out] readinYVals Read-in latitude/y values to store
 @param[out] readinXVals Read-in longitude/x values
-@param[out] dimSizes Sizes of the dimensions of the variables to read
+@param[out] dimSizes Sizes of the y and x dimensions
 @param[in] yxVarNames A list of two variable names for the input variables
 that contain latitude/y and longitude/x coordinate values
 @param[in] yDimName A user-provided name of the y-dimension, in
 general this is separate from the coordinate variable name
 but it can be the exact same
 @param[in] numReadInDims Number of dimensions to read in
-@param[out] useIndexFile Specifies to create/use an index file
+@param[in,out] useIndexFile Specifies to create/use an index file
+(set if the coordinates differ from those of the simulation domain)
 @param[in] compareCoords Specifies if the function should compare the
 coordinates to the domain coordinates
 @param[in] spatialTol User-provided tolerance for comparing spatial coordinates
 @param[in] inPrimCRSIsGeo Specifies if the input file has a primary
 CRS of geographical
+@param[in] domGeoCoordsAre2D Specifies if the geographic coordinates of the
+simulation domain are 2-D (projected gridded domain)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_2D_input_coordinates(
@@ -5409,30 +5452,42 @@ static void get_2D_input_coordinates(
     Bool compareCoords,
     double spatialTol,
     Bool inPrimCRSIsGeo,
+    Bool domGeoCoordsAre2D,
     LOG_INFO *LogInfo
 ) {
     char filePath[MAX_FILENAMESIZE] = "\0";
     char *fileName = (char *) "\0";
 
-    size_t yDimSize = 0UL;
-    size_t xDimSize = 0UL;
-    size_t *allDimSizes[2] = {&yDimSize, &xDimSize};
-    size_t numPoints = 0UL;
-    double *domYVals = (inPrimCRSIsGeo) ? SW_netCDFIn->domYCoordsGeo :
-                                          SW_netCDFIn->domYCoordsProj;
-    double *domXVals = (inPrimCRSIsGeo) ? SW_netCDFIn->domXCoordsGeo :
-                                          SW_netCDFIn->domXCoordsProj;
+    size_t varDimSizes[2] = {0UL, 0UL};
+    size_t *allDimSizes[2] = {&varDimSizes[0], &varDimSizes[1]};
+    size_t ySize;
+    size_t xSize;
+    size_t numPoints;
+    size_t row;
+    size_t col;
+    size_t point;
+    const double *domYVals = (inPrimCRSIsGeo) ? SW_netCDFIn->domYCoordsGeo :
+                                                SW_netCDFIn->domYCoordsProj;
+    const double *domXVals = (inPrimCRSIsGeo) ? SW_netCDFIn->domXCoordsGeo :
+                                                SW_netCDFIn->domXCoordsProj;
+    size_t domYSize = (inPrimCRSIsGeo) ? SW_netCDFIn->domYCoordGeoSize :
+                                         SW_netCDFIn->domYCoordProjSize;
+    size_t domXSize = (inPrimCRSIsGeo) ? SW_netCDFIn->domXCoordGeoSize :
+                                         SW_netCDFIn->domXCoordProjSize;
+    Bool domIs2D = (Bool) (inPrimCRSIsGeo && domGeoCoordsAre2D);
 
     int varIDs[2] = {-1, -1};
     int varNum;
     size_t start[] = {0, 0};
-    size_t count[] = {0, 0};
-    int firstDimID = 0;
-    int varDimIDs[2] = {0};
+    int yDimID = -1;
+    int varDimIDs[2][2] = {{-1, -1}, {-1, -1}};
+    int varNDims = 0;
+    Bool yIsFirstDim;
+    double *varOrderVals = NULL;
 
-    double **xyVals[] = {readinYVals, readinXVals};
+    double **yxVals[] = {readinYVals, readinXVals};
 
-    /* === Latitude/longitude sizes === */
+    /* === Sizes of the dimensions in the order of the variable === */
     get_var_dimsizes(
         ncFileID, 2, allDimSizes, yxVarNames[0], &varIDs[0], LogInfo
     );
@@ -5446,69 +5501,137 @@ static void get_2D_input_coordinates(
     }
 
     /* Get information to decide the order of lat/lon or y/x dimensions */
-    SW_NC_get_dim_identifier(ncFileID, yDimName, &firstDimID, LogInfo);
+    SW_NC_get_dim_identifier(ncFileID, yDimName, &yDimID, LogInfo);
     if (LogInfo->stopRun) {
         return;
     }
 
-    if (nc_inq_vardimid(ncFileID, varIDs[0], varDimIDs) != NC_NOERR) {
-        SW_NC_get_nc_filename_for_msg(ncFileID, &fileName, filePath, LogInfo);
-        if (LogInfo->stopRun) {
-            return;
+    SW_NC_get_nc_filename_for_msg(ncFileID, &fileName, filePath, LogInfo);
+    if (LogInfo->stopRun) {
+        return;
+    }
+
+    for (varNum = 0; varNum < numReadInDims; varNum++) {
+        /* Check the number of dimensions first: `nc_inq_vardimid()` writes
+           one value per dimension */
+        if (nc_inq_varndims(ncFileID, varIDs[varNum], &varNDims) != NC_NOERR ||
+            varNDims != 2) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "The coordinate variable '%s' in %s must have two dimensions.",
+                yxVarNames[varNum],
+                fileName
+            );
+            return; /* Exit function prematurely due to error */
         }
 
+        if (nc_inq_vardimid(ncFileID, varIDs[varNum], varDimIDs[varNum]) !=
+            NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Could not get the dimension IDs of the variable '%s' in %s.",
+                yxVarNames[varNum],
+                fileName
+            );
+            return; /* Exit function prematurely due to error */
+        }
+    }
+
+    /* Both coordinate variables have the same two dimensions,
+       one of which is the y-dimension */
+    if (varDimIDs[0][0] != varDimIDs[1][0] ||
+        varDimIDs[0][1] != varDimIDs[1][1] ||
+        (varDimIDs[0][0] != yDimID && varDimIDs[0][1] != yDimID)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "Could not get the dimension IDs of the variable '%s' in %s.",
+            "The 2-D coordinate variables '%s' and '%s' in %s must have the "
+            "same dimensions, one of which is '%s'.",
             yxVarNames[0],
-            fileName
+            yxVarNames[1],
+            fileName,
+            yDimName
         );
+        return; /* Exit function prematurely due to error */
     }
 
-    *dimSizes[0] = yDimSize;
-    *dimSizes[1] = xDimSize;
-    count[0] = (varDimIDs[0] == firstDimID) ? yDimSize : xDimSize;
-    count[1] = (varDimIDs[0] == firstDimID) ? xDimSize : yDimSize;
-    numPoints = yDimSize * xDimSize;
+    yIsFirstDim = (Bool) (varDimIDs[0][0] == yDimID);
+    ySize = (yIsFirstDim) ? varDimSizes[0] : varDimSizes[1];
+    xSize = (yIsFirstDim) ? varDimSizes[1] : varDimSizes[0];
+    numPoints = ySize * xSize;
 
-    for (varNum = 0; varNum < numReadInDims; varNum++) {
-        (*xyVals[varNum]) = (double *) Mem_Malloc(
+    *dimSizes[0] = ySize;
+    *dimSizes[1] = xSize;
+
+    if (!yIsFirstDim) {
+        varOrderVals = (double *) Mem_Malloc(
             sizeof(double) * numPoints, "get_2D_input_coordinates", LogInfo
         );
         if (LogInfo->stopRun) {
             return; /* Exit function prematurely due to error */
         }
+    }
 
+    for (varNum = 0; varNum < numReadInDims; varNum++) {
+        (*yxVals[varNum]) = (double *) Mem_Malloc(
+            sizeof(double) * numPoints, "get_2D_input_coordinates", LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+
+        /* Read in the dimension order of the variable */
         SW_NC_get_vals(
             ncFileID,
             &varIDs[varNum],
             yxVarNames[varNum],
             start,
-            count,
+            varDimSizes,
             SW_NC_CONV_TO_DOUBLE,
-            *(xyVals[varNum]),
+            (yIsFirstDim) ? *(yxVals[varNum]) : varOrderVals,
             LogInfo
         );
         if (LogInfo->stopRun) {
-            return;
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+
+        if (!yIsFirstDim) {
+            /* Transpose from (x, y) to (y, x) order */
+            for (row = 0; row < ySize; row++) {
+                for (col = 0; col < xSize; col++) {
+                    (*yxVals[varNum])[row * xSize + col] =
+                        varOrderVals[col * ySize + row];
+                }
+            }
         }
     }
 
-    if (compareCoords) {
-        *useIndexFile = swFALSE;
+    if (compareCoords && !*useIndexFile) {
+        /* An index file is needed unless the domain has the same grid */
+        *useIndexFile = (Bool) (isnull(domYVals) || isnull(domXVals) ||
+                                ySize != domYSize || xSize != domXSize);
 
-        determine_index_file_use(
-            domYVals,
-            domXVals,
-            *readinYVals,
-            *readinXVals,
-            numPoints,
-            numPoints,
-            spatialTol,
-            useIndexFile
-        );
+        for (point = 0; !*useIndexFile && point < numPoints; point++) {
+            row = point / xSize;
+            col = point % xSize;
+
+            *useIndexFile = (Bool) (!EQ_w_tol(
+                                        (*readinYVals)[point],
+                                        domYVals[(domIs2D) ? point : row],
+                                        spatialTol
+                                    ) ||
+                                    !EQ_w_tol(
+                                        (*readinXVals)[point],
+                                        domXVals[(domIs2D) ? point : col],
+                                        spatialTol
+                                    ));
+        }
     }
+
+freeMem:
+    free(varOrderVals);
 }
 
 /**
@@ -5532,6 +5655,8 @@ may not be the same as the coordinate variable)
 coordinates to the domain coordinates
 @param[in] inPrimCRSIsGeo Specifies if the input file has a primary
 CRS of geographical
+@param[in] domGeoCoordsAre2D Specifies if the geographic coordinates of the
+simulation domain are 2-D (projected gridded domain)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_input_coordinates(
@@ -5548,6 +5673,7 @@ static void get_input_coordinates(
     char *yDimName,
     Bool compareCoords,
     Bool inPrimCRSIsGeo,
+    Bool domGeoCoordsAre2D,
     LOG_INFO *LogInfo
 ) {
     const int numReadInDims = 2;
@@ -5573,6 +5699,7 @@ static void get_input_coordinates(
             "Programs domain does not provide geographic coordinates to "
             "use for geographic input domains."
         );
+        return; /* Exit function prematurely due to error */
     }
 
     if (*coordVarIs2D) {
@@ -5589,6 +5716,7 @@ static void get_input_coordinates(
             compareCoords,
             spatialTol,
             inPrimCRSIsGeo,
+            domGeoCoordsAre2D,
             LogInfo
         );
     } else {
@@ -6312,12 +6440,15 @@ being tested is the same as that of which the program understands
 @param[in] SW_PathInputs Struct of type SW_PATH_INPUTS which
 holds basic information about input files and values
 @param[in] spatialTol User-provided tolerance for comparing spatial coordinates
+@param[in] domGeoCoordsAre2D Specifies if the geographic coordinates of the
+simulation domain are 2-D (projected gridded domain)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void determine_indexfile_use(
     SW_NETCDF_IN *SW_netCDFIn,
     SW_PATH_INPUTS *SW_PathInputs,
     const double spatialTol,
+    Bool domGeoCoordsAre2D,
     LOG_INFO *LogInfo
 ) {
     int k;
@@ -6400,6 +6531,7 @@ static void determine_indexfile_use(
                 yDimName,
                 swTRUE,
                 inPrimCRSIsGeo,
+                domGeoCoordsAre2D,
                 LogInfo
             );
             if (LogInfo->stopRun) {
@@ -6475,7 +6607,6 @@ static void create_index_vars(
     int varNum;
     int attNum;
 
-    size_t chunkSizes[] = {1, 1};
     char *indexVarAttNames[] = {
         (char *) "long_name",
         (char *) "comment",
@@ -6492,8 +6623,7 @@ static void create_index_vars(
          NULL
         },
         {/* comment */
-         (char *) "Spatial index (base 0) between simulation domain and inputs "
-                  "of %s"
+         (char *) INDEX_COMMENT_PREFIX " of %s"
         },
         {/* units */
          (char *) "1"
@@ -6515,7 +6645,9 @@ static void create_index_vars(
             &templateID,
             NC_UINT,
             nDims,
-            chunkSizes,
+            /* Default chunk sizes: chunks of one value each need much
+               memory and time to read (HDF5 metadata per chunk) */
+            NULL,
             deflateLevel,
             LogInfo
         );
@@ -6580,14 +6712,179 @@ static void create_index_vars(
 }
 
 /**
+@brief Select the domain coordinates that are matched with the coordinates
+of an input file
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] inPrimCRSIsGeo Specifies if the primary CRS of the input file is
+geographic
+@param[out] domYCoords Latitude/y coordinates of the domain
+@param[out] domXCoords Longitude/x coordinates of the domain
+@param[out] domSizes Number of sites (twice), or number of rows and columns
+of the domain
+@param[out] domCoordsAre2D Specifies if the coordinates are 2-D (geographic
+coordinates of a projected gridded domain)
+@param[out] LogInfo Holds information on warnings and errors
+(error if the domain lacks these coordinates)
+*/
+static void get_index_domain_points(
+    SW_DOMAIN *SW_Domain,
+    Bool inPrimCRSIsGeo,
+    const double **domYCoords,
+    const double **domXCoords,
+    size_t domSizes[],
+    Bool *domCoordsAre2D,
+    LOG_INFO *LogInfo
+) {
+    SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+
+    *domCoordsAre2D =
+        (Bool) (inPrimCRSIsGeo &&
+                !SW_Domain->OutDom.netCDFOutput.primary_crs_is_geographic &&
+                !SW_Domain->isSimDomDiscrete);
+
+    if (inPrimCRSIsGeo) {
+        *domYCoords = SW_netCDFIn->domYCoordsGeo;
+        *domXCoords = SW_netCDFIn->domXCoordsGeo;
+        domSizes[0] = SW_netCDFIn->domYCoordGeoSize;
+        domSizes[1] = SW_netCDFIn->domXCoordGeoSize;
+    } else {
+        *domYCoords = SW_netCDFIn->domYCoordsProj;
+        *domXCoords = SW_netCDFIn->domXCoordsProj;
+        domSizes[0] = SW_netCDFIn->domYCoordProjSize;
+        domSizes[1] = SW_netCDFIn->domXCoordProjSize;
+    }
+
+    if (isnull(*domYCoords) || isnull(*domXCoords)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The simulation domain lacks the %s coordinates that are "
+            "needed to match it with an input that requires an index file.",
+            (inPrimCRSIsGeo) ? "geographic" : "projected"
+        );
+    }
+}
+
+/**
+@brief Coordinates of a site or grid cell of the simulation domain
+
+@param[in] domYCoords Latitude/y coordinates of the domain
+@param[in] domXCoords Longitude/x coordinates of the domain
+@param[in] domSizes Number of sites (twice), or number of rows and columns
+of the domain
+@param[in] isSimDomDiscrete Is simulation domain discrete (site-based)?
+    Otherwise, the simulation domain is gridded.
+@param[in] domCoordsAre2D Specifies if the coordinates are 2-D
+@param[in] point Site, or grid cell (row * number of columns + column)
+@param[out] queryCoords Latitude/y and longitude/x of the site or grid cell
+*/
+static void get_domain_point(
+    const double *domYCoords,
+    const double *domXCoords,
+    const size_t domSizes[],
+    Bool isSimDomDiscrete,
+    Bool domCoordsAre2D,
+    size_t point,
+    double queryCoords[]
+) {
+    size_t yPos = point;
+    size_t xPos = point;
+
+    if (!isSimDomDiscrete && !domCoordsAre2D) {
+        yPos = point / domSizes[1];
+        xPos = point % domSizes[1];
+    }
+
+    queryCoords[0] = domYCoords[yPos];
+    queryCoords[1] = domXCoords[xPos];
+}
+
+/**
+@brief Identify the active sites or grid cells of the simulation domain
+
+A site or grid cell is inactive (masked) if its value of the domain variable
+is the fill value; it is never simulated (see `fill_prog_status_netCDF_vals()`)
+and needs no index value. All points are active if the domain variable has
+no fill value.
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[out] isActive Array of size `nSUIDs` (allocated here, in the order of
+    the domain points); swTRUE for an active site or grid cell
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void get_domain_active_points(
+    SW_DOMAIN *SW_Domain, Bool **isActive, LOG_INFO *LogInfo
+) {
+    int domFileID = SW_Domain->SW_PathInputs.ncDomFileIDs[vNCdom];
+    int domVarID = SW_Domain->netCDFInput.ncDomVarIDs[vNCdom];
+    size_t nPoints = SW_Domain->nSUIDs;
+    Bool hasFill =
+        (Bool) (nc_inq_att(domFileID, domVarID, "_FillValue", NULL, NULL) ==
+                NC_NOERR);
+    long fillVal = 0;
+    long *domVals = NULL;
+    size_t point;
+
+    *isActive = (Bool *) Mem_Malloc(
+        nPoints * sizeof(Bool), "get_domain_active_points", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    for (point = 0; point < nPoints; point++) {
+        (*isActive)[point] = swTRUE;
+    }
+
+    if (!hasFill) {
+        return;
+    }
+
+    fillVal = get_dom_fill_value(domFileID, domVarID, LogInfo);
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    domVals = (long *) Mem_Malloc(
+        nPoints * sizeof(long), "get_domain_active_points", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    if (nc_get_var_long(domFileID, domVarID, domVals) != NC_NOERR) {
+        LogError(LogInfo, LOGERROR, "Could not read domain variable.");
+    } else {
+        for (point = 0; point < nPoints; point++) {
+            (*isActive)[point] = (Bool) (domVals[point] != fillVal);
+        }
+    }
+
+    free(domVals);
+}
+
+/**
 @brief Determine and write indices for the given input key, in other
 words, find and write out the translation index from what the programs
-domain knows to the closest spatial point that the input file(s) provide
+domain knows to the spatial point that the input file(s) provide
 
-@param[in] domYCoords Latitude/y domain coordinates pertaining
-@param[in] domXCoords Longitude/x domain coordinates pertaining
-@param[in] yDomSize Latitude/y domain dimension size
-@param[in] xDomSize Latitude/y domain dimension size
+A site of the simulation domain is matched with the input site whose
+coordinates are within the spatial tolerance; a site or grid cell is matched
+with the grid cell of a gridded input that contains it (or, for a 1x1 input,
+whose center is within the spatial tolerance); see `SW_DATA_queryTree()`.
+The function reports an error if an active site or grid cell has no match;
+inactive (masked) sites or grid cells get the fill value `NC_FILL_UINT`.
+
+@param[in] domYCoords Latitude/y domain coordinates
+@param[in] domXCoords Longitude/x domain coordinates
+@param[in] domSizes Number of sites (twice), or number of rows and columns
+of the domain
+@param[in] domCoordsAre2D Specifies if the domain coordinates are 2-D
+@param[in] isActive Specifies for each site or grid cell of the domain if it
+is active (see `get_domain_active_points()`)
 @param[in] yCoords Latitude/y coordinates read-in from the user-provided file
 @param[in] xCoords Longitude/x coordinates read-in from the user-provided file
 @param[in] isInDomDiscrete Is input domain discrete (site-based)?
@@ -6615,10 +6912,11 @@ file came from a 2-dimensional variable
 static void write_indices(
     const double *domYCoords,
     const double *domXCoords,
-    size_t yDomSize,
-    size_t xDomSize,
-    double *yCoords,
-    double *xCoords,
+    const size_t domSizes[],
+    Bool domCoordsAre2D,
+    const Bool *isActive,
+    const double *yCoords,
+    const double *xCoords,
     Bool isInDomDiscrete,
     Bool isSimDomDiscrete,
     Bool inPrimCRSIsGeo,
@@ -6632,141 +6930,117 @@ static void write_indices(
     sw_converter_t *yxConvs[],
     LOG_INFO *LogInfo
 ) {
-    SW_KD_NODE *treeRoot = NULL;
-    SW_KD_NODE *nearNeighbor = NULL;
+    SW_KD_TREE tree;
+    const SW_KD_NODE *match = NULL;
 
-    double bestDist;
-    double queryCoords[2] = {0};
+    const int numIndexVars = (isInDomDiscrete) ? 1 : 2;
+    const size_t nPoints =
+        (isSimDomDiscrete) ? domSizes[0] : domSizes[0] * domSizes[1];
+    size_t start[] = {0, 0};
+    size_t count[] = {domSizes[0], (isSimDomDiscrete) ? 0 : domSizes[1]};
 
-    size_t yIndex;
-    size_t xIndex;
-    size_t syWritePos[] = {0, 0};
-    size_t xWritePos[] = {0, 0};
-    size_t writeCount[] = {1, 0};
-
-    size_t inYCoordSize = *(inFileDimSizes[0]);
-    size_t inXCoordSize = *(inFileDimSizes[1]);
+    unsigned int *indexVals[2] = {NULL, NULL};
+    double queryCoords[2] = {0.};
+    size_t point;
+    int varNum;
 
     SW_DATA_create_tree(
-        &treeRoot,
+        &tree,
         yCoords,
         xCoords,
-        inYCoordSize,
-        inXCoordSize,
+        *(inFileDimSizes[0]),
+        *(inFileDimSizes[1]),
         isInDomDiscrete,
         has2DCoordVars,
         inPrimCRSIsGeo,
+        spatialTol,
         yxConvs,
+        swTRUE,
         LogInfo
     );
     if (LogInfo->stopRun) {
-        goto freeTree;
+        goto freeMem; /* Exit function prematurely due to error */
     }
 
-    writeCount[1] = (isInDomDiscrete) ? 0 : 1;
+    for (varNum = 0; varNum < numIndexVars; varNum++) {
+        indexVals[varNum] = (unsigned int *) Mem_Malloc(
+            sizeof(unsigned int) * nPoints, "write_indices", LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+    }
 
-    for (yIndex = 0UL; yIndex < yDomSize; yIndex++) {
-        queryCoords[0] = domYCoords[yIndex];
-        syWritePos[0] = xWritePos[0] = yIndex;
-
-        for (xIndex = 0UL; xIndex < xDomSize; xIndex++) {
-            queryCoords[1] =
-                (inPrimCRSIsGeo) ?
-                    fmod(180.0 + domXCoords[xIndex], 360.0) - 180.0 :
-                    domXCoords[xIndex];
-
-            bestDist = DBL_MAX;
-            nearNeighbor = NULL;
-
-            if (isSimDomDiscrete) {
-                queryCoords[0] = domYCoords[xIndex];
-                xWritePos[0] = syWritePos[0] = xIndex;
-            } else {
-                xWritePos[1] = syWritePos[1] = xIndex;
+    for (point = 0; point < nPoints; point++) {
+        if (!isActive[point]) {
+            for (varNum = 0; varNum < numIndexVars; varNum++) {
+                indexVals[varNum][point] = NC_FILL_UINT;
             }
+            continue;
+        }
 
-            SW_DATA_queryTree(
-                treeRoot,
-                queryCoords,
-                0,
-                inPrimCRSIsGeo,
-                &nearNeighbor,
-                &bestDist
-            );
+        get_domain_point(
+            domYCoords,
+            domXCoords,
+            domSizes,
+            isSimDomDiscrete,
+            domCoordsAre2D,
+            point,
+            queryCoords
+        );
 
-            if (!isnull(nearNeighbor)) {
-                SW_NC_write_vals(
-                    &indexVarIDs[0],
-                    templateID,
-                    indexVarName[0],
-                    &nearNeighbor->indices[0],
-                    syWritePos,
-                    writeCount,
-                    LogInfo
-                );
-                if (LogInfo->stopRun) {
-                    goto freeTree;
-                }
+        match = SW_DATA_queryTree(&tree, queryCoords);
 
-                if (!isInDomDiscrete) {
-                    SW_NC_write_vals(
-                        &indexVarIDs[1],
-                        templateID,
-                        indexVarName[1],
-                        &nearNeighbor->indices[1],
-                        xWritePos,
-                        writeCount,
-                        LogInfo
-                    );
-                    if (LogInfo->stopRun) {
-                        goto freeTree;
-                    }
-                }
-            } else {
+        if (isnull(match)) {
+            if (isInDomDiscrete || tree.nNodes == 1) {
                 LogError(
                     LogInfo,
                     LOGERROR,
-                    "Could not find a best match for the "
-                    "edge coordinates (%f, %f) when creating the "
-                    "index file '%s'.",
+                    "No input site/cell within SpatialTolerance of the "
+                    "simulation site/grid cell at [%f, %f] (index file "
+                    "'%s').",
                     queryCoords[0],
                     queryCoords[1],
                     indexFileName
                 );
-                goto freeTree;
+            } else {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "The simulation site/grid cell at [%f, %f] lies outside "
+                    "the input grid (index file '%s').",
+                    queryCoords[0],
+                    queryCoords[1],
+                    indexFileName
+                );
             }
-
-            if ((isSimDomDiscrete && isInDomDiscrete) ||
-                (!isInDomDiscrete && inYCoordSize * inXCoordSize == 1)) {
-
-                if (!EQ_w_tol(
-                        nearNeighbor->coords[0], queryCoords[0], spatialTol
-                    ) ||
-                    !EQ_w_tol(
-                        nearNeighbor->coords[1], queryCoords[1], spatialTol
-                    )) {
-
-                    LogError(
-                        LogInfo,
-                        LOGERROR,
-                        "Could not find a direct match within tolerance for "
-                        "site with the coordinates of [%f, %f].",
-                        queryCoords[0],
-                        queryCoords[1]
-                    );
-
-                    goto freeTree;
-                }
-            }
+            goto freeMem; /* Exit function prematurely due to error */
         }
 
-        if (isSimDomDiscrete) {
-            goto freeTree;
+        for (varNum = 0; varNum < numIndexVars; varNum++) {
+            indexVals[varNum][point] = match->indices[varNum];
         }
     }
 
-freeTree:
-    treeRoot = SW_DATA_destroyTree(treeRoot);
+    for (varNum = 0; varNum < numIndexVars; varNum++) {
+        SW_NC_write_vals(
+            &indexVarIDs[varNum],
+            templateID,
+            indexVarName[varNum],
+            indexVals[varNum],
+            start,
+            count,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+    }
+
+freeMem:
+    free(indexVals[0]);
+    free(indexVals[1]);
+    SW_DATA_destroyTree(&tree);
 }
 
 /**
@@ -12200,6 +12474,7 @@ void SW_NCIN_precalc_lookups(
             SW_netCDFIn,
             &SW_Domain->SW_PathInputs,
             SW_Domain->spatialTol,
+            (Bool) (!primCRSIsGeo && !SW_Domain->isSimDomDiscrete),
             LogInfo
         );
         if (LogInfo->stopRun) {
@@ -12539,17 +12814,427 @@ static void check_index_domain_coords(
 }
 
 /**
-@brief Check that an existing index file matches the current simulation
-domain
+@brief Read the values of an index variable of an existing index file
+
+@param[in] indexFileID Identifier of the open index file
+@param[in] indexName Name of the index file (used for messages)
+@param[in] varName Name of the index variable
+@param[in] domSizes Number of sites, or number of rows and columns of the
+simulation domain (the index variable must have these dimension lengths,
+in this order)
+@param[in] nDomDims Number of dimensions of the simulation domain
+(1 for sites, 2 for grid cells)
+@param[out] indexVals Index values (allocated here, one per site or grid cell)
+@param[out] madeBySOILWAT2 Specifies if SOILWAT2 created the index variable
+(i.e., its attribute "comment" starts with `INDEX_COMMENT_PREFIX`)
+@param[out] customMapping Specifies if the index variable declares a custom
+mapping (i.e., its text attribute `INDEX_CUSTOM_MAPPING_ATT` is "yes")
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void read_index_var(
+    int indexFileID,
+    const char *indexName,
+    const char *varName,
+    const size_t domSizes[],
+    int nDomDims,
+    unsigned int **indexVals,
+    Bool *madeBySOILWAT2,
+    Bool *customMapping,
+    LOG_INFO *LogInfo
+) {
+    const size_t prefixLen = strlen(INDEX_COMMENT_PREFIX);
+
+    int varID = -1;
+    nc_type varType = NC_NAT;
+    int nDims = 0;
+    int dimIDs[2] = {-1, -1};
+    int dimNum;
+    const size_t start[2] = {0, 0};
+    size_t dimLen = 0;
+    size_t nVals = 1;
+    size_t attLen = 0;
+    nc_type attType = NC_NAT;
+    char comment[MAX_FILENAMESIZE] = "\0";
+    char customVal[5] = "\0";
+    Bool isOK;
+
+    if (nc_inq_varid(indexFileID, varName, &varID) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Index file '%s' lacks the index variable '%s'.",
+            indexName,
+            varName
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* Index values must be integers (they are read as unsigned int) */
+    isOK = (Bool) (nc_inq_vartype(indexFileID, varID, &varType) == NC_NOERR &&
+                   (varType == NC_BYTE || varType == NC_UBYTE ||
+                    varType == NC_SHORT || varType == NC_USHORT ||
+                    varType == NC_INT || varType == NC_UINT ||
+                    varType == NC_INT64 || varType == NC_UINT64));
+
+    if (!isOK) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The index variable '%s' of index file '%s' must be of an "
+            "integer type.",
+            varName,
+            indexName
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* Index values must have the dimension lengths of the simulation domain,
+       in its order, as they are read later (check before allocating and
+       reading) */
+    isOK = (Bool) (nc_inq_varndims(indexFileID, varID, &nDims) == NC_NOERR &&
+                   nDims == nDomDims &&
+                   nc_inq_vardimid(indexFileID, varID, dimIDs) == NC_NOERR);
+
+    for (dimNum = 0; isOK && dimNum < nDims; dimNum++) {
+        isOK = (Bool) (nc_inq_dimlen(indexFileID, dimIDs[dimNum], &dimLen) ==
+                           NC_NOERR &&
+                       dimLen == domSizes[dimNum]);
+        nVals *= dimLen;
+    }
+
+    if (!isOK) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The index variable '%s' of index file '%s' does not have the "
+            "dimensions (lengths and order) of the simulation domain.",
+            varName,
+            indexName
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    *indexVals = (unsigned int *) Mem_Malloc(
+        sizeof(unsigned int) * nVals, "read_index_var", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* Values that unsigned int cannot represent become `NC_FILL_UINT`
+       (e.g., negative fill values of inactive sites or grid cells) */
+    SW_NC_get_index_vals(
+        indexFileID, varName, start, domSizes, nVals, *indexVals, LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    *madeBySOILWAT2 =
+        (Bool) (nc_inq_attlen(indexFileID, varID, "comment", &attLen) ==
+                    NC_NOERR &&
+                attLen < MAX_FILENAMESIZE &&
+                nc_get_att_text(indexFileID, varID, "comment", comment) ==
+                    NC_NOERR);
+
+    if (*madeBySOILWAT2) {
+        comment[attLen] = '\0';
+        *madeBySOILWAT2 =
+            (Bool) (strncmp(comment, INDEX_COMMENT_PREFIX, prefixLen) == 0);
+    }
+
+    /* Value "yes" (a trailing null character is accepted) */
+    *customMapping =
+        (Bool) (nc_inq_att(
+                    indexFileID,
+                    varID,
+                    INDEX_CUSTOM_MAPPING_ATT,
+                    &attType,
+                    &attLen
+                ) == NC_NOERR &&
+                attType == NC_CHAR && attLen >= 3 &&
+                attLen < sizeof customVal &&
+                nc_get_att_text(
+                    indexFileID, varID, INDEX_CUSTOM_MAPPING_ATT, customVal
+                ) == NC_NOERR);
+
+    if (*customMapping) {
+        customVal[attLen] = '\0';
+        *customMapping = (Bool) (strcmp(customVal, "yes") == 0);
+    }
+}
+
+/**
+@brief Check the index values of an existing index file against the
+simulation domain and the input file
+
+Index values of active sites or grid cells must lie within the input, and
+the input site or grid cell that they point to must match the site or grid
+cell of the simulation domain (see `SW_DATA_isMatch()`); values of inactive
+(masked) sites or grid cells are not checked. The check accepts the values
+that SOILWAT2 creates; for a 2-D (curvilinear) geographic grid, it may also
+accept a neighboring cell of a point near a cell corner.
+A mismatch is an error, e.g., for an index file that SOILWAT2 created
+(by an earlier version, or for a changed domain or input file), or for an
+index file that a user provided with an unintended mapping; it is a warning
+only if the index variables declare a custom mapping (text attribute
+`INDEX_CUSTOM_MAPPING_ATT` with value "yes").
 
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
 temporal/spatial information for a set of simulation runs
 @param[in] k Input key (e.g., weather, `eSW_InWeather`)
+@param[in] isActive Specifies for each site or grid cell of the domain if it
+is active (see `get_domain_active_points()`)
+@param[in] indexFileID Identifier of the open index file
+@param[in] indexName Name of the index file (used for messages)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_index_values(
+    SW_DOMAIN *SW_Domain,
+    int k,
+    const Bool *isActive,
+    int indexFileID,
+    const char *indexName,
+    LOG_INFO *LogInfo
+) {
+    SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+    const int numCoordVars = 2;
+
+    int fIndex;
+    char *fileName;
+    char *yxVarNames[2];
+    char *yDimName;
+    Bool inPrimCRSIsGeo;
+    Bool isInDomDiscrete;
+    const char *indexVarNames[2] = {"y_index", "x_index"};
+    int numIndexVars;
+    int varNum;
+    Bool madeBySOILWAT2 = swFALSE;
+    Bool varMadeBySOILWAT2 = swFALSE;
+    Bool customMapping = swFALSE;
+    Bool varCustomMapping = swFALSE;
+    const char *provenance;
+    const char *hint;
+
+    const double *domYCoords;
+    const double *domXCoords;
+    size_t domSizes[2];
+    Bool domCoordsAre2D;
+    size_t nPoints;
+    size_t point;
+
+    unsigned int *indexVals[2] = {NULL, NULL};
+    unsigned int indices[2] = {0, 0};
+    double queryCoords[2] = {0., 0.};
+    double firstMismatch[2] = {0., 0.};
+    size_t nOutside = 0;
+    size_t nMismatch = 0;
+
+    int ncFileID = -1;
+    size_t ySize = 0UL;
+    size_t xSize = 0UL;
+    size_t *dimSizes[] = {&ySize, &xSize};
+    Bool has2DCoordVars = swFALSE;
+    double *inputYVals = NULL;
+    double *inputXVals = NULL;
+    double **freeArr[] = {&inputYVals, &inputXVals};
+    SW_KD_TREE tree;
+    Bool hasTree = swFALSE;
+
+    get_first_infile_coord_info(
+        SW_Domain, k, &fIndex, &fileName, yxVarNames, &yDimName, &inPrimCRSIsGeo
+    );
+
+    isInDomDiscrete =
+        (Bool) (strcmp(SW_netCDFIn->inVarInfo[k][fIndex][INDOMTYPE], "s") == 0);
+    if (isInDomDiscrete) {
+        indexVarNames[0] = "site_index";
+    }
+    numIndexVars = (isInDomDiscrete) ? 1 : 2;
+
+    get_index_domain_points(
+        SW_Domain,
+        inPrimCRSIsGeo,
+        &domYCoords,
+        &domXCoords,
+        domSizes,
+        &domCoordsAre2D,
+        LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    nPoints =
+        (SW_Domain->isSimDomDiscrete) ? domSizes[0] : domSizes[0] * domSizes[1];
+
+    for (varNum = 0; varNum < numIndexVars; varNum++) {
+        read_index_var(
+            indexFileID,
+            indexName,
+            indexVarNames[varNum],
+            domSizes,
+            (SW_Domain->isSimDomDiscrete) ? 1 : 2,
+            &indexVals[varNum],
+            &varMadeBySOILWAT2,
+            &varCustomMapping,
+            LogInfo
+        );
+        if (LogInfo->stopRun || isnull(indexVals[varNum])) {
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+
+        madeBySOILWAT2 = (Bool) (madeBySOILWAT2 || varMadeBySOILWAT2);
+        customMapping = (Bool) (customMapping || varCustomMapping);
+    }
+
+    get_input_coordinates(
+        SW_netCDFIn,
+        &ncFileID,
+        fileName,
+        dimSizes,
+        &has2DCoordVars,
+        k,
+        SW_Domain->spatialTol,
+        &inputYVals,
+        &inputXVals,
+        yxVarNames,
+        yDimName,
+        swFALSE,
+        inPrimCRSIsGeo,
+        domCoordsAre2D,
+        LogInfo
+    );
+    if (LogInfo->stopRun) {
+        goto freeMem; /* Exit function prematurely due to error */
+    }
+
+    SW_DATA_create_tree(
+        &tree,
+        inputYVals,
+        inputXVals,
+        ySize,
+        xSize,
+        isInDomDiscrete,
+        has2DCoordVars,
+        inPrimCRSIsGeo,
+        SW_Domain->spatialTol,
+        SW_netCDFIn->projCoordConvs[k],
+        swFALSE,
+        LogInfo
+    );
+    hasTree = swTRUE;
+    if (LogInfo->stopRun) {
+        goto freeMem; /* Exit function prematurely due to error */
+    }
+
+    for (point = 0; point < nPoints; point++) {
+        if (!isActive[point]) {
+            continue;
+        }
+
+        indices[0] = indexVals[0][point];
+        indices[1] = (isInDomDiscrete) ? 0 : indexVals[1][point];
+
+        if (indices[0] >= tree.ySize ||
+            (!isInDomDiscrete && indices[1] >= tree.xSize)) {
+            nOutside++;
+            continue;
+        }
+
+        get_domain_point(
+            domYCoords,
+            domXCoords,
+            domSizes,
+            SW_Domain->isSimDomDiscrete,
+            domCoordsAre2D,
+            point,
+            queryCoords
+        );
+
+        if (!SW_DATA_isMatch(&tree, indices, queryCoords)) {
+            if (nMismatch == 0) {
+                firstMismatch[0] = queryCoords[0];
+                firstMismatch[1] = queryCoords[1];
+            }
+            nMismatch++;
+        }
+    }
+
+    if (nOutside > 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Index file '%s' is invalid: %zu of %zu index values lie outside "
+            "the input (e.g., fill values).",
+            indexName,
+            nOutside,
+            nPoints
+        );
+    } else if (nMismatch > 0) {
+        if (customMapping) {
+            provenance = " (custom mapping)";
+            hint = "";
+        } else if (madeBySOILWAT2) {
+            provenance = " is outdated";
+            hint = " Delete the index file to recreate it.";
+        } else {
+            provenance = " (not created by SOILWAT2)";
+            hint = " Set attribute '" INDEX_CUSTOM_MAPPING_ATT
+                   "' to \"yes\" if intended.";
+        }
+
+        LogError(
+            LogInfo,
+            (customMapping) ? LOGWARN : LOGERROR,
+            "Index file '%s'%s: %zu of %zu sites/grid cells (e.g., [%f, %f]) "
+            "do not match their input site/cell.%s",
+            indexName,
+            provenance,
+            nMismatch,
+            nPoints,
+            firstMismatch[0],
+            firstMismatch[1],
+            hint
+        );
+    }
+
+freeMem:
+    if (hasTree) {
+        SW_DATA_destroyTree(&tree);
+    }
+
+    free(indexVals[0]);
+    free(indexVals[1]);
+    free_tempcoords_close_files(freeArr, numCoordVars);
+
+    if (ncFileID > -1) {
+        nc_close(ncFileID);
+    }
+}
+
+/**
+@brief Check that an existing index file matches the current simulation
+domain and input file
+
+Checks the domain coordinates of the index file
+(see `check_index_domain_coords()`) and its index values
+(see `check_index_values()`).
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] k Input key (e.g., weather, `eSW_InWeather`)
+@param[in] isActive Specifies for each site or grid cell of the domain if it
+is active (see `get_domain_active_points()`)
 @param[in] indexName Name of the existing index file
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void check_existing_index_file(
-    SW_DOMAIN *SW_Domain, int k, char *indexName, LOG_INFO *LogInfo
+    SW_DOMAIN *SW_Domain,
+    int k,
+    const Bool *isActive,
+    char *indexName,
+    LOG_INFO *LogInfo
 ) {
     int fIndex;
     int indexFileID = -1;
@@ -12584,6 +13269,12 @@ static void check_existing_index_file(
         LogInfo
     );
 
+    if (!LogInfo->stopRun) {
+        check_index_values(
+            SW_Domain, k, isActive, indexFileID, indexName, LogInfo
+        );
+    }
+
     nc_close(indexFileID);
 }
 
@@ -12615,8 +13306,6 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     size_t ySize = 0UL;
     size_t xSize = 0UL;
     size_t *dimSizes[] = {&ySize, &xSize};
-    size_t domYSize;
-    size_t domXSize;
 
     int fIndex;
     int templateID = -1;
@@ -12634,13 +13323,16 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     char *yxVarNames[2];
     double *inputYVals = NULL;
     double *inputXVals = NULL;
-    double *useDomYVals;
-    double *useDomXVals;
+    const double *useDomYVals;
+    const double *useDomXVals;
+    size_t domSizes[2];
+    Bool domCoordsAre2D;
 
     double **freeArr[] = {&inputYVals, &inputXVals};
     const int numCoordVars = 2;
 
     char ***varInfo = NULL;
+    Bool *isActive = NULL;
 
     /* If SWMPI is not enabled, then this is not used in
        `SW_NC_create_template()`; do not open index files for parallel
@@ -12661,9 +13353,18 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 
             indexName = SW_Domain->SW_PathInputs.ncInFiles[k][0];
 
+            if (isnull(isActive)) {
+                get_domain_active_points(SW_Domain, &isActive, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto freeMem;
+                }
+            }
+
             if (FileExists(indexName)) {
                 /* Reuse the index file if it matches the domain */
-                check_existing_index_file(SW_Domain, k, indexName, LogInfo);
+                check_existing_index_file(
+                    SW_Domain, k, isActive, indexName, LogInfo
+                );
                 if (LogInfo->stopRun) {
                     goto freeMem;
                 }
@@ -12680,27 +13381,28 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 
                 varInfo = SW_netCDFIn->inVarInfo[k];
 
-                if (inPrimCRSIsGeo) {
-                    useDomYVals = SW_netCDFIn->domYCoordsGeo;
-                    useDomXVals = SW_netCDFIn->domXCoordsGeo;
-                    domYSize = SW_netCDFIn->domYCoordGeoSize;
-                    domXSize = SW_netCDFIn->domXCoordGeoSize;
-                } else {
-                    useDomYVals = SW_netCDFIn->domYCoordsProj;
-                    useDomXVals = SW_netCDFIn->domXCoordsProj;
-                    domYSize = SW_netCDFIn->domYCoordProjSize;
-                    domXSize = SW_netCDFIn->domXCoordProjSize;
+                get_index_domain_points(
+                    SW_Domain,
+                    inPrimCRSIsGeo,
+                    &useDomYVals,
+                    &useDomXVals,
+                    domSizes,
+                    &domCoordsAre2D,
+                    LogInfo
+                );
+                if (LogInfo->stopRun) {
+                    goto freeMem;
                 }
 
                 DirName(fileName, indexDir, LogInfo);
                 if (LogInfo->stopRun) {
-                    return;
+                    goto freeMem;
                 }
 
                 if (!DirExists(indexDir)) {
                     MkDir(indexDir, LogInfo);
                     if (LogInfo->stopRun) {
-                        return;
+                        goto freeMem;
                     }
                 }
 
@@ -12788,6 +13490,7 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     yDimName,
                     swFALSE,
                     inPrimCRSIsGeo,
+                    domCoordsAre2D,
                     LogInfo
                 );
                 if (LogInfo->stopRun) {
@@ -12803,8 +13506,9 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                 write_indices(
                     useDomYVals,
                     useDomXVals,
-                    domYSize,
-                    domXSize,
+                    domSizes,
+                    domCoordsAre2D,
+                    isActive,
                     inputYVals,
                     inputXVals,
                     isInDomDiscrete,
@@ -12837,6 +13541,7 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 
 freeMem:
     free_tempcoords_close_files(freeArr, numCoordVars);
+    free(isActive);
 
     if (ncFileID > -1) {
         nc_close(ncFileID);

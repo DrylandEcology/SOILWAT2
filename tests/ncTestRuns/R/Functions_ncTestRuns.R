@@ -38,7 +38,8 @@ getRunIDs <- function(nRuns, kcrs, es, grids) {
     es[[kcrs]]
   } else if (identical(nRuns, 2L)) {
     c(2L, es[[kcrs]])
-  } else if (identical(nRuns, 6L)) {
+  } else if (identical(nRuns, length(grids[[kcrs]]))) {
+    # All sites/grid cells of the grid layout
     seq_along(grids[[kcrs]])
   } else {
     stop("Not implemented number of runs: ", nRuns)
@@ -2948,6 +2949,9 @@ checkIndexLookups <- function(
   dom <- readVarNC(fnDom, tsv[idDom, "ncVarName"])
   ddims <- dom[["dims"]]
   dsizes <- dim(dom[["x"]])
+  # Masked (inactive) sites or grid cells have no index values
+  # (`_FillValue` of the domain variable is read as NA)
+  activePoints <- which(!is.na(as.vector(dom[["x"]])))
   domXYNames <- c(tsv[idDom, "ncXAxisName"], tsv[idDom, "ncYAxisName"])
 
   resMsg <- NULL
@@ -3025,7 +3029,7 @@ checkIndexLookups <- function(
       )
       nIn <- length(inX[["x"]])
 
-      for (i in seq_along(qx)) {
+      for (i in activePoints) {
         isMatch <- abs(dX(inX[["x"]], qx[[i]])) <= tiny &
           abs(inY[["x"]] - qy[[i]]) <= tiny
         w <- wS[[i]]
@@ -3076,7 +3080,7 @@ checkIndexLookups <- function(
           hx <- hy
         }
 
-        for (i in seq_along(qx)) {
+        for (i in activePoints) {
           dy <- abs(cy - qy[[i]])
           dx <- abs(dX(cx, qx[[i]]))
           isInside <- min(dy) <= hy + tiny && min(dx) <= hx + tiny
@@ -3130,7 +3134,7 @@ checkIndexLookups <- function(
         posInX <- as.matrix(expand.grid(lapply(dim(inX[["x"]]), seq_len)))
         colnames(posInX) <- inX[["dims"]]
 
-        for (i in seq_along(qx)) {
+        for (i in activePoints) {
           dxs <- dX(cx, qx[[i]]) * if (isInGeo) cos(qy[[i]] * pi / 180) else 1
           dist <- sqrt((cy - qy[[i]])^2 + dxs^2)
           wy <- wY[[i]]

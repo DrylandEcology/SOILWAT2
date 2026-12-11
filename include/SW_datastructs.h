@@ -2409,46 +2409,88 @@ struct SW_RUN {
 /*                KD-tree Functionality                */
 /* --------------------------------------------------- */
 
+/**
+@brief Node of a KD-tree: one input site or grid cell center
+*/
+struct SW_KD_NODE {
+    /** Latitude and longitude [degree] (longitude in [-180, 180)), or
+        y and x (in the units of the simulation domain) */
+    double coords[KD_NDIMS];
+
+    /** Site index and 0 (site-based inputs), or
+        row (y) and column (x) index (gridded inputs) within the input */
+    unsigned int indices[KD_NINDICES];
+
+    SW_KD_NODE *left;  /**< Subtree with coordinates up to this node's */
+    SW_KD_NODE *right; /**< Subtree with coordinates from this node's on */
+};
+
+/**
+@brief KD-tree of the sites or grid cells of an input, and the input
+coordinates used to check a match
+
+Distances are Euclidean for projected inputs and, for geographic inputs,
+those of a local equirectangular projection at the latitude of the query
+point (longitude differences wrapped to [-180, 180) and scaled by the cosine
+of the query latitude). For gridded inputs with one-dimensional coordinates,
+the nearest cell center is therefore the cell that contains the query point.
+*/
+typedef struct {
+    SW_KD_NODE *nodes; /**< Block of all nodes (NULL if not built) */
+    SW_KD_NODE *root;  /**< Root node of the tree (NULL if not built) */
+    size_t nNodes;     /**< Number of nodes (sites or grid cells) */
+
+    /** Latitude/y coordinates (converted to the units of the simulation
+        domain) of input sites (size nSites), grid rows (size ySize),
+        or grid cells (2-D coordinates, size ySize * xSize) */
+    double *yCoords;
+    /** Longitude/x coordinates (normalized to [-180, 180) or converted to
+        the units of the simulation domain) of input sites (size nSites),
+        grid columns (size xSize), or grid cells (2-D coordinates, size
+        ySize * xSize) */
+    double *xCoords;
+
+    size_t ySize; /**< Number of sites, or number of grid rows */
+    size_t xSize; /**< Number of sites, or number of grid columns */
+
+    /** Tolerance for a match of a site or of the cell of a 1x1 grid
+        (coordinate units of the simulation domain) */
+    double spatialTol;
+
+    Bool isInDomDiscrete; /**< Input is site-based (otherwise, gridded) */
+    Bool has2DCoordVars;  /**< Coordinates are 2-D (curvilinear grid) */
+    Bool inPrimCRSIsGeo;  /**< Input coordinates are geographic */
+} SW_KD_TREE;
+
 void SW_DATA_create_tree(
-    SW_KD_NODE **treeRoot,
-    double *yCoords,
-    double *xCoords,
+    SW_KD_TREE *tree,
+    const double *yCoords,
+    const double *xCoords,
     size_t ySize,
     size_t xSize,
     Bool isInDomDiscrete,
     Bool has2DCoordVars,
     Bool inPrimCRSIsGeo,
+    double spatialTol,
     sw_converter_t *yxConvs[],
+    Bool buildNodes,
     LOG_INFO *LogInfo
 );
 
-SW_KD_NODE *SW_DATA_addNode(
-    SW_KD_NODE *currNode,
-    double coords[],
+void SW_DATA_destroyTree(SW_KD_TREE *tree);
+
+const SW_KD_NODE *SW_DATA_nearestNode(
+    const SW_KD_TREE *tree, const double queryCoords[]
+);
+
+const SW_KD_NODE *SW_DATA_queryTree(
+    const SW_KD_TREE *tree, const double queryCoords[]
+);
+
+Bool SW_DATA_isMatch(
+    const SW_KD_TREE *tree,
     const unsigned int indices[],
-    double maxDist,
-    int level,
-    LOG_INFO *LogInfo
+    const double queryCoords[]
 );
-
-SW_KD_NODE *SW_DATA_destroyTree(SW_KD_NODE *currNode);
-
-void SW_DATA_queryTree(
-    SW_KD_NODE *currNode,
-    double queryCoords[],
-    int level,
-    Bool primCRSIsGeo,
-    SW_KD_NODE **bestNode,
-    double *bestDist
-);
-
-struct SW_KD_NODE {
-    double coords[KD_NDIMS];
-    unsigned int indices[KD_NINDICES];
-
-    double maxDist;
-
-    SW_KD_NODE *left, *right;
-};
 
 #endif // DATATYPES_H

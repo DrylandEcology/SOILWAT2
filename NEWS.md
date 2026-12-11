@@ -165,6 +165,9 @@
   with an error if weather of a day is missing after imputation (e.g., with
   historical weather only); previously, missing values (999) entered the
   climate normals (@dschlaep).
+* Spatial index files now match each site or grid cell of the simulation
+  domain with the correct input site or grid cell; they also need now much less
+  memory and time (#545; @dschlaep).
 
 
 ## Changes to inputs

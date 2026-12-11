@@ -758,16 +758,57 @@ input `"netCDFs"` if grid mappings are matching.
 SOILWAT2 can generate these automatically
 if needed and if not provided by the user.
 
+SOILWAT2 matches each site or grid cell of the simulation domain with
+  * the input site whose latitude/y and longitude/x are each within
+    `SpatialTolerance` (\ref domainin) of those of the domain site
+    (site-based inputs);
+  * the input grid cell that contains the domain site or grid cell center,
+    i.e., the cell with the nearest center (gridded inputs);
+    for geographic inputs, distances are those of a local equirectangular
+    projection at the latitude of the domain site or grid cell
+    (longitude differences wrap at 180 degrees and are scaled by the cosine
+    of the latitude); a cell at the edge of the input grid extends half a cell
+    (plus half of `SpatialTolerance`) beyond its center; cells of an input
+    grid with one row (column) are assumed to extend across the row (column)
+    by as many units (degrees) as along it;
+  * the cell of a 1x1 input if its center is within `SpatialTolerance`
+    of the domain site or grid cell.
+
+SOILWAT2 stops with an error if an active site or grid cell of the
+simulation domain has no match, and, when it creates an index file for a
+site-based input, if two input sites have latitude/y and longitude/x that are
+each within `SpatialTolerance` of each other (ambiguous match).
+Masked sites or grid cells (fill value of the variable `"domain"`) are
+not matched; their index values are fill values.
+
 SOILWAT2 creates an index file only if it does not exist and
 reuses an existing index file in later runs.
 Delete index files after changing the simulation domain or
 the spatial coordinates of an input file, so that SOILWAT2 recreates them.
-SOILWAT2 stops with an error if the domain coordinates of an index file
-(a copy of the domain file) differ from those of the current domain
-by more than `SpatialTolerance` (\ref domainin).
-An index file without domain coordinates (e.g., one provided by the user)
-cannot be checked; SOILWAT2 uses it and issues a warning.
-Changes to the spatial coordinates of an input file are not detected.
+SOILWAT2 checks an existing index file before reusing it:
+  * The domain coordinates of an index file (a copy of the domain file) must
+    not differ from those of the current domain by more than
+    `SpatialTolerance`. An index file without domain coordinates
+    (e.g., one provided by the user) cannot be checked in this way;
+    SOILWAT2 issues a warning.
+  * The index variables must be of an integer type and have the dimensions
+    of the simulation domain (lengths and order); the values of active sites or
+    grid cells must lie within the input (e.g., no fill values); values of
+    masked sites or grid cells are not checked.
+  * Each index value of an active site or grid cell must point to the input
+    site or grid cell that matches the site or grid cell of the simulation
+    domain (see above); for an input with 2-D geographic coordinates, the
+    check may also accept a neighboring cell of a point near a cell corner.
+    A mismatch stops SOILWAT2 with an error, e.g., if SOILWAT2 created the
+    index file with an earlier version or for a different domain or input
+    file (recognized by the attribute `"comment"` of the index variables;
+    delete the index file so that SOILWAT2 recreates it).
+    A user-provided index file may map sites or grid cells intentionally in
+    a different way (e.g., a coastal site to the nearest land cell); its
+    index variables then declare this with the text attribute
+    `"custom_mapping"` set to `"yes"`, and a mismatch issues a warning only
+    (the index file is used as provided).
+    Index values outside the input are always an error.
 
 The two variables `"domain"` and `"progress"` of the `"inDomain"` input group
 are always required. The provided information must match corresponding inputs

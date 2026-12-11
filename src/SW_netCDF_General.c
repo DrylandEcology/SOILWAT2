@@ -42,11 +42,11 @@ of a rectangular form they form
 values from an index file
 @param[in] xsIndices A list of size <nSites> holding longitude or site index
 values from an index file (NULL if domain type is made of sites)
-@param[in] nSites Number of sites the subdomain of a process contains,
-active or not
 @param[in] nActiveSites Number of active sites the subdomain of the process
-@param[in] domIndices A list of size nSites to hold the indices of active sites
-in a process' subdomain
+(at least one); only active sites determine the rectangle (inactive, i.e.,
+masked, sites may hold the fill value `NC_FILL_UINT`)
+@param[in] domIndices A list of size nActiveSites holding the indices of the
+active sites in a process' subdomain
 @param[out] resIndices Resulting indices relative to the translated
 suid subdomain
 @param[out] keyStart Resulting start values for the current key
@@ -56,7 +56,6 @@ static void calc_rect_from_indices(
     Bool inDomDiscrete,
     const IntU *yIndices,
     const IntU *xsIndices,
-    size_t nSites,
     size_t nActiveSites,
     const size_t *domIndices,
     size_t *resIndices,
@@ -65,10 +64,10 @@ static void calc_rect_from_indices(
 ) {
     size_t site;
     size_t resIndex = 0;
-    size_t upLeftRow = inDomDiscrete ? 0 : yIndices[0];
-    size_t upLeftCol = xsIndices[0];
-    size_t botRightRow = inDomDiscrete ? 0 : yIndices[0];
-    size_t botRightCol = xsIndices[0];
+    size_t upLeftRow = inDomDiscrete ? 0 : yIndices[domIndices[0]];
+    size_t upLeftCol = xsIndices[domIndices[0]];
+    size_t botRightRow = upLeftRow;
+    size_t botRightCol = upLeftCol;
     size_t rowSize;
     size_t nCols;
     size_t siteIdx;
@@ -76,17 +75,20 @@ static void calc_rect_from_indices(
     size_t rowIndex;
     size_t colIndex;
 
-    for (site = 0; site < nSites; site++) {
-        upLeftRow = (!inDomDiscrete && yIndices[site] < upLeftRow) ?
-                        yIndices[site] :
-                        upLeftRow;
-        upLeftCol = (xsIndices[site] < upLeftCol) ? xsIndices[site] : upLeftCol;
+    for (site = 0; site < nActiveSites; site++) {
+        siteIdx = domIndices[site];
 
-        botRightRow = (!inDomDiscrete && yIndices[site] > botRightRow) ?
-                          yIndices[site] :
+        upLeftRow = (!inDomDiscrete && yIndices[siteIdx] < upLeftRow) ?
+                        yIndices[siteIdx] :
+                        upLeftRow;
+        upLeftCol =
+            (xsIndices[siteIdx] < upLeftCol) ? xsIndices[siteIdx] : upLeftCol;
+
+        botRightRow = (!inDomDiscrete && yIndices[siteIdx] > botRightRow) ?
+                          yIndices[siteIdx] :
                           botRightRow;
-        botRightCol =
-            (xsIndices[site] > botRightCol) ? xsIndices[site] : botRightCol;
+        botRightCol = (xsIndices[siteIdx] > botRightCol) ? xsIndices[siteIdx] :
+                                                           botRightCol;
     }
 
     nCols = botRightCol - upLeftCol + 1;
@@ -117,6 +119,79 @@ static void calc_rect_from_indices(
 }
 
 /**
+@brief Read index values (of any integer type) as unsigned int
+
+Values that unsigned int cannot represent, e.g., negative fill values of
+inactive (masked) sites or grid cells, are returned as `NC_FILL_UINT`.
+Values of active sites or grid cells must lie within the input:
+`check_index_values()` checks them (`NC_FILL_UINT` exceeds every valid
+index) before `SW_NCIN_create_indices()` reuses an index file, and
+`get_tsuid_bnds()` relies on that check (it runs later during setup and
+uses only values of active sites).
+
+@param[in] fileID Identifier of the open index file
+@param[in] varName Name of the index variable
+@param[in] start Start indices of the values to read
+@param[in] count Number of values to read along each dimension
+@param[in] nVals Number of values to read (product of `count`)
+@param[out] values Index values
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_NC_get_index_vals(
+    int fileID,
+    const char *varName,
+    const size_t start[],
+    const size_t count[],
+    size_t nVals,
+    unsigned int *values,
+    LOG_INFO *LogInfo
+) {
+    int varID = -1;
+    int res;
+    size_t val;
+    long long *tmpVals = NULL;
+    char filePath[MAX_FILENAMESIZE] = "\0";
+    char *fileName = (char *) "\0";
+
+    SW_NC_get_var_identifier(fileID, varName, &varID, LogInfo);
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    tmpVals = (long long *) Mem_Malloc(
+        sizeof(long long) * nVals, "SW_NC_get_index_vals", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* netCDF converts all values; values of NC_UINT64 that long long cannot
+       represent give NC_ERANGE and become negative */
+    res = nc_get_vara_longlong(fileID, varID, start, count, tmpVals);
+
+    if (res == NC_NOERR || res == NC_ERANGE) {
+        for (val = 0; val < nVals; val++) {
+            values[val] = (tmpVals[val] < 0 || tmpVals[val] >= NC_FILL_UINT) ?
+                              NC_FILL_UINT :
+                              (unsigned int) tmpVals[val];
+        }
+    } else {
+        SW_NC_get_nc_filename_for_msg(fileID, &fileName, filePath, LogInfo);
+        if (!LogInfo->stopRun) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Failed to read values of variable '%s' in %s.",
+                varName,
+                fileName
+            );
+        }
+    }
+
+    free(tmpVals);
+}
+
+/**
 @brief Get translated SUID bounds for the base program domain for
 every activated input key
 
@@ -139,7 +214,6 @@ static void get_tsuid_bnds(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     Bool *useIndexFile = SW_Domain->netCDFInput.useIndexFile;
     int inKey;
     int fileID = -1;
-    int varID;
     char *indexFileName;
 
     ForEachNCInKey(inKey) {
@@ -184,28 +258,24 @@ static void get_tsuid_bnds(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         );
         checkJumpToLabel(LogInfo->stopRun, freeMem);
 
-        varID = -1;
-        SW_NC_get_vals(
+        SW_NC_get_index_vals(
             fileID,
-            &varID,
             (inDomDiscrete) ? "site_index" : "x_index",
             SW_Domain->domStartIndex[eSW_InDomain],
             SW_Domain->domCounts[eSW_InDomain],
-            SW_NC_NO_CONV_TO_DOUBLE,
+            nSites,
             sxIndexVals,
             LogInfo
         );
         checkJumpToLabel(LogInfo->stopRun, freeMem);
 
         if (!inDomDiscrete) {
-            varID = -1;
-            SW_NC_get_vals(
+            SW_NC_get_index_vals(
                 fileID,
-                &varID,
                 "y_index",
                 SW_Domain->domStartIndex[eSW_InDomain],
                 SW_Domain->domCounts[eSW_InDomain],
-                SW_NC_NO_CONV_TO_DOUBLE,
+                nSites,
                 yIndexVals,
                 LogInfo
             );
@@ -217,7 +287,6 @@ static void get_tsuid_bnds(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                 inDomDiscrete,
                 yIndexVals,
                 sxIndexVals,
-                nSites,
                 nActiveSites,
                 SW_Domain->actSiteIdx[eSW_InDomain],
                 SW_Domain->actSiteIdx[inKey],
@@ -251,10 +320,6 @@ freeMem:
 
     if (!isnull(yIndexVals)) {
         free(yIndexVals);
-    }
-
-    if (fileID > -1) {
-        nc_close(fileID);
     }
 }
 

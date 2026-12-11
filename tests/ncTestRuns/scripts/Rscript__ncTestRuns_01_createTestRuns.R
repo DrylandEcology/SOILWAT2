@@ -225,10 +225,24 @@ sw_xyvars <- list(
 
 #--- Domain sites and bounding box
 
-# 6 sites/locations
-#   * include the location used by SOILWAT2/test/example
-#   * sites are organized on a regular grid
-#   * span 4 gridmet and 4 daymet cells
+# Grid layouts: offsets of sites/grid cells from the example site
+# (in units of the resolution `res_xy`)
+#   * "3x2" (default, 6 sites/locations):
+#       * include the location used by SOILWAT2/test/example
+#       * sites are organized on a regular grid
+#       * span 4 gridmet and 4 daymet cells
+#   * "5x4" (20 sites/locations): "3x2" surrounded by one ring of cells,
+#     i.e., an input grid with interior cells
+gridLayouts <- list(
+  "3x2" = list(x = -1L:1L, y = -1L:0L),
+  "5x4" = list(x = -2L:2L, y = -2L:1L)
+)
+
+# Grid layout of a domain or input size (default "3x2")
+gridLayoutOf <- function(size) {
+  if (size %in% names(gridLayouts)) size else "3x2"
+}
+
 sw_examplesite <- lapply(
   sw_crs,
   function(x) exampleSite(x[["crs"]])
@@ -239,38 +253,44 @@ res_xy <- list(
   projected = c(600L, 900L)
 )
 
-sw_sites <- lapply(
-  stats::setNames(nm = names(sw_crs)),
-  function(gm) {
-    swesc <- sf::st_coordinates(sw_examplesite[[gm]])
-    expand.grid(
-      x = swesc[1L, 1L] + c(-1L, 0L, 1L) * res_xy[[gm]][[1L]],
-      y = swesc[1L, 2L] + c(-1L, 0L) * res_xy[[gm]][[2L]]
-    ) |>
-      data.matrix() |>
-      sf::st_multipoint() |>
-      sf::st_sfc(crs = sw_crs[[gm]][["crs"]]) |>
-      sf::st_cast(to = "POINT")
-  }
-)
+# Sites, example site, and grid cells for each grid layout and CRS
+sw_layouts <- lapply(
+  gridLayouts,
+  function(layout) {
+    sites <- lapply(
+      stats::setNames(nm = names(sw_crs)),
+      function(gm) {
+        swesc <- sf::st_coordinates(sw_examplesite[[gm]])
+        expand.grid(
+          x = swesc[1L, 1L] + layout[["x"]] * res_xy[[gm]][[1L]],
+          y = swesc[1L, 2L] + layout[["y"]] * res_xy[[gm]][[2L]]
+        ) |>
+          data.matrix() |>
+          sf::st_multipoint() |>
+          sf::st_sfc(crs = sw_crs[[gm]][["crs"]]) |>
+          sf::st_cast(to = "POINT")
+      }
+    )
 
-id_examplesite <- lapply(
-  stats::setNames(nm = names(sw_crs)),
-  function(gm) {
-    locateExampleSite(sw_sites[[gm]])
-  }
-)
-
-sw_grids <- lapply(
-  stats::setNames(nm = names(sw_sites)),
-  function(gm) {
-    sf::st_make_grid(
-      sw_sites[[gm]],
-      cellsize = res_xy[[gm]],
-      offset = sf::st_bbox(sw_sites[[gm]])[c("xmin", "ymin")] -
-        res_xy[[gm]] / 2.0,
-      what = "polygons",
-      n = c(3L, 2L)
+    list(
+      sites = sites,
+      es = lapply(
+        sites,
+        locateExampleSite
+      ),
+      grids = lapply(
+        stats::setNames(nm = names(sites)),
+        function(gm) {
+          sf::st_make_grid(
+            sites[[gm]],
+            cellsize = res_xy[[gm]],
+            offset = sf::st_bbox(sites[[gm]])[c("xmin", "ymin")] -
+              res_xy[[gm]] / 2.0,
+            what = "polygons",
+            n = lengths(layout)
+          )
+        }
+      )
     )
   }
 )
@@ -469,17 +489,18 @@ for (k0 in seq_len(nrow(listTestRuns))) {
 
   nDomDims <- listTestRuns[k0, "nDomDims"][[1L]]
   nDomRuns <- as.integer(listTestRuns[k0, "nDomRuns"])
-  stopifnot(nDomRuns <= length(sw_grids[[domCRS]]))
+  domLayout <- sw_layouts[[gridLayoutOf(listTestRuns[k0, "domainSize"])]]
+  stopifnot(nDomRuns <= length(domLayout[["grids"]][[domCRS]]))
 
   ids <- getRunIDs(
     nRuns = nDomRuns,
     kcrs = domCRS,
-    es = id_examplesite,
-    grids = sw_grids
+    es = domLayout[["es"]],
+    grids = domLayout[["grids"]]
   )
 
-  domBB <- sf::st_bbox(sw_grids[[domCRS]][ids, ])
-  domSites <- sf::st_as_sf(sw_sites[[domCRS]][ids, ])
+  domBB <- sf::st_bbox(domLayout[["grids"]][[domCRS]][ids, ])
+  domSites <- sf::st_as_sf(domLayout[["sites"]][[domCRS]][ids, ])
 
   #--- ..** Shift domain location ------
   if (!anyNA(listTestRuns[k0, "domainShift"])) {
@@ -591,13 +612,15 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   inDimNames <- lapply(inDimPermCounts, names)
 
   #--- ....*** Identify example site among inputs ------
+  inLayout <- sw_layouts[[gridLayoutOf(listTestRuns[k0, "inputSize"])]]
+  inCRS <- listTestRuns[k0, "inputCRS"]
   ids <- getRunIDs(
     nRuns = as.integer(listTestRuns[k0, "nInputRuns"]),
-    kcrs = listTestRuns[k0, "inputCRS"],
-    es = id_examplesite,
-    grids = sw_grids
+    kcrs = inCRS,
+    es = inLayout[["es"]],
+    grids = inLayout[["grids"]]
   )
-  inputSites <- sf::st_as_sf(sw_sites[[listTestRuns[k0, "inputCRS"]]][ids, ])
+  inputSites <- sf::st_as_sf(inLayout[["sites"]][[inCRS]][ids, ])
   idInputExampleSite <- locateExampleSite(inputSites)
   stopifnot(length(idInputExampleSite) == 1L)
 

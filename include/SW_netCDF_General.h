@@ -99,6 +99,16 @@ void SW_NC_get_dimlen_from_dimid(
     int ncFileID, int dimID, size_t *dimVal, LOG_INFO *LogInfo
 );
 
+void SW_NC_get_index_vals(
+    int fileID,
+    const char *varName,
+    const size_t start[],
+    const size_t count[],
+    size_t nVals,
+    unsigned int *values,
+    LOG_INFO *LogInfo
+);
+
 void SW_NC_get_vardimids(
     int ncFileID,
     int varID,
