@@ -1012,6 +1012,14 @@ static void get_markov_covar_info(
             &coeffInfo->nValidYearCovar[*week]
         );
 
+        coeffInfo->wTempWetMaxSum[*week] = coeffInfo->wTempWetMinSum[*week] =
+            coeffInfo->wTempDryMaxSum[*week] =
+                coeffInfo->wTempDryMinSum[*week] = 0.;
+        coeffInfo->nValidDaysInWetMaxAvg[*week] =
+            coeffInfo->nValidDaysInWetMinAvg[*week] =
+                coeffInfo->nValidDaysInDryMaxAvg[*week] =
+                    coeffInfo->nValidDaysInDryMinAvg[*week] = 0;
+
         coeffInfo->wTempMaxSum[*week] = coeffInfo->wTempMinSum[*week] = 0;
 
         coeffInfo->nValidWeekDaysMax[*week] =
@@ -1056,8 +1064,8 @@ relevant information per-day found within `mkv_covar.in`
                          calculations
 @param[in] coeffInfo Accumulated weather-generation coefficient information
 @param[out] cfxw Wet-day maximum-temperature offsets for each week
-@param[out] cfxd Wet-day minimum-temperature offsets for each week
-@param[out] cfnw Dry-day maximum-temperature offsets for each week
+@param[out] cfxd Dry-day maximum-temperature offsets for each week
+@param[out] cfnw Wet-day minimum-temperature offsets for each week
 @param[out] cfnd Dry-day minimum-temperature offsets for each week
 @param[out] u_cov Weekly mean maximum and minimum temperatures; index 0 is
                   maximum and index 1 is minimum
@@ -1140,7 +1148,7 @@ static void calc_markov_covar_info(
             weekMinAvg = coeffInfo->wTmin_C[week];
 
             if (allType || wetType) {
-                cfxw[week] = cfxd[week] = SW_MISSING;
+                cfxw[week] = cfnw[week] = SW_MISSING;
 
                 if (!coeffInfo->wTMaxMissing[week] || removeMissing) {
                     cfxw[week] = get_covar_offset(
@@ -1151,7 +1159,7 @@ static void calc_markov_covar_info(
                 }
 
                 if (!coeffInfo->wTMinMissing[week] || removeMissing) {
-                    cfxd[week] = get_covar_offset(
+                    cfnw[week] = get_covar_offset(
                         coeffInfo->wTempWetMinAvg[week],
                         weekMinAvg,
                         coeffInfo->nValidYearWeekWetMin[week]
@@ -1160,10 +1168,10 @@ static void calc_markov_covar_info(
             }
 
             if (allType || dryType) {
-                cfnw[week] = cfnd[week] = SW_MISSING;
+                cfxd[week] = cfnd[week] = SW_MISSING;
 
                 if (!coeffInfo->wTMaxMissing[week] || removeMissing) {
-                    cfnw[week] = get_covar_offset(
+                    cfxd[week] = get_covar_offset(
                         coeffInfo->wTempDryMaxAvg[week],
                         weekMaxAvg,
                         coeffInfo->nValidYearWeekDryMax[week]
