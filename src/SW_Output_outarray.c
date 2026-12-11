@@ -115,6 +115,8 @@ void SW_OUT_set_nrow(
     int outKey;
 
 #if defined(SWNETCDF)
+    // netCDF output is written step by step,
+    // no calendar-aligned arrays are allocated
     OutPeriod outPd;
 
     ForEachOutKey(outKey) {
@@ -128,6 +130,9 @@ void SW_OUT_set_nrow(
     (void) SW_ModelIn;
 
 #else
+    // compute the full calendar-aligned row counts required for
+    // the in-memory output arrays
+
     TimeInt lastYr;
     TimeInt year;
     size_t n_yrs;
@@ -139,6 +144,7 @@ void SW_OUT_set_nrow(
 #else
     n_yrs = SW_ModelIn->endyr - SW_ModelIn->startyr + 1;
 #endif
+
     lastYr = SW_ModelIn->startyr + (TimeInt) n_yrs - 1;
 
     for (year = SW_ModelIn->startyr; year <= lastYr; year++) {
@@ -157,19 +163,9 @@ void SW_OUT_set_nrow(
         nrow_OUT[outKey][eSW_Day] = 0;
 
         if (use_OutPeriod[eSW_Day]) {
-#if defined(STEPWAT)
-            // STEPWAT2 sets `endyr = startyr + n_yrs` (one extra year of rows)
-            nrow_OUT[outKey][eSW_Day] = Time_years_to_days(
-                SW_ModelIn->startyr,
-                SW_ModelIn->endyr,
-                1,
-                Time_get_lastdoy_y(SW_ModelIn->endyr)
-            );
-#else
             nrow_OUT[outKey][eSW_Day] = Time_years_to_days(
                 SW_ModelIn->startyr, lastYr, 1, Time_get_lastdoy_y(lastYr)
             );
-#endif
         }
     }
 
