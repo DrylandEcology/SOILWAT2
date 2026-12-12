@@ -237,7 +237,7 @@ All output checks that are discussed below in greater detail,
 can be run with one script
 
 ```{.sh}
-    tools/allOutputChecks.sh --outTag=<ref> --ntasks=2
+    tools/allOutputChecks.sh --outTag=<ref> --ntasks=2 --jobs=4
 ```
 <br>
 
@@ -265,8 +265,8 @@ Most of these tests and checks can be run with the following steps
     tools/check_outputModes.sh
 
     # Check output of a large set of nc-based and mpi-based simulation experiments agains a reference
-    tools/check_ncTestRuns.nc
-    tools/check_ncTestRuns.nc --mode=mpi --ntasks=2
+    tools/check_ncTestRuns.sh
+    tools/check_ncTestRuns.sh --mode=mpi --ntasks=2
 
     # Run checks with additional special use flags
     tools/check_extras.sh

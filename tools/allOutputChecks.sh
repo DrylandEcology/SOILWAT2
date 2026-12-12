@@ -11,6 +11,9 @@
 #   -n,-np <number>             Number of parallel processes in mpi-mode SOILWAT2.
 #   --ntasks=<number>
 #
+#   -j,--jobs <number>          Number of ncTestRuns that are executed and checked in parallel
+#   --jobs=<number>             (default is 1; see `tools/check_ncTestRuns.sh --help`).
+#
 #   -w,-wt <number>             Maximum walltime per SOILWAT2 run.
 #   --walltime=<number>
 #
@@ -20,6 +23,7 @@
 #--- Command line arguments
 outTag="ref"
 nTasks="1"
+nJobs="1"
 walltime="600" # seconds
 
 while [ $# -gt 0 ]; do
@@ -30,6 +34,9 @@ while [ $# -gt 0 ]; do
         --ntasks=*) nTasks="${1#*=}" ;;
         -n|-np) nTasks="$2"; shift ;;
 
+        --jobs=*) nJobs="${1#*=}" ;;
+        -j|--jobs) nJobs="$2"; shift ;;
+
         --walltime=*) walltime="${1#*=}" ;;
         -w|-wt) walltime="$2"; shift ;;
 
@@ -37,6 +44,12 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# check here because check_ncTestRuns.sh is called only after lengthy checks
+if ! [[ "${nJobs}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Provided option -j '""${nJobs}""' is not a positive integer."
+    exit 1
+fi
 
 pathReferenceOutput="tests/example/Output_""${outTag}"
 
@@ -122,7 +135,7 @@ echo $'\n'\
 ==================================================$'\n'\
 "ncTestRuns with nc-based SOILWAT2 ..."$'\n'\
 --------------------------------------------------
-tools/check_ncTestRuns.sh clean all --mode=nc
+tools/check_ncTestRuns.sh clean all --mode=nc --jobs="${nJobs}"
 
 if $doParallelSOILWAT2 ; then
     rm -r tests/ncTestRuns/results/testRuns-NC
@@ -137,7 +150,7 @@ echo $'\n'\
 if $doParallelSOILWAT2 ; then
     echo $'\n'"MPI-enabled SOILWAT2 ......"
     make clean CC="${pCC}" CPPFLAGS=-DSWMPI all > /dev/null 2>&1
-    tools/check_ncTestRuns.sh clean all --mode=mpi --ntasks="${nTasks}"
+    tools/check_ncTestRuns.sh clean all --mode=mpi --ntasks="${nTasks}" --jobs="${nJobs}"
     rm -r tests/ncTestRuns/results/testRuns-MPI
     mv tests/ncTestRuns/results/testRuns tests/ncTestRuns/results/testRuns-MPI
 else
@@ -170,7 +183,7 @@ echo $'\n'\
 make clean CPPFLAGS="-DSWNC -DSW_WEEKDAYS=\'P\'" all > /dev/null 2>&1
 
 if bin/SOILWAT2 -v 2>&1 | grep -q "cycle of 5 days"; then
-    tools/check_ncTestRuns.sh cleanReference clean all --mode=nc
+    tools/check_ncTestRuns.sh cleanReference clean all --mode=nc --jobs="${nJobs}"
     tools/check_ncTestRuns.sh cleanReference
 else
     echo "Error: failed to compile nc-based SOILWAT2 with pentad weeks."
@@ -183,7 +196,7 @@ echo $'\n'\
 ==================================================$'\n'\
 "Consistency of output across all modes ..."$'\n'\
 --------------------------------------------------
-tools/check_outputModes.sh
+SW2_TIMEOUT="${walltime}" tools/check_outputModes.sh
 
 
 echo $'\n'\
