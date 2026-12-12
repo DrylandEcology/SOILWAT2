@@ -1242,10 +1242,95 @@ runSW2WithRestart <- function(
   }
 }
 
+#' Length of the time dimension of a netCDF
+#' @noRd
+getNCTimeLength <- function(filename) {
+  stopifnot(requireNamespace("RNetCDF"))
+
+  xnc <- RNetCDF::open.nc(filename)
+  on.exit(RNetCDF::close.nc(xnc))
+
+  RNetCDF::dim.inq.nc(xnc, "time")[["length"]]
+}
+
+#' Create output files that are only partly extended
+#'
+#' Reproduces a time extension that was stopped during setup: extend all output
+#' files and then put back the previous files of all output keys except
+#' `"TEMP"`, the first output key that SOILWAT2 extends. This gives the same
+#' state each time; stopping SOILWAT2 with a signal would depend on timing.
+#'
+#' @param extendFun A function without arguments that extends all output files
+#' without simulating any day.
+#' @return The value returned by `extendFun()`.
+#' @noRd
+extendOutputPartly <- function(path_inputs, extendFun) {
+  dir_output <- file.path(path_inputs, "Output")
+  dir_previous <- file.path(path_inputs, "Output-previous")
+
+  fnames <- list.files(dir_output, pattern = "\\.nc$")
+  isExtended <- startsWith(fnames, "TEMP_")
+  stopifnot(any(isExtended), !all(isExtended))
+  fnamesPrevious <- fnames[!isExtended]
+
+  getTimeLengths <- function() {
+    vapply(
+      file.path(dir_output, fnames),
+      getNCTimeLength,
+      FUN.VALUE = NA_real_
+    )
+  }
+
+  timeLengths1 <- getTimeLengths()
+
+  dir.create(dir_previous)
+  on.exit(unlink(dir_previous, recursive = TRUE))
+  stopifnot(
+    file.copy(
+      from = file.path(dir_output, fnamesPrevious),
+      to = dir_previous
+    )
+  )
+
+  res <- extendFun()
+
+  stopifnot(
+    file.copy(
+      from = file.path(dir_previous, fnamesPrevious),
+      to = dir_output,
+      overwrite = TRUE
+    )
+  )
+
+  # Check that only the files of the first output key are extended
+  timeLengths2 <- getTimeLengths()
+  if (!identical(unname(timeLengths2 > timeLengths1), isExtended)) {
+    res[["msg"]] <- appendToMessage(
+      res[["msg"]],
+      "Error: failed to create partly extended output files."
+    )
+  }
+
+  res
+}
+
 #' Set the simulation end date to a date before the final end date;
 #' then, run the simulation to the temporary end date;
 #' update the end date to the final date and
 #' restart simulation from cache file until the end date.
+#'
+#' @param extensionType A character string. All types have a final end date of
+#' 2010-365; they differ in the temporary end date:
+#'   * `"extend0"`: 2010-365, i.e., no extension
+#'   * `"extend1"`: 1990-365
+#'   * `"extend2"`: 2009-100
+#'   * `"extend1interrupted"`: as `"extend1"`, but the extension is stopped
+#'     during setup when only some of the output files are extended; then, the
+#'     extension is resumed (requires output with unlimited time)
+#'   * `"raiseEndTrimmed"`: 1999-045, i.e., the last year of the first 20-year
+#'     stride; the end date is raised before the simulation is complete.
+#'     SOILWAT2 is expected to fail because output files are trimmed to the
+#'     temporary end date.
 #' @noRd
 runSW2WithTimeExtension <- function(
   sw2,
@@ -1256,7 +1341,13 @@ runSW2WithTimeExtension <- function(
   renameDomainTemplate = FALSE,
   extensionType = NULL
 ) {
-  implementedExtensionTypes <- paste0("extend", 0L:2L)
+  implementedExtensionTypes <- c(
+    "extend0",
+    "extend1",
+    "extend2",
+    "extend1interrupted",
+    "raiseEndTrimmed"
+  )
   if (is.null(extensionType) || !extensionType %in% implementedExtensionTypes) {
     stop(
       "StopExtend type = ",
@@ -1274,15 +1365,25 @@ runSW2WithTimeExtension <- function(
     value = switch(
       EXPR = extensionType,
       extend0 = 2010L, # temporary = final end date (no extension)
-      extend1 = 1990L, # temporary end date during first 20-year stride
-      extend2 = 2009L # temporary end date during second 20-year stride
+      extend1 = ,
+      extend1interrupted = 1990L, # during first 20-year stride
+      extend2 = 2009L, # during second 20-year stride
+      # last year of first 20-year stride: otherwise, names of trimmed output
+      # files would change with the end date
+      raiseEndTrimmed = 1999L
     )
   )
-  if (identical(extensionType, "extend2")) {
+  # Temporary end date is mid-year
+  tmpEndDoy <- switch(
+    EXPR = extensionType,
+    extend2 = 100L,
+    raiseEndTrimmed = 45L
+  )
+  if (!is.null(tmpEndDoy)) {
     setTxtInput(
       filename = fname,
       tag = "EndDoy",
-      value = 100L # temporary end date is mid-year
+      value = tmpEndDoy
     )
   }
 
@@ -1302,12 +1403,14 @@ runSW2WithTimeExtension <- function(
   )
 
   # Second step: simulate until temporary end date
+  # (or stop earlier if the end date is raised for an incomplete simulation)
   res2 <- invokeSW2(
     sw2 = sw2,
     path_inputs = path_inputs,
     mode = mode,
     nTasks = nTasks,
-    mpiExecutor = mpiExecutor
+    mpiExecutor = mpiExecutor,
+    simulateCountDays = if (identical(extensionType, "raiseEndTrimmed")) 400L
   )
 
   progressMade2 <- getSW2StartDay(
@@ -1325,11 +1428,32 @@ runSW2WithTimeExtension <- function(
       tag = "EndYear",
       value = 2010L
     )
-    if (identical(extensionType, "extend2")) {
+    if (!is.null(tmpEndDoy)) {
       setTxtInput(
         filename = fname,
         tag = "EndDoy",
         value = 365L
+      )
+    }
+
+    # Interrupted extension: only some of the output files are extended
+    if (identical(extensionType, "extend1interrupted")) {
+      resInterrupted <- extendOutputPartly(
+        path_inputs = path_inputs,
+        extendFun = function() {
+          invokeSW2(
+            sw2 = sw2,
+            path_inputs = path_inputs,
+            mode = mode,
+            nTasks = nTasks,
+            mpiExecutor = mpiExecutor,
+            prepare = TRUE
+          )
+        }
+      )
+      res2 <- list(
+        c(res2[[1L]], resInterrupted[[1L]]),
+        msg = appendToMessage(res2[["msg"]], resInterrupted[["msg"]])
       )
     }
 
@@ -1388,7 +1512,7 @@ runSW2WithTimeExtension <- function(
 #' If not `NULL`: set the simulation end date to a date before the final
 #' end date; then, run the simulation to the temporary end date; update the
 #' end date to the final date and restart simulation from cache file until
-#' the end date.
+#' the end date. See `extensionType` of `runSW2WithTimeExtension()`.
 #' @noRd
 runSW2 <- function(
   sw2,

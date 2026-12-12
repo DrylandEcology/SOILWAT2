@@ -173,6 +173,8 @@
   Previously, such files started at the time of an earlier stride. The program
   now reports an error if the time axis of an existing nc-output file starts at
   an unexpected time (@dschlaep).
+* Output values are no longer written under wrong dates if existing
+  nc-output file do not cover the requested time period (@dschlaep).
 
 
 ## Changes to inputs

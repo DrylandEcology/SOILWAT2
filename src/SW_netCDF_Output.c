@@ -1270,6 +1270,11 @@ static void check_outvar_packing(
 @brief Wrapper function to check within netCDF output files that all
 variable dimensions are as expected
 
+All files must be checked because the positions at which values are written
+depend on the time sizes of all earlier files (see
+SW_NCOUT_init_write_positions()). Files with an expected time size of 0 are
+skipped because they are not created.
+
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
 temporal/spatial information for a set of simulation runs
 @param[in] SW_PathOutputs Struct of type SW_PATH_OUTPUTS which
@@ -1329,7 +1334,8 @@ static void check_output_file_vars(
             cumDaysInMonth
         );
 
-        for (var = 0; var < OutDom->nvar_OUT[outKey]; var++) {
+        for (var = 0; var < OutDom->nvar_OUT[outKey] && expectedTimeSize > 0;
+             var++) {
             if (OutDom->netCDFOutput.reqOutputVars[outKey][var] &&
                 OutDom->netCDFOutput.activeOutPeriod[outKey][var][outPd]) {
 
@@ -1933,6 +1939,11 @@ static void set_active_out_periods(
     "time_bnds" variables that exist within an output file with an
     unlimited(NC_UNLIMITED) time dimension
 
+The number of existing time steps is determined for each file: if a previous
+run was stopped while it extended output files, then only some of the files
+contain the additional time steps. The new time values are the same for all
+files of an output period and are calculated only once.
+
 @param[in] ncFileID NetCDF file ID we will expand the "time"/"time_bnds"
     values of
 @param[in] pd Current output period for output files being modified
@@ -1941,12 +1952,11 @@ static void set_active_out_periods(
 @param[in,out] startTime Start number of days when dealing with
     years between netCDF files (returns updated value)
 @param[in] timeSize Total time size for the output period being added to
-@param[out] newTimeVals Array of size "timeSize" holding the new time
-    values to add to the output file
-@param[out] newTimeBndsVals Array of size "timeSize * 2" holding the new time
-    bounds values to add to the output file
-@param[out] timeDimSize Pointer to the size of the time dimension for the
-specific output period being added to
+@param[in,out] newTimeVals Array of size "timeSize" holding the new time
+    values to add to the output file; allocated and calculated if NULL
+@param[in,out] newTimeBndsVals Array of size "timeSize * 2" holding the new
+    time bounds values to add to the output file; allocated and calculated if
+    `newTimeVals` is NULL
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void add_new_temp_to_unlimited(
@@ -1958,7 +1968,6 @@ static void add_new_temp_to_unlimited(
     size_t timeSize,
     double **newTimeVals,
     double **newTimeBndsVals,
-    size_t *timeDimSize,
     LOG_INFO *LogInfo
 ) {
     const char *nullName = NULL;
@@ -1966,7 +1975,7 @@ static void add_new_temp_to_unlimited(
     const Bool calcTimeBeforeSim = swFALSE;
     int timeID = -1;
     int timeBndsID = -1;
-    Bool precalculatedInfo = (Bool) !isnull(*newTimeVals);
+    size_t timeDimSize = 0;
 
     size_t start[] = {0, 0};
     size_t count[] = {0, 0};
@@ -1985,24 +1994,22 @@ static void add_new_temp_to_unlimited(
     checkReturn(LogInfo->stopRun);
 #endif
 
-    if (!precalculatedInfo) {
-        SW_NC_get_dimlen_from_dimname(ncFileID, "time", timeDimSize, LogInfo);
-        checkReturn(LogInfo->stopRun);
+    SW_NC_get_dimlen_from_dimname(ncFileID, "time", &timeDimSize, LogInfo);
+    checkReturn(LogInfo->stopRun);
 
-        if (*timeDimSize > timeSize) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Restarting from cache file has fewer time steps to simulate "
-                "than previous run (before: %zu | now: %zu).",
-                *timeDimSize,
-                timeSize
-            );
-            return;
-        }
+    if (timeDimSize > timeSize) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Restarting from cache file has fewer time steps to simulate "
+            "than previous run (before: %zu | now: %zu).",
+            timeDimSize,
+            timeSize
+        );
+        return;
     }
 
-    if (!precalculatedInfo) {
+    if (isnull(*newTimeVals)) {
         *newTimeVals = (double *) Mem_Malloc(
             sizeof(double) * timeSize, "add_new_temp_to_unlimited", LogInfo
         );
@@ -2027,13 +2034,13 @@ static void add_new_temp_to_unlimited(
         );
     }
 
-    start[0] = *timeDimSize;
-    count[0] = timeSize - *timeDimSize;
+    start[0] = timeDimSize;
+    count[0] = timeSize - timeDimSize;
     SW_NC_write_vals(
         &timeID,
         ncFileID,
         nullName,
-        &(*newTimeVals)[*timeDimSize],
+        &(*newTimeVals)[timeDimSize],
         start,
         count,
         LogInfo
@@ -2045,7 +2052,7 @@ static void add_new_temp_to_unlimited(
         &timeBndsID,
         ncFileID,
         nullName,
-        &(*newTimeBndsVals)[*timeDimSize * nBndsPerTime],
+        &(*newTimeBndsVals)[timeDimSize * nBndsPerTime],
         start,
         count,
         LogInfo
@@ -3870,10 +3877,10 @@ void SW_NCOUT_create_output_files(
     int fileID = -1;
     char *tmpOutName = NULL;
     Bool fileExists = swFALSE;
+    Bool anyFileExists;
 
     double *newTimeVals[SW_OUTNPERIODS] = {NULL};
     double *newTimeBndsVals[SW_OUTNPERIODS] = {NULL};
-    size_t timeDimSize[SW_OUTNPERIODS] = {0};
     size_t expTimeSize[SW_OUTNPERIODS] = {0};
 
     char periodSuffix[10];
@@ -3903,6 +3910,7 @@ void SW_NCOUT_create_output_files(
 
                 baseTime = outTimes[pd];
                 rangeStart = startYr;
+                anyFileExists = swFALSE;
 
                 (void
                 ) sw_memccpy(periodSuffix, (char *) pd2longstr[pd], '\0', 10);
@@ -3911,7 +3919,7 @@ void SW_NCOUT_create_output_files(
                 SW_NCOUT_alloc_files(
                     &SW_PathOutputs->ncOutFiles[key][pd], *numOutFiles, LogInfo
                 );
-                checkReturn(LogInfo->stopRun);
+                checkJumpToLabel(LogInfo->stopRun, freeMem);
 
                 for (fileNum = 0; fileNum < *numOutFiles; fileNum++) {
                     rangeEnd = rangeStart + yearOffset;
@@ -3952,12 +3960,12 @@ void SW_NCOUT_create_output_files(
                             "nc-output file name '%s' is too long.",
                             fileNameBuf
                         );
-                        return; // Exit function prematurely due to error
+                        goto freeMem; // Exit function prematurely due to error
                     }
 
                     SW_PathOutputs->ncOutFiles[key][pd][fileNum] =
                         Str_Dup(fileNameBuf, LogInfo);
-                    checkReturn(LogInfo->stopRun);
+                    checkJumpToLabel(LogInfo->stopRun, freeMem);
 
                     fileExists = FileExists(fileNameBuf);
 #if defined(SWMPI)
@@ -3996,6 +4004,8 @@ void SW_NCOUT_create_output_files(
                     );
 
                     if (fileExists) {
+                        anyFileExists = swTRUE;
+
                         SW_NC_check(
                             SW_Domain,
                             &fileID,
@@ -4004,7 +4014,7 @@ void SW_NCOUT_create_output_files(
                             openMode,
                             LogInfo
                         );
-                        checkReturn(LogInfo->stopRun);
+                        checkJumpToLabel(LogInfo->stopRun, freeMem);
 
                         check_output_file_startTime(
                             fileNameBuf,
@@ -4024,7 +4034,6 @@ void SW_NCOUT_create_output_files(
                                 timeSize,
                                 &newTimeVals[pd],
                                 &newTimeBndsVals[pd],
-                                &timeDimSize[pd],
                                 LogInfo
                             );
                         }
@@ -4075,12 +4084,12 @@ void SW_NCOUT_create_output_files(
                             free(tmpOutName);
                             tmpOutName = NULL;
                         }
-                        checkReturn(LogInfo->stopRun);
+                        checkJumpToLabel(LogInfo->stopRun, freeMem);
 #if defined(SWMPI)
                         SW_MPI_Barrier(MPI_COMM_WORLD);
 #endif
                     }
-                    checkReturn(LogInfo->stopRun);
+                    checkJumpToLabel(LogInfo->stopRun, freeMem);
 
                     rangeStart = rangeEnd;
 
@@ -4105,7 +4114,7 @@ void SW_NCOUT_create_output_files(
                         &SW_PathOutputs->outTimeSizes[pd],
                         LogInfo
                     );
-                    checkReturn(LogInfo->stopRun);
+                    checkJumpToLabel(LogInfo->stopRun, freeMem);
                 }
 
                 get_outvar_ids(
@@ -4118,7 +4127,10 @@ void SW_NCOUT_create_output_files(
                 );
                 checkJumpToLabel(LogInfo->stopRun, freeMem);
 
-                if (pd != eSW_NoTime && fileExists) {
+                // Check all files if any of them was created by a previous run:
+                // also a file other than the last one may be too short if the
+                // end of the simulation was changed
+                if (pd != eSW_NoTime && anyFileExists) {
                     check_output_file_vars(
                         SW_Domain,
                         SW_PathOutputs,

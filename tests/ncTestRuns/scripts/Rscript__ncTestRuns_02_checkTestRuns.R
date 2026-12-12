@@ -479,10 +479,20 @@ checkTestRun <- function(k0) {
   if (expectFailure) {
     #--- ..** Expected error ------
     # Expect: logfile with error message
-    # (that refers to the weather generator inputs if expectWGenError)
+    # (that contains a specific text for some test runs)
+    expectedText <- if (expectWGenError) {
+      # weather generator inputs
+      "mkv_covar.in"
+    } else if (identical(listTestRuns[k0, "StopExtend"], "raiseEndTrimmed")) {
+      # output files are too short for the raised simulation end date
+      "does not match expected size of dimension 'time'"
+    } else {
+      "ERROR:"
+    }
+
     hasExpectedError <- any(
       grepl("ERROR:", x = logfile, fixed = TRUE) &
-        (!expectWGenError | grepl("mkv_covar.in", x = logfile, fixed = TRUE))
+        grepl(expectedText, x = logfile, fixed = TRUE)
     )
 
     if (has_logfile && hasExpectedError) {
