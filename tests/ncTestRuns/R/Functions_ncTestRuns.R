@@ -1734,6 +1734,148 @@ printColoredDF <- function(x, vars) {
   }
 }
 
+#' Parse the command-line argument that selects test runs
+#'
+#' @param x A character string with comma-separated test run numbers,
+#'   e.g., "1,2,51".
+#' @param available Integer vector. Numbers of the existing test runs.
+#'
+#' @return Integer vector with the selected test runs;
+#'   all `available` test runs if `x` is a negative number.
+#' @noRd
+parseTestRuns <- function(x, available) {
+  ids <- suppressWarnings(
+    as.integer(
+      strsplit(x, split = ",", fixed = TRUE)[[1L]]
+    )
+  )
+
+  if (length(ids) == 1L && isTRUE(ids < 0L)) {
+    return(available)
+  }
+
+  if (length(ids) == 0L || !all(ids %in% available)) {
+    stop(
+      "Requested test runs ",
+      shQuote(x),
+      " are not a comma-separated list of existing test runs.",
+      call. = FALSE
+    )
+  }
+
+  ids
+}
+
+
+#' Limit the number of parallel jobs so that cores are not oversubscribed
+#'
+#' Each job runs SOILWAT2 with `nTasks` processes in mpi mode.
+#'
+#' @return Number of parallel jobs (integer).
+#' @noRd
+limitJobs <- function(jobs, swMode, nTasks = NULL, mpiExecutor = NULL) {
+  if (jobs <= 1L || !identical(swMode, "mpi")) {
+    return(jobs)
+  }
+
+  if (is.null(nTasks)) {
+    message("Option '--jobs' requires '--ntasks' in mpi mode: use 1 job.")
+    return(1L)
+  }
+
+  if (identical(mpiExecutor, "srun")) {
+    message("Option '--jobs' is not implemented for 'srun': use 1 job.")
+    return(1L)
+  }
+
+  maxJobs <- max(1L, parallel::detectCores() %/% nTasks, na.rm = TRUE)
+  if (jobs > maxJobs) {
+    message(
+      "Reduce the number of jobs from ",
+      jobs,
+      " to ",
+      maxJobs,
+      " (",
+      nTasks,
+      " MPI tasks per job)."
+    )
+  }
+
+  min(jobs, maxJobs)
+}
+
+
+#' Initialize the netCDF libraries of the R packages before forking
+#'
+#' The first use of `ncdf4` or `RNetCDF` within a forked process crashes on
+#' macOS; it works if the parent process has opened a file before.
+#'
+#' @param fn File name of any netCDF.
+#' @noRd
+initializeNCLibraries <- function(fn) {
+  ncdf4::nc_close(ncdf4::nc_open(fn))
+  RNetCDF::close.nc(RNetCDF::open.nc(fn))
+}
+
+
+#' Call a function for `1, ..., n` in parallel and report results in order
+#'
+#' @param n Number of function calls.
+#' @param fun A function with one argument (the number of the call).
+#' @param jobs Number of calls that are executed at the same time,
+#'   each by a forked process (if larger than 1).
+#' @param onResult A function with two arguments (the number of the call and
+#'   its result) that is called by the parent process in order of the numbers
+#'   and as early as possible. The result is `NULL` if the forked process
+#'   died.
+#' @noRd
+runJobs <- function(n, fun, jobs = 1L, onResult) {
+  if (jobs <= 1L) {
+    for (k in seq_len(n)) {
+      onResult(k, fun(k))
+    }
+    return(invisible(NULL))
+  }
+
+  res <- vector(mode = "list", length = n)
+  isDone <- logical(n)
+  running <- list()
+  kStart <- 1L # next call to start
+  kReport <- 1L # next call to report
+
+  while (kReport <= n) {
+    while (length(running) < jobs && kStart <= n) {
+      running[[as.character(kStart)]] <- parallel::mcparallel(
+        fun(kStart),
+        name = kStart
+      )
+      kStart <- kStart + 1L
+    }
+
+    # Returns NULL if no job finished within the timeout [seconds];
+    # warns if a process died without returning a result
+    finished <- suppressWarnings(
+      parallel::mccollect(running, wait = FALSE, timeout = 1)
+    )
+
+    for (id in names(finished)) {
+      k <- as.integer(id)
+      res[k] <- finished[id]
+      isDone[[k]] <- TRUE
+      running[[id]] <- NULL
+    }
+
+    while (kReport <= n && isDone[[kReport]]) {
+      onResult(kReport, res[[kReport]])
+      res[kReport] <- list(NULL)
+      kReport <- kReport + 1L
+    }
+  }
+
+  invisible(NULL)
+}
+
+
 printReportRow <- function(x, colored = FALSE) {
   x <- do.call(sprintf, args = c(fmt = "%13s%12s%9s%27s%14s", as.list(x)))
   cat(msg = if (isTRUE(colored)) colorTestReport(x) else x, fill = TRUE)
@@ -1745,37 +1887,181 @@ findExampleSiteIndex <- function(id, domain) {
 }
 
 
+#' Read values of a variable from a netCDF opened with `ncdf4`
+#'
+#' Equivalent to
+#' `RNetCDF::var.get.nc(nc, var, collapse = FALSE, unpack = unpack)`
+#' (unpacked values may differ by rounding): numeric values are of type double,
+#' degenerate dimensions are kept, and values outside the valid range are `NA`.
+#' The valid range is defined by attributes `valid_range`, `valid_min`, and
+#' `valid_max`; if absent, then it ends before the fill value, i.e., before
+#' `_FillValue` or the default fill value of the netCDF type (except bytes).
+#'
+#' @param nc An open netCDF (class `"ncdf4"`).
+#' @param var Name of a variable (including coordinate variables) in `nc`.
+#' @param unpack Logical. Apply attributes `scale_factor` and `add_offset`.
+#' @noRd
+getVarNC <- function(nc, var, unpack = TRUE) {
+  x <- ncdf4::ncvar_get(
+    nc,
+    varid = var,
+    collapse_degen = FALSE,
+    raw_datavals = TRUE
+  )
+  if (is.character(x)) {
+    return(x)
+  }
+  storage.mode(x) <- "double"
+
+  getAtt <- function(att) {
+    tmp <- ncdf4::ncatt_get(nc, varid = var, attname = att)
+    if (isTRUE(tmp[["hasatt"]])) as.double(tmp[["value"]])
+  }
+
+  validRange <- getAtt("valid_range")
+  validMin <- if (is.null(validRange)) getAtt("valid_min") else validRange[[1L]]
+  validMax <- if (is.null(validRange)) getAtt("valid_max") else validRange[[2L]]
+
+  if (is.null(validMin) && is.null(validMax)) {
+    fill <- getAtt("_FillValue")
+
+    if (is.null(fill) && var %in% names(nc[["var"]])) {
+      fill <- switch(
+        EXPR = nc[["var"]][[var]][["prec"]],
+        double = ,
+        float = 9.969209968386869e36, # NC_FILL_DOUBLE, NC_FILL_FLOAT
+        int = -2147483647.0, # NC_FILL_INT
+        short = -32767.0, # NC_FILL_SHORT
+        `unsigned int` = 4294967295.0, # NC_FILL_UINT
+        `unsigned short` = 65535.0, # NC_FILL_USHORT
+        NULL
+      )
+    }
+
+    # -2147483648 is `NA_integer_` in R, i.e., values are already NA
+    if (isTRUE(is.finite(fill))) {
+      x[if (fill > 0.0) x >= fill else x <= fill] <- NA
+    }
+  } else {
+    x[x < max(validMin, -Inf) | x > min(validMax, Inf)] <- NA
+  }
+
+  if (isTRUE(unpack)) {
+    scaleFactor <- getAtt("scale_factor")
+    addOffset <- getAtt("add_offset")
+    if (!is.null(scaleFactor)) {
+      x <- x * scaleFactor
+    }
+    if (!is.null(addOffset)) {
+      x <- x + addOffset
+    }
+  }
+
+  x
+}
+
+#' Read all variables of a netCDF
+#'
+#' `RNetCDF::open.nc()` runs a garbage collection for each opened file which
+#' dominates run time if many files are read; therefore, use `ncdf4` here.
+#'
+#' @param fn File name of a netCDF.
+#' @param cache An environment or `NULL`. If an environment, then
+#'   the content of `fn` is read from file only once and kept in `cache`.
+#'
+#' @return A list with elements
+#'   * `vals`: named list with the (unpacked) values of each variable; equal to
+#'     `RNetCDF::read.nc(nc, collapse = FALSE, unpack = TRUE)`
+#'   * `varDims`: named list with the dimension names of each variable
+#'     in order of the R array
+#'   * `dimSizes`: named vector with the size of each dimension
+#'   * `timeAtts`: named list with `units` and `calendar` of each
+#'     coordinate variable
+#'   * `globalAtts`: named list of the global attributes
+readAllNC <- function(fn, cache = NULL) {
+  stopifnot(requireNamespace("ncdf4"))
+
+  if (!is.null(cache) && exists(fn, envir = cache, inherits = FALSE)) {
+    return(get(fn, envir = cache, inherits = FALSE))
+  }
+
+  nc <- ncdf4::nc_open(fn)
+  on.exit(ncdf4::nc_close(nc), add = TRUE)
+
+  # `ncdf4` lists coordinate variables as dimensions;
+  # combine them with the other variables in order of the file
+  coords <- Filter(
+    function(d) isTRUE(d[["dimvarid"]][["id"]] >= 0L),
+    nc[["dim"]]
+  )
+  ids <- c(
+    vapply(nc[["var"]], function(v) v[["id"]][["id"]], FUN.VALUE = NA_real_),
+    vapply(coords, function(d) d[["dimvarid"]][["id"]], FUN.VALUE = NA_real_)
+  )
+  varDims <- c(
+    lapply(
+      nc[["var"]],
+      function(v) {
+        vapply(v[["dim"]], function(d) d[["name"]], FUN.VALUE = NA_character_)
+      }
+    ),
+    lapply(coords, function(d) d[["name"]])
+  )[order(ids)]
+
+  vars <- names(varDims)
+
+  res <- list(
+    vals = lapply(
+      stats::setNames(nm = vars),
+      function(var) getVarNC(nc, var)
+    ),
+    varDims = varDims,
+    dimSizes = vapply(
+      nc[["dim"]],
+      function(d) as.integer(d[["len"]]),
+      FUN.VALUE = NA_integer_
+    ),
+    timeAtts = lapply(coords, function(d) d[c("units", "calendar")]),
+    globalAtts = ncdf4::ncatt_get(nc, varid = 0L)
+  )
+
+  if (!is.null(cache)) {
+    assign(fn, res, envir = cache)
+  }
+
+  res
+}
+
 #' Read a netCDF variable with its dimension names and units
 #'
 #' @param fn File name of a netCDF.
 #' @param var Name of a variable in `fn`.
 #'
 #' @return A list with elements `x` (values as array; a 1-D variable is
-#'   returned as 1-D array), `dims` (dimension names in order of the R array),
-#'   and `units` (value of the units attribute, or "1" if absent).
+#'   returned as 1-D array; packed values are not unpacked), `dims`
+#'   (dimension names in order of the R array), and `units` (value of the units
+#'   attribute, or "1" if absent).
 readVarNC <- function(fn, var) {
-  stopifnot(requireNamespace("RNetCDF"))
+  stopifnot(requireNamespace("ncdf4"))
 
-  nc <- RNetCDF::open.nc(fn)
-  on.exit(RNetCDF::close.nc(nc), add = TRUE)
+  nc <- ncdf4::nc_open(fn)
+  on.exit(ncdf4::nc_close(nc), add = TRUE)
 
-  x <- RNetCDF::var.get.nc(nc, variable = var, collapse = FALSE)
-  if (is.null(dim(x))) {
-    dim(x) <- length(x)
-  }
+  units <- ncdf4::ncatt_get(nc, varid = var, attname = "units")
 
   list(
-    x = x,
+    x = getVarNC(nc, var, unpack = FALSE),
     # Dimension names in order of the R array
-    dims = vapply(
-      RNetCDF::var.inq.nc(nc, var)[["dimids"]],
-      function(id) RNetCDF::dim.inq.nc(nc, id)[["name"]],
-      FUN.VALUE = NA_character_
-    ),
-    units = tryCatch(
-      RNetCDF::att.get.nc(nc, var, "units"),
-      error = function(e) "1"
-    )
+    dims = if (var %in% names(nc[["var"]])) {
+      vapply(
+        nc[["var"]][[var]][["dim"]],
+        function(d) d[["name"]],
+        FUN.VALUE = NA_character_
+      )
+    } else {
+      var # coordinate variable
+    },
+    units = if (isTRUE(units[["hasatt"]])) units[["value"]] else "1"
   )
 }
 
@@ -1790,9 +2076,9 @@ readUnitsAttributeNC <- function(fname, var) {
 }
 
 
-getGlobalAtt <- function(xnc, att) {
-  tmp <- try(RNetCDF::att.get.nc(xnc, "NC_GLOBAL", att), silent = TRUE)
-  if (inherits(tmp, "try-error")) NA_character_ else tmp
+getGlobalAtt <- function(x, att) {
+  tmp <- x[["globalAtts"]][[att]]
+  if (is.null(tmp)) NA_character_ else tmp
 }
 
 #' Length of a week of a netCDF with weekly output
@@ -1800,7 +2086,7 @@ getGlobalAtt <- function(xnc, att) {
 #' Exampines the global attribute `"time_coverage_resolution"`
 #' (ISO 8601 duration, e.g., "P7D") or time bounds.
 #'
-#' @param xnc An open netCDF.
+#' @param x Content of a netCDF, see [readAllNC()].
 #' @param useTimeBounds A logical value. If the netCDF lacks the global
 #' attribute `"time_coverage_resolution"`, then use the most common width
 #' of the time bounds instead.
@@ -1808,14 +2094,12 @@ getGlobalAtt <- function(xnc, att) {
 #' @return Number of days per week (integer);
 #' `NA` if the global attribute "frequency" is not "week" or
 #' if the length of weeks cannot be determined.
-getWeekLengthNC <- function(xnc, useTimeBounds = FALSE) {
-  stopifnot(requireNamespace("RNetCDF"))
-
-  if (!identical(getGlobalAtt(xnc, "frequency"), "week")) {
+getWeekLengthNC <- function(x, useTimeBounds = FALSE) {
+  if (!identical(getGlobalAtt(x, "frequency"), "week")) {
     return(NA_integer_)
   }
 
-  tcr <- getGlobalAtt(xnc, "time_coverage_resolution")
+  tcr <- getGlobalAtt(x, "time_coverage_resolution")
 
   if (!is.na(tcr)) {
     if (grepl("^P[0-9]+D$", tcr)) {
@@ -1825,9 +2109,9 @@ getWeekLengthNC <- function(xnc, useTimeBounds = FALSE) {
     }
   } else if (isTRUE(useTimeBounds)) {
     stopifnot(
-      startsWith(RNetCDF::att.get.nc(xnc, "time", "units"), "days since")
+      startsWith(x[["timeAtts"]][["time"]][["units"]], "days since")
     )
-    tbnds <- matrix(RNetCDF::var.get.nc(xnc, "time_bnds"), nrow = 2L)
+    tbnds <- matrix(x[["vals"]][["time_bnds"]], nrow = 2L)
     tmp <- table(round(tbnds[2L, ] - tbnds[1L, ])) |>
       sort(decreasing = TRUE)
     as.integer(names(tmp)[[1L]])
@@ -2531,7 +2815,14 @@ listOutputWeather <- function(var, varTag, path) {
     var = var
   )
 
-  c(res, list(units = readUnitsAttributeNC(res[["fname"]], var)))
+  c(
+    res,
+    list(
+      units = if (length(fname) > 0L) {
+        readUnitsAttributeNC(res[["fname"]], var)
+      }
+    )
+  )
 }
 
 
@@ -2541,42 +2832,25 @@ zeroOutNestedList <- function(x) {
   relist(tmp)
 }
 
-getDimInfoNC <- function(nc, vars, dimName) {
-  stopifnot(requireNamespace("RNetCDF"))
-
+#' Position and size of a dimension of variables
+#'
+#' @param x Content of a netCDF, see [readAllNC()].
+#' @noRd
+getDimInfoNC <- function(x, vars, dimName) {
   res <- vector(mode = "list", length = length(vars))
   names(res) <- vars
 
-  nDims <- RNetCDF::file.inq.nc(nc)[["ndims"]]
-  dimInfo <- lapply(
-    seq_len(nDims) - 1L,
-    function(id) RNetCDF::dim.inq.nc(nc, id)
-  )
-
-  idDim <- NULL
-  nDim <- NULL
-
-  for (k in seq_len(nDims)) {
-    if (isTRUE(identical(dimInfo[[k]][["name"]], dimName))) {
-      idDim <- dimInfo[[k]][["id"]]
-      nDim <- dimInfo[[k]][["length"]]
-      break
-    }
-  }
-
-  if (is.null(idDim) && is.null(nDim)) {
+  if (!dimName %in% names(x[["dimSizes"]])) {
     return(res)
   }
 
   for (k in seq_along(vars)) {
-    tmp <- RNetCDF::var.inq.nc(nc, variable = vars[[k]])[["dimids"]]
-
-    idDimRequested <- which(tmp == idDim)
-    hasDim <- length(idDimRequested) > 0L
+    idDim <- which(x[["varDims"]][[vars[[k]]]] == dimName)
+    hasDim <- length(idDim) > 0L
 
     res[[k]] <- list(
-      idDim = if (hasDim) idDimRequested,
-      nDim = if (hasDim) nDim
+      idDim = if (hasDim) idDim,
+      nDim = if (hasDim) x[["dimSizes"]][[dimName]]
     )
   }
 
@@ -2593,8 +2867,6 @@ getDimInfoNC <- function(nc, vars, dimName) {
 #' @return A message describing mismatches; an empty string if there are none.
 #' @noRd
 compareDomainMask <- function(path) {
-  stopifnot(requireNamespace("RNetCDF"))
-
   formatRuns <- function(x) toString(which(as.vector(x)))
 
   dom <- readVarNC(file.path(path, "Input_nc", "domain.nc"), "domain")
@@ -2654,9 +2926,62 @@ compareDomainMask <- function(path) {
 }
 
 
-compareNC <- function(
-  fn,
+#' Locate the output netCDFs that correspond to reference netCDFs
+#'
+#' Names of output netCDFs are `<outkey>_<startYear>-<endYear>_<period>.nc`
+#' where the years are the start and end of an output stride.
+#'
+#' @param fnamesRef File names of reference netCDFs.
+#' @param path Path to the output of a test run.
+#' @param simEndYear End year of the test run: output is not expected for
+#'   reference netCDFs that start later.
+#' @param ignoreEndYear Logical. Ignore the end year of output strides to
+#'   locate files. The last stride of a test run may end earlier than the one of
+#'   the reference (if the simulation ends earlier) or later (if the output
+#'   stride is not trimmed to the simulated time).
+#'
+#' @return A data.frame with the columns `ref` (expected elements of
+#'   `fnamesRef`) and `out` (corresponding file name; `NA` if missing).
+#' @noRd
+locateOutputNCs <- function(
+  fnamesRef,
   path,
+  simEndYear,
+  ignoreEndYear = FALSE
+) {
+  getStartYear <- function(x) {
+    as.integer(sub("^.+_([0-9]{4})-(?:[0-9]{4}|Inf)_.+$", "\\1", basename(x)))
+  }
+
+  makeKey <- function(x) {
+    x <- basename(x)
+    if (isTRUE(ignoreEndYear)) {
+      sub("(_[0-9]{4})-(?:[0-9]{4}|Inf)_", "\\1_", x)
+    } else {
+      x
+    }
+  }
+
+  fnamesRef <- fnamesRef[getStartYear(fnamesRef) <= simEndYear]
+  fnamesOut <- list.files(path = path, pattern = ".nc$", full.names = TRUE)
+
+  data.frame(
+    ref = fnamesRef,
+    out = fnamesOut[match(makeKey(fnamesRef), makeKey(fnamesOut))],
+    stringsAsFactors = FALSE
+  )
+}
+
+#' Compare an output netCDF against the corresponding reference netCDF
+#'
+#' @param fnRef File name of the reference netCDF.
+#' @param fn File name of the output netCDF, see [locateOutputNCs()].
+#' @param cacheRef,cache Environments or `NULL`, see [readAllNC()].
+#' @return A message describing differences; an empty string if there are none.
+#' @noRd
+compareNC <- function(
+  fnRef,
+  fn,
   vars_required,
   vars_other,
   checkMethod = c("values", "valuesFirst365", "structure"),
@@ -2667,23 +2992,21 @@ compareNC <- function(
   earlyEndDate = NULL,
   trimOutputToSimulationTime = TRUE,
   wkdays = 7L,
-  tolerance = sqrt(.Machine[["double.eps"]])
+  tolerance = sqrt(.Machine[["double.eps"]]),
+  cacheRef = NULL,
+  cache = NULL
 ) {
-  stopifnot(requireNamespace("RNetCDF"))
   checkMethod <- match.arg(checkMethod)
 
   resMsg <- NULL
 
-  ncref <- RNetCDF::open.nc(fn)
-  on.exit(RNetCDF::close.nc(ncref), add = TRUE)
-  # collapse = T: 1x1 -> 1
-  xref <- RNetCDF::read.nc(ncref, collapse = FALSE, unpack = TRUE)
+  ncref <- readAllNC(fnRef, cache = cacheRef)
+  xref <- ncref[["vals"]]
 
-  nc2 <- RNetCDF::open.nc(file.path(path, basename(fn)))
-  on.exit(RNetCDF::close.nc(nc2), add = TRUE)
-  x2 <- RNetCDF::read.nc(nc2, collapse = FALSE, unpack = TRUE)
-  x2TimeUnits <- RNetCDF::att.get.nc(nc2, "time", attribute = "units")
-  x2Calendar <- RNetCDF::att.get.nc(nc2, "time", attribute = "calendar")
+  nc2 <- readAllNC(fn, cache = cache)
+  x2 <- nc2[["vals"]]
+  x2TimeUnits <- nc2[["timeAtts"]][["time"]][["units"]]
+  x2Calendar <- nc2[["timeAtts"]][["time"]][["calendar"]]
 
   vars_shared <- intersect(names(xref), names(x2))
   vars_test <- setdiff(vars_shared, vars_other)
@@ -2733,7 +3056,14 @@ compareNC <- function(
         timeUnits = x2TimeUnits,
         timeCalendar = x2Calendar,
         startYear = max(simStartYear, yrs[[1L]]),
-        endYear = min(simEndYear, yrs[[2L]]),
+        # Files of fixed-length strides cover the entire stride if not trimmed
+        endYear = if (
+          isTRUE(trimOutputToSimulationTime) || !is.finite(yrs[[2L]])
+        ) {
+          min(simEndYear, yrs[[2L]])
+        } else {
+          yrs[[2L]]
+        },
         simEndYear = simEndYear,
         earlyEndDate = earlyEndDate,
         trimOutputToSimulationTime = trimOutputToSimulationTime,
@@ -2751,8 +3081,8 @@ compareNC <- function(
       # Identify shared time and subset
       tmpTime <- sharedDates(
         timeValues1 = xref[["time"]],
-        timeUnits1 = RNetCDF::att.get.nc(ncref, "time", attribute = "units"),
-        calendar1 = RNetCDF::att.get.nc(ncref, "time", attribute = "calendar"),
+        timeUnits1 = ncref[["timeAtts"]][["time"]][["units"]],
+        calendar1 = ncref[["timeAtts"]][["time"]][["calendar"]],
         timeValues2 = x2[["time"]],
         timeUnits2 = x2TimeUnits,
         calendar2 = x2Calendar,
@@ -2856,10 +3186,7 @@ compareNCWeather <- function(
   simStartDoy = 1L,
   tolerance = sqrt(.Machine[["double.eps"]])
 ) {
-  stopifnot(
-    requireNamespace("RNetCDF"),
-    requireNamespace("units")
-  )
+  stopifnot(requireNamespace("units"))
 
   resMsg <- NULL
 
@@ -2873,21 +3200,17 @@ compareNCWeather <- function(
     return(resMsg)
   }
 
-  ncin <- RNetCDF::open.nc(input[["fname"]])
-  on.exit(RNetCDF::close.nc(ncin), add = TRUE)
-  xin <- RNetCDF::read.nc(ncin, collapse = FALSE, unpack = TRUE)
+  ncin <- readAllNC(input[["fname"]])
+  xin <- ncin[["vals"]]
 
   xlk <- if (
     length(input[["lookup"]]) == 1L && file.exists(input[["lookup"]])
   ) {
-    nclk <- RNetCDF::open.nc(input[["lookup"]])
-    on.exit(RNetCDF::close.nc(nclk), add = TRUE)
-    RNetCDF::read.nc(nclk, collapse = FALSE, unpack = TRUE)
+    readAllNC(input[["lookup"]])[["vals"]]
   }
 
-  ncout <- RNetCDF::open.nc(output[["fname"]])
-  on.exit(RNetCDF::close.nc(ncout), add = TRUE)
-  xout <- RNetCDF::read.nc(ncout, collapse = FALSE, unpack = TRUE)
+  ncout <- readAllNC(output[["fname"]])
+  xout <- ncout[["vals"]]
 
   if (isTRUE(!input[["var"]] %in% names(xin))) {
     resMsg <- paste(
@@ -2944,19 +3267,11 @@ compareNCWeather <- function(
 
     tmpTime <- sharedDates(
       timeValues1 = xin[[inTimeName]],
-      timeUnits1 = RNetCDF::att.get.nc(ncin, inTimeName, attribute = "units"),
-      calendar1 = RNetCDF::att.get.nc(
-        ncin,
-        inTimeName,
-        attribute = "calendar"
-      ),
+      timeUnits1 = ncin[["timeAtts"]][[inTimeName]][["units"]],
+      calendar1 = ncin[["timeAtts"]][[inTimeName]][["calendar"]],
       timeValues2 = xout[[outTimeName]],
-      timeUnits2 = RNetCDF::att.get.nc(ncout, outTimeName, attribute = "units"),
-      calendar2 = RNetCDF::att.get.nc(
-        ncout,
-        outTimeName,
-        attribute = "calendar"
-      ),
+      timeUnits2 = ncout[["timeAtts"]][[outTimeName]][["units"]],
+      calendar2 = ncout[["timeAtts"]][[outTimeName]][["calendar"]],
       methodLeapDay = "SW2"
     )
 
@@ -3082,8 +3397,6 @@ checkIndexLookups <- function(
   geoVars = c("lon", "lat"),
   maxReport = 3L
 ) {
-  stopifnot(requireNamespace("RNetCDF"))
-
   #--- Helpers
   normLon <- function(x) ((x + 180) %% 360) - 180
 
@@ -3354,13 +3667,17 @@ checkIndexLookups <- function(
 }
 
 
+#' Check that two directories contain equal netCDFs
+#'
+#' @param cache1,cache2 Environments or `NULL`, see [readAllNC()].
+#' @noRd
 compareEqualityNCs <- function(
   dir1,
   dir2,
-  tolerance = sqrt(.Machine[["double.eps"]])
+  tolerance = sqrt(.Machine[["double.eps"]]),
+  cache1 = NULL,
+  cache2 = NULL
 ) {
-  stopifnot(requireNamespace("RNetCDF"))
-
   tag1 <- shQuote(file.path(basename(dirname(dir1)), basename(dir1)))
   tag2 <- shQuote(file.path(basename(dirname(dir2)), basename(dir2)))
 
@@ -3393,15 +3710,11 @@ compareEqualityNCs <- function(
   }
 
   for (k in seq_along(testFileNames)) {
-    nc1 <- RNetCDF::open.nc(file.path(dir1, testFileNames[[k]]))
-    nc2 <- RNetCDF::open.nc(file.path(dir2, testFileNames[[k]]))
     tmp <- all.equal(
-      RNetCDF::read.nc(nc1, unpack = TRUE),
-      RNetCDF::read.nc(nc2, unpack = TRUE),
+      readAllNC(file.path(dir1, testFileNames[[k]]), cache = cache1)[["vals"]],
+      readAllNC(file.path(dir2, testFileNames[[k]]), cache = cache2)[["vals"]],
       tolerance = tolerance
     )
-    RNetCDF::close.nc(nc1)
-    RNetCDF::close.nc(nc2)
     if (!isTRUE(tmp)) {
       im <- im + 1L
       resMsg[[im]] <- paste(

@@ -36,10 +36,19 @@ Options:
                         one folder per reference run (e.g., 'example/Output/'
                         and 'example-wGen/Output/')
 
-    -t, --testRun <test number>
-    --testRun=<test number>
-                        Perform action(s) on selected test run(s);
+    -t, --testRun <test numbers>
+    --testRun=<test numbers>
+                        Perform action(s) on selected test run(s):
+                        comma-separated numbers and ranges (without spaces),
+                        e.g., '3' or '1-10,51,74';
                         default is '-1', i.e., all test runs.
+                        Note: 'create' for a subset may require files from a
+                        previous 'create' of all test runs.
+
+    -j, --jobs <number> Number of test runs that are executed and checked in
+    --jobs=<number>     parallel (default is 1). In mpi-mode, option --ntasks
+                        is required and the number of jobs is reduced if jobs x
+                        ntasks exceeds the number of cores.
 
     -m, --mode <nc|mpi> Compile and execute <mpi>-mode or <nc>-mode SOILWAT2
     --mode=<nc|mpi>     (default is <nc>-mode).
@@ -62,6 +71,8 @@ Examples:
         tools/check_ncTestRuns.sh -t 1
     * check second test:
         tools/check_ncTestRuns.sh check -t 2
+    * do a subset of tests with 4 parallel jobs:
+        tools/check_ncTestRuns.sh -t 1-10,51,74 -j 4
     * delete third test and reference:
         tools/check_ncTestRuns.sh clean -t 3 cleanReference
 "
@@ -90,6 +101,7 @@ dirReferences="${dirRefDefaults}"
 testRun=-1
 withMode="nc"
 nTasks=""
+nJobs=1
 
 
 while [ $# -gt 0 ]; do
@@ -120,6 +132,9 @@ while [ $# -gt 0 ]; do
         --ntasks=*) nTasks="${1#*=}" ;;
         -n|-np) nTasks="$2"; shift ;;
 
+        --jobs=*) nJobs="${1#*=}" ;;
+        -j|--jobs) nJobs="$2"; shift ;;
+
         -h|--help) echo "$usage"; exit 0 ;;
 
         *) echo "Option \"$1\" is not implemented."; exit 1 ;;
@@ -141,36 +156,71 @@ if [ "${doCleanTestRuns}" = "false" ] && \
 fi
 
 
-# sanity check on input for "testRun"
-# convert input to integer or, if it is not an integer, to 0
-int() { printf '%d' ${1:-} 2>/dev/null || :; }
+#--- Expand a selection of test runs
+# $1 Comma-separated positive numbers and ranges, e.g., "1-3,10";
+#    or a negative number
+#
+# Print sorted, unique, comma-separated numbers, e.g., "1,2,3,10";
+# or print "-1" (all test runs) for a negative number
+# Return 1 if the selection is not valid
+expandTestRuns() {
+    local number='0*[1-9][0-9]*'
+    local item=""
+    local res=""
 
-if [ $(int "${testRun}") -eq 0 ] ; then
-    echo "Provided option -t '""${testRun}""' is zero or not an integer."
+    if [[ "$1" =~ ^-[0-9]+$ ]]; then
+        echo "-1"
+        return 0
+    fi
+
+    if ! [[ "$1" =~ ^${number}(-${number})?(,${number}(-${number})?)*$ ]]; then
+        return 1
+    fi
+
+    for item in ${1//,/ }; do
+        # "10#": leading zeros do not indicate octal numbers
+        if [ $((10#${item%-*})) -gt $((10#${item#*-})) ]; then
+            return 1
+        fi
+        res+="$(seq $((10#${item%-*})) $((10#${item#*-})))"$'\n'
+    done
+
+    printf '%s' "${res}" | sort -n -u | paste -s -d , -
+}
+
+# sanity checks on inputs for "testRun" and "jobs"
+if ! testRuns=$(expandTestRuns "${testRun}"); then
+    echo "Provided option -t '""${testRun}""' is not a list of positive integers or ranges."
+    exit 1
+fi
+
+if ! [[ "${nJobs}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Provided option -j '""${nJobs}""' is not a positive integer."
     exit 1
 fi
 
 
 #------ CLEAN ------------------------------------------------------------------
 if [ "${doCleanTestRuns}" = "true" ] || [ "${doCleanTests}" = "true" ]; then
-    if [ "${testRun}" -gt 0 ]; then
-        flag0="00"
-        testRunTag="testRun-""${flag0:${#testRun}:${#flag0}}${testRun}"
+    if [ "${testRuns}" != "-1" ]; then
+        for k in ${testRuns//,/ }; do
+            testRunTag=$(printf 'testRun-%02d__' "${k}")
 
-        if [ "${doCleanTestRuns}" = "true" ]; then
-            find "${dir_ncTestRuns}"/results/testRuns \
-                -iname "${testRunTag}*" -type d \
-                -exec rm -rf {} +
-        fi
+            if [ "${doCleanTestRuns}" = "true" ]; then
+                find "${dir_ncTestRuns}"/results/testRuns \
+                    -iname "${testRunTag}*" -type d \
+                    -exec rm -rf {} +
+            fi
 
-        if [ "${doCleanTests}" = "true" ]; then
-            find "${dir_ncTestRuns}"/results/testRunsTemplates \
-                -iname "${testRunTag}*" -type d \
-                -exec rm -rf {} +
-            find "${dir_ncTestRuns}"/results/testRuns \
-                -iname "${testRunTag}*" -type d \
-                -exec rm -rf {} +
-        fi
+            if [ "${doCleanTests}" = "true" ]; then
+                find "${dir_ncTestRuns}"/results/testRunsTemplates \
+                    -iname "${testRunTag}*" -type d \
+                    -exec rm -rf {} +
+                find "${dir_ncTestRuns}"/results/testRuns \
+                    -iname "${testRunTag}*" -type d \
+                    -exec rm -rf {} +
+            fi
+        done
     else
         if [ "${doCleanTestRuns}" = "true" ]; then
             rm -rf "${dir_ncTestRuns}"/results/testRuns > /dev/null 2>&1
@@ -340,7 +390,7 @@ if [ "${doCreate}" = "true" ]; then
         --path-to-ncTestRuns="${dir_ncTestRuns}" \
         --path-to-sw2="${sw2}" \
         --swMode="${withMode}" \
-        --testRuns="${testRun}"
+        --testRuns="${testRuns}"
 fi
 
 
@@ -352,7 +402,8 @@ if [ "${doCheck}" = "true" ]; then
         --swMode="${withMode}" \
         --ntasks="${nTasks}" \
         --path-to-references="${dirReferences}" \
-        --testRuns="${testRun}"
+        --testRuns="${testRuns}" \
+        --jobs="${nJobs}"
 fi
 
 

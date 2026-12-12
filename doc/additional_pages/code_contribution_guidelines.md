@@ -354,12 +354,19 @@ the output of that site/grid cell is compared against the reference output.
 Runs with inputs of type `NC_FLOAT` are compared against the reference
 for structure only, and their values against a copy of the same run
 with inputs converted to `NC_DOUBLE`.
+A run fails if it lacks any of the output files of its reference run.
 
 ```{.sh}
     tools/check_ncTestRuns.sh --help                    # Display a help page
     tools/check_ncTestRuns.sh                           # Do all tests in nc-mode
-    tools/check_ncTestRuns.nc --mode=mpi --ntasks=2     # Do all tests in mpi-mode
+    tools/check_ncTestRuns.sh --jobs=4                  # Check 4 test runs in parallel
+    tools/check_ncTestRuns.sh --testRun=1-10,51,74      # Do a subset of the tests
+    tools/check_ncTestRuns.sh --mode=mpi --ntasks=2     # Do all tests in mpi-mode
 ```
+
+The checks require the R packages `CFtime`, `ncdf4`, `RNetCDF`, `rSW2utils`, `sf`, and
+`units`; the creation of the test runs additionally requires
+`rSOILWAT2` and `rSW2st`.
 
 
 #### Output from different modes

@@ -43,10 +43,9 @@ ids <- grepl("--testRuns", args, fixed = TRUE)
 reqTestRuns <- if (any(ids)) {
   sub("--testRuns", "", args[ids], fixed = TRUE) |>
     sub("=", "", x = _, fixed = TRUE) |>
-    trimws() |>
-    as.integer()
+    trimws()
 } else {
-  -1L
+  "-1"
 }
 
 ids <- grepl("--swMode", args, fixed = TRUE)
@@ -138,6 +137,7 @@ setTxtInput <- NULL
 writeTSV <- NULL
 createTestWeather <- NULL
 setTxtClimate <- NULL
+parseTestRuns <- NULL
 
 res <- lapply(
   list.files(path = dir_R, pattern = ".R$", full.names = TRUE),
@@ -203,11 +203,11 @@ stopifnot(
 
 nTotalTestRuns <- nrow(listTestRuns)
 
-if (reqTestRuns > 0L) {
-  stopifnot(reqTestRuns <= nrow(listTestRuns))
-  ids <- which(listTestRuns[["testrun"]] %in% reqTestRuns)
-  listTestRuns <- listTestRuns[ids, , drop = FALSE]
-}
+ids <- which(
+  listTestRuns[["testrun"]] %in%
+    parseTestRuns(reqTestRuns, available = listTestRuns[["testrun"]])
+)
+listTestRuns <- listTestRuns[ids, , drop = FALSE]
 
 #--- Domain size
 listTestRuns[["nDomDims"]] <- countDims(
