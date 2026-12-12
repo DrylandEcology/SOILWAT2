@@ -1331,6 +1331,10 @@ extendOutputPartly <- function(path_inputs, extendFun) {
 #'     stride; the end date is raised before the simulation is complete.
 #'     SOILWAT2 is expected to fail because output files are trimmed to the
 #'     temporary end date.
+#'   * `"raiseEndRenamed"`: 1990-365, i.e., an earlier year of the first
+#'     20-year stride; the end date is raised before the simulation is complete.
+#'     SOILWAT2 is expected to fail because names of trimmed output files
+#'     change with the end year and the files with earlier output are not found.
 #' @noRd
 runSW2WithTimeExtension <- function(
   sw2,
@@ -1346,7 +1350,8 @@ runSW2WithTimeExtension <- function(
     "extend1",
     "extend2",
     "extend1interrupted",
-    "raiseEndTrimmed"
+    "raiseEndTrimmed",
+    "raiseEndRenamed"
   )
   if (is.null(extensionType) || !extensionType %in% implementedExtensionTypes) {
     stop(
@@ -1357,6 +1362,9 @@ runSW2WithTimeExtension <- function(
     )
   }
 
+  # The end date is raised before the simulation is complete
+  isRaisedEarly <- extensionType %in% c("raiseEndTrimmed", "raiseEndRenamed")
+
   # Specify temporary simulation end date
   fname <- file.path(path_inputs, "Input", "domain.in")
   setTxtInput(
@@ -1366,7 +1374,8 @@ runSW2WithTimeExtension <- function(
       EXPR = extensionType,
       extend0 = 2010L, # temporary = final end date (no extension)
       extend1 = ,
-      extend1interrupted = 1990L, # during first 20-year stride
+      extend1interrupted = ,
+      raiseEndRenamed = 1990L, # during first 20-year stride
       extend2 = 2009L, # during second 20-year stride
       # last year of first 20-year stride: otherwise, names of trimmed output
       # files would change with the end date
@@ -1410,7 +1419,7 @@ runSW2WithTimeExtension <- function(
     mode = mode,
     nTasks = nTasks,
     mpiExecutor = mpiExecutor,
-    simulateCountDays = if (identical(extensionType, "raiseEndTrimmed")) 400L
+    simulateCountDays = if (isRaisedEarly) 400L
   )
 
   progressMade2 <- getSW2StartDay(

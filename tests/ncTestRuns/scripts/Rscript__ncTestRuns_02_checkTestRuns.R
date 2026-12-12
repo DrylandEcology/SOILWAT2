@@ -486,6 +486,9 @@ checkTestRun <- function(k0) {
     } else if (identical(listTestRuns[k0, "StopExtend"], "raiseEndTrimmed")) {
       # output files are too short for the raised simulation end date
       "does not match expected size of dimension 'time'"
+    } else if (identical(listTestRuns[k0, "StopExtend"], "raiseEndRenamed")) {
+      # names of output files differ for the raised simulation end date
+      "output of a previous run is expected in a missing file"
     } else {
       "ERROR:"
     }

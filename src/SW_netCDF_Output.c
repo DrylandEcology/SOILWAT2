@@ -2304,6 +2304,74 @@ static TimeInt calc_first_out_timestep(
 }
 
 /**
+@brief Check that a nc-output file that does not exist is not expected to
+contain output of a previous run
+
+Reports an error if a simulation continues from a cache file and the previous
+run already wrote at least one time step that belongs to the missing file.
+Otherwise, a new file with fill values for these time steps would be created.
+This occurs if the end year is changed before a simulation is complete (names
+of output files that contain the last simulated year may change) or if an output
+file was removed.
+
+Files without such a time step are missing for valid reasons, e.g., a file
+of years that are added by an extension of the simulation.
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[in] fileName Name of the missing output file (used in messages)
+@param[in] pd Output period
+@param[in] rangeStart Start year of the output file
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_missing_output_file(
+    const SW_DOMAIN *SW_Domain,
+    const char *fileName,
+    OutPeriod pd,
+    TimeInt rangeStart,
+    LOG_INFO *LogInfo
+) {
+    // Day of the year that belongs to the first time step of a file:
+    // time axes start with January 1 or (seasons) with March-May
+    const TimeInt firstFileDoy = (pd == eSW_Season) ? 75 : 1;
+
+    TimeInt year;
+    TimeInt doy;
+    TimeInt firstFileStep;
+    TimeInt nextStep;
+
+    // Next simulation day
+    Time_sim_day_to_date(
+        SW_Domain->startyr,
+        SW_Domain->firstSimDoy,
+        SW_Domain->startSimDay,
+        &year,
+        &doy
+    );
+
+    // First time step with output in the missing file and
+    // first time step that was not yet written by a previous run
+    firstFileStep = calc_first_out_timestep(
+        pd, SW_Domain->startyr, SW_Domain->startstart, rangeStart, firstFileDoy
+    );
+    nextStep = calc_first_out_timestep(
+        pd, SW_Domain->startyr, SW_Domain->startstart, year, doy
+    );
+
+    if (firstFileStep < nextStep) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cannot continue the simulation in year %u: output of a previous "
+            "run is expected in a missing file (was EndYear changed before "
+            "the simulation was complete or the file removed?): '%s'.",
+            year,
+            fileName
+        );
+    }
+}
+
+/**
 @brief Set the time step and file of the first write of each output key
 and period, for a fresh or a continued (resumed) simulation
 
@@ -4043,6 +4111,13 @@ void SW_NCOUT_create_output_files(
                             fileID = -1;
                         }
                     } else {
+                        if (timeSize > 0) {
+                            check_missing_output_file(
+                                SW_Domain, fileNameBuf, pd, rangeStart, LogInfo
+                            );
+                            checkJumpToLabel(LogInfo->stopRun, freeMem);
+                        }
+
                         /* Create the file under a temporary name and rename
                            it when complete (before the barrier): a kill, a
                            crash, or a full disk does not leave an incomplete

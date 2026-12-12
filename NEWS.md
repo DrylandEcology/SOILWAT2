@@ -175,6 +175,8 @@
   an unexpected time (@dschlaep).
 * Output values are no longer written under wrong dates if existing
   nc-output file do not cover the requested time period (@dschlaep).
+* Changing `"EndYear"` before a simulation is complete now produces an error
+  if output would be split over files with different names (@dschlaep).
 
 
 ## Changes to inputs

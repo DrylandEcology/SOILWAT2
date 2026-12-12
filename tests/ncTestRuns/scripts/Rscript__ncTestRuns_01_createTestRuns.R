@@ -873,10 +873,10 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     value = listTestRuns[k0, "outputStride"]
   )
 
-  # "raiseEndTrimmed" requires the default settings: output files are trimmed
-  # and simulation time is not expanded
+  # "raiseEndTrimmed" and "raiseEndRenamed" require the default settings:
+  # output files are trimmed and simulation time is not expanded
   doStopExtend <- !listTestRuns[k0, "StopExtend"] %in%
-    c("no", "raiseEndTrimmed")
+    c("no", "raiseEndTrimmed", "raiseEndRenamed")
   if (doStopExtend) {
     setTxtInput(
       filename = fname,

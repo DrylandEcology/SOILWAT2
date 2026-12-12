@@ -171,6 +171,17 @@ on or off as in the run that created the cache file, because spin-up (with its
 bridge) changes the first simulated day; to change this, start a new project
 without the cache file. Simulation units that are done or failed in the
 progress file are not simulated again.
+
+All nc-output files that contain output of previous runs must be present when a
+simulation continues; otherwise, the run stops with an error. Move or delete
+these files only after the simulation is complete. The error also occurs if
+`"EndYear"` is changed before the simulation is complete and the end year is
+part of the file names, i.e., if all years are stored in one file
+(`"strideOutYears"` is `Inf` and `"enableExpandedSimulationTime"` is 0) or if
+the last file is trimmed (`"trimOutputToSimulationTime"` is 1): restore the
+previous `"EndYear"` to continue, or start a new project without the cache,
+progress, and output files.
+
 A run without any day left to simulate stops with the error
 "All simulation days completed."
 
