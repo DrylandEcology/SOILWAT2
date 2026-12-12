@@ -252,6 +252,59 @@ TEST(NCOutTest, NCOutTimeDaysBeforeSimulationStart) {
     }
 }
 
+// Test that the time axis of an output file starts where the time axis of
+// the previous file ends (but is calculated without the previous file)
+TEST(NCOutTest, NCOutTimeStartOfFiles) {
+    OutPeriod pd;
+    TimeInt baseYr;
+    TimeInt fileYr;
+    unsigned int k;
+    unsigned int k2;
+    unsigned int file;
+    const TimeInt numYearStartOffset[] = {0, 10};
+    const TimeInt stride = 3;
+    const unsigned int nFiles = 4;
+
+    double endTime;
+
+    for (k = 0; k < sw_length(testYears); k++) {
+        for (k2 = 0; k2 < sw_length(numYearStartOffset); k2++) {
+            baseYr = testYears[k] - numYearStartOffset[k2];
+
+            ForEachOutPeriod(pd) {
+                fileYr = testYears[k];
+
+                // First file: January 1 (seasons: March 1) of the start year
+                endTime =
+                    (double) daysFromJan1ToJan1(baseYr, fileYr) +
+                    ((pd == eSW_Season) ? daysFromJan1ToMar1(fileYr) : 0.);
+
+                for (file = 0; file < nFiles; file++) {
+                    EXPECT_DOUBLE_EQ(
+                        SW_NCOUT_calc_file_startTime(pd, baseYr, fileYr),
+                        endTime
+                    ) << "period = "
+                      << pd << ", base year = " << baseYr
+                      << ", first year of file = " << fileYr;
+
+                    // Advance to the end of the time axis of this file
+                    SW_NCOUT_calc_numTimeDays(
+                        timeSizeOfCompleteYears(pd, fileYr, fileYr + stride),
+                        pd,
+                        fileYr,
+                        0,       // unused
+                        swFALSE, // no days before the simulation start year
+                        NULL,
+                        NULL,
+                        &endTime
+                    );
+                    fileYr += stride;
+                }
+            }
+        }
+    }
+}
+
 // Test that trimmed monthly and seasonal time sizes count only complete
 // time steps (also January) and that time sizes of files add up
 TEST(NCOutTest, NCOutTimeSizeTrimmedLastYear) {

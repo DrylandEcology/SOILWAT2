@@ -168,6 +168,11 @@
 * Spatial index files now match each site or grid cell of the simulation
   domain with the correct input site or grid cell; they also need now much less
   memory and time (#545; @dschlaep).
+* Time values of strided nc-output files are now correct also if the file of an
+  earlier stride exists already, e.g., if an interrupted setup is resumed.
+  Previously, such files started at the time of an earlier stride. The program
+  now reports an error if the time axis of an existing nc-output file starts at
+  an unexpected time (@dschlaep).
 
 
 ## Changes to inputs

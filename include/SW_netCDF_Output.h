@@ -50,6 +50,10 @@ void SW_NCOUT_calc_numTimeDays(
     double *startTime
 );
 
+double SW_NCOUT_calc_file_startTime(
+    OutPeriod pd, TimeInt baseCalendarYear, TimeInt rangeStart
+);
+
 unsigned int SW_NCOUT_calc_timeSize(
     SW_DOMAIN *SW_Domain,
     unsigned int rangeStart,

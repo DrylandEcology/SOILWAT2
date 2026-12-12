@@ -2052,6 +2052,54 @@ static void add_new_temp_to_unlimited(
     );
 }
 
+/**
+@brief Check that the time axis of an existing output file starts at the
+expected time
+
+Values are written by position; thus, a time axis that starts at another time
+(e.g., a different base calendar year) would assign wrong dates to them.
+Reports an error if the start times differ.
+
+@param[in] fileName Name of existing output file (used in messages)
+@param[in] ncFileID Identifier of existing output file
+@param[in] expStartTime Expected start of the first time step
+    [days since January 1 of the base calendar year]
+@param[in] baseCalendarYear First year of the entire simulation
+    (used in messages)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_output_file_startTime(
+    const char *fileName,
+    int ncFileID,
+    double expStartTime,
+    int baseCalendarYear,
+    LOG_INFO *LogInfo
+) {
+    const size_t firstBound[] = {0, 0};
+    int varID = -1;
+    double fileStartTime = 0.;
+
+    SW_NC_get_single_val(
+        ncFileID, &varID, "time_bnds", firstBound, &fileStartTime, LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
+
+    if (!EQ(fileStartTime, expStartTime)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Time axis starts at %.1f instead of %.1f days since %d-01-01 "
+            "in existing output file '%s'.",
+            fileStartTime,
+            expStartTime,
+            baseCalendarYear,
+            fileName
+        );
+    }
+}
+
 /* =================================================== */
 /*             Global Function Definitions             */
 /* --------------------------------------------------- */
@@ -2335,6 +2383,7 @@ the simulation start year
     if we are calculating the number of days from the base calendar year
 @param[out] dimVarVals Values of the "time" dimension; can be NULL
     if we are calculating the number of days from the base calendar year
+    (requires `bndsVals`)
 @param[in,out] startTime Start number of days when dealing with
     years between netCDF files
 */
@@ -2423,7 +2472,7 @@ void SW_NCOUT_calc_numTimeDays(
             bndsVals[index * 2 + 1] = *startTime + numDays;
         }
 
-        if (!isnull(dimVarVals)) {
+        if (!isnull(bndsVals) && !isnull(dimVarVals)) {
             switch (posTimeInBnds) {
 
             case COORDS_AT_LEFTBOUND:
@@ -2446,6 +2495,47 @@ void SW_NCOUT_calc_numTimeDays(
 
         *startTime += (double) numDays;
     }
+}
+
+/**
+@brief Calculate the start of the time axis of an output file
+
+The start depends only on the first year of the file and not on other output
+files (which may have been created by a previous run).
+
+@param[in] pd Current output netCDF period
+@param[in] baseCalendarYear First year of the entire simulation;
+    must not be larger than `rangeStart`
+@param[in] rangeStart Start year of the output file
+
+@return Number of days between January 1 of the base calendar year and the
+    start of the first time step of the output file, i.e., January 1
+    (seasonal period: March 1) of `rangeStart` [days]
+*/
+double SW_NCOUT_calc_file_startTime(
+    OutPeriod pd, TimeInt baseCalendarYear, TimeInt rangeStart
+) {
+    const Bool calcTimeBeforeSim = swTRUE;
+    double startTime = 0.;
+    TimeInt year;
+
+    for (year = baseCalendarYear; year < rangeStart; year++) {
+        startTime += (double) Time_get_lastdoy_y(year);
+    }
+
+    // Add January and February of the first year if seasonal period
+    SW_NCOUT_calc_numTimeDays(
+        0, // no time steps: whole years were added above
+        pd,
+        rangeStart,
+        0, // unused
+        calcTimeBeforeSim,
+        NULL, // unused
+        NULL, // unused
+        &startTime
+    );
+
+    return startTime;
 }
 
 /**
@@ -3741,9 +3831,7 @@ void SW_NCOUT_create_output_files(
     SW_PATH_OUTPUTS *SW_PathOutputs,
     LOG_INFO *LogInfo
 ) {
-    const Bool noTimeTrim = swFALSE;
     const Bool timeTrim = swTRUE;
-    const Bool calcTimeBeforeSim = swTRUE;
 
     TimeInt numDaysInMonth[MAX_MONTHS] = {0};
     TimeInt cumDaysInMonth[MAX_MONTHS] = {0};
@@ -3775,8 +3863,7 @@ void SW_NCOUT_create_output_files(
     char yearBuff[10]; // 10 - hold up to YYYY-YYYY
     unsigned int timeSize = 0;
     unsigned int baseTime = 0;
-    double startTime[SW_OUTNPERIODS];
-    double baseStartTime[SW_OUTNPERIODS] = {0};
+    double startTime;
     unsigned int *numOutFiles = &SW_PathOutputs->numOutFiles;
     const Bool openInPar = swTRUE;
     const int openMode = NC_WRITE;
@@ -3800,50 +3887,6 @@ void SW_NCOUT_create_output_files(
     Time_init_model(numDaysInMonth);
     Time_new_year(SW_Domain->endyr, numDaysInMonth, cumDaysInMonth);
 
-    // Calculate base offset (in days) from the base calendar year to
-    // the start year to set the start time values from base calendar year
-    // instead of start year (0)
-    if ((IntU) baseCalendarYear < startYr) {
-        ForEachOutPeriod(pd) {
-            timeSize = SW_NCOUT_calc_timeSize(
-                SW_Domain,
-                (IntU) baseCalendarYear,
-                (IntU) startYr,
-                outTimes[pd],
-                noTimeTrim,
-                pd,
-                numDaysInMonth,
-                cumDaysInMonth
-            );
-
-            SW_NCOUT_calc_numTimeDays(
-                timeSize,
-                pd,
-                (IntU) baseCalendarYear,
-                0, // unused
-                calcTimeBeforeSim,
-                NULL, // unused
-                NULL, // unused
-                &baseStartTime[pd]
-            );
-        }
-    } else {
-        /* Base calendar year is the start year:
-           only the seasonal period does not start on Jan-01;
-           the seasonal period starts in spring (skipping January and February
-           of the start year) */
-        SW_NCOUT_calc_numTimeDays(
-            0, // no complete time step before the start year
-            eSW_Season,
-            startYr,
-            0, // unused
-            calcTimeBeforeSim,
-            NULL, // unused
-            NULL, // unused
-            &baseStartTime[eSW_Season]
-        );
-    }
-
     ForEachOutKey(key) {
         if (nvar_OUT[key] > 0 && SW_Domain->OutDom.use[key]) {
             SW_NCOUT_alloc_varids(
@@ -3858,7 +3901,6 @@ void SW_NCOUT_create_output_files(
                     continue;
                 }
 
-                startTime[pd] = baseStartTime[pd];
                 baseTime = outTimes[pd];
                 rangeStart = startYr;
 
@@ -3947,6 +3989,12 @@ void SW_NCOUT_create_output_files(
                         );
                     }
 
+                    // Calculate for each file: files of earlier years may
+                    // have been created by a previous run
+                    startTime = SW_NCOUT_calc_file_startTime(
+                        pd, (TimeInt) baseCalendarYear, rangeStart
+                    );
+
                     if (fileExists) {
                         SW_NC_check(
                             SW_Domain,
@@ -3958,13 +4006,21 @@ void SW_NCOUT_create_output_files(
                         );
                         checkReturn(LogInfo->stopRun);
 
-                        if (strideOutYears == -1) {
+                        check_output_file_startTime(
+                            fileNameBuf,
+                            fileID,
+                            startTime,
+                            baseCalendarYear,
+                            LogInfo
+                        );
+
+                        if (strideOutYears == -1 && !LogInfo->stopRun) {
                             add_new_temp_to_unlimited(
                                 fileID,
                                 pd,
                                 rangeStart,
                                 SW_Domain->OutDom.netCDFOutput.posTimeInBnds,
-                                startTime[pd],
+                                startTime,
                                 timeSize,
                                 &newTimeVals[pd],
                                 &newTimeBndsVals[pd],
@@ -4006,7 +4062,7 @@ void SW_NCOUT_create_output_files(
                                 timeSize,
                                 rangeStart,
                                 baseCalendarYear,
-                                &startTime[pd],
+                                &startTime,
                                 SW_Domain->OutDom.netCDFOutput.deflateLevel,
                                 readinYName,
                                 readinXName,
