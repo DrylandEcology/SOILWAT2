@@ -17,6 +17,9 @@
 #   -w,-wt <number>             Maximum walltime per SOILWAT2 run.
 #   --walltime=<number>
 #
+# Optional environment variable `SW2_BUILD_JOBS`: number of parallel jobs to
+# compile SOILWAT2 (see `tools/nBuildJobs.sh` for the default)
+#
 #------ . ------
 
 
@@ -25,6 +28,12 @@ outTag="ref"
 nTasks="1"
 nJobs="1"
 walltime="600" # seconds
+
+myDir=$(dirname "${BASH_SOURCE[0]}") # directory of this script
+
+# Number of parallel jobs to compile SOILWAT2
+source "${myDir}/nBuildJobs.sh"
+nBuildJobs=$(n_build_jobs)
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -63,7 +72,6 @@ doParallelSOILWAT2=false
 pCC=""
 pCXX=""
 
-myDir=$(dirname ${BASH_SOURCE[0]}) # directory of this script
 source "${myDir}/hasMPICC.sh"
 useMPICC=$(has_mpicc && echo "yes" || echo "no")
 
@@ -83,6 +91,38 @@ if [ $(nc-config --has-parallel4) = "yes" ] || [ "${useMPICC}" = "yes" ]; then
 fi
 
 
+#--- Find clang with working sanitizers
+# Programs with sanitizers may hang, e.g., clang < 22.1.3 on recent macOS
+source "${myDir}/hasSanitizer.sh"
+# Name of clang, possibly with version, e.g., clang-18; empty if not available
+cCC=$(find_clang)
+cCXX="${cCC/clang/clang++}"
+if [ -n "${cCC}" ] && ! command -v "${cCXX}" > /dev/null 2>&1 ; then
+    # no matching C++ compiler: use unversioned clang if complete
+    if command -v clang > /dev/null 2>&1 && \
+        command -v clang++ > /dev/null 2>&1 ; then
+        cCC="clang"
+        cCXX="clang++"
+    else
+        cCC=""
+        cCXX=""
+    fi
+fi
+
+# Let mpicc use that clang if sanitizers do not work with its default clang
+# (unless the user already selected a compiler)
+mpiEnv=()
+if [ "${pCC}" = "mpicc" ] && [ -n "${cCC}" ] && \
+    [ -z "${OMPI_CC}""${MPICH_CC}" ] && \
+    mpicc --version 2> /dev/null | grep -q "clang" && \
+    ! has_working_sanitizer mpicc ; then
+    mpiEnv=(
+        "OMPI_CC=${cCC}" "OMPI_CXX=${cCXX}"
+        "MPICH_CC=${cCC}" "MPICH_CXX=${cCXX}"
+    )
+fi
+
+
 #--- Checks and tests
 echo $'\n'\
 ==================================================$'\n'\
@@ -99,11 +139,11 @@ SW2_TIMEOUT="${walltime}" tools/check_functionality.sh check_SOILWAT2 "CC=" "CXX
 
 echo $'\n'\
 ==================================================$'\n'\
-"SOILWAT2 (txt, nc): tests and example output with clang ..."$'\n'\
+"SOILWAT2 (txt, nc): tests and example output with ""${cCC:-clang}"" ..."$'\n'\
 --------------------------------------------------
-if command -v clang > /dev/null 2>&1 ; then
-    SW2_TIMEOUT="${walltime}" tools/check_functionality.sh check_SOILWAT2 "CC=clang" "CXX=clang++" "txt" "" "${pathReferenceOutput}" "false"
-    SW2_TIMEOUT="${walltime}" tools/check_functionality.sh check_SOILWAT2 "CC=clang" "CXX=clang++" "nc" "" "${pathReferenceOutput}" "false"
+if [ -n "${cCC}" ] ; then
+    SW2_TIMEOUT="${walltime}" tools/check_functionality.sh check_SOILWAT2 "CC=${cCC}" "CXX=${cCXX}" "txt" "" "${pathReferenceOutput}" "false"
+    SW2_TIMEOUT="${walltime}" tools/check_functionality.sh check_SOILWAT2 "CC=${cCC}" "CXX=${cCXX}" "nc" "" "${pathReferenceOutput}" "false"
 else
     echo "Skip checks with clang."
 fi
@@ -125,7 +165,8 @@ echo $'\n'\
 "SOILWAT2 (mpi): tests and example output with ""${pCC}"" ..."$'\n'\
 --------------------------------------------------
 if $doParallelSOILWAT2 ; then
-    SW2_TIMEOUT="${walltime}" tools/check_functionality.sh check_SOILWAT2 "CC=${pCC}" "CXX=${pCXX}" "mpi" "1" "${pathReferenceOutput}" "false"
+    env "${mpiEnv[@]}" SW2_TIMEOUT="${walltime}" \
+        tools/check_functionality.sh check_SOILWAT2 "CC=${pCC}" "CXX=${pCXX}" "mpi" "1" "${pathReferenceOutput}" "false"
 else
     echo "Skip checks with mpi."
 fi
@@ -149,7 +190,8 @@ echo $'\n'\
 --------------------------------------------------
 if $doParallelSOILWAT2 ; then
     echo $'\n'"MPI-enabled SOILWAT2 ......"
-    make clean CC="${pCC}" CPPFLAGS=-DSWMPI all > /dev/null 2>&1
+    make clean > /dev/null 2>&1
+    make -j "${nBuildJobs}" CC="${pCC}" CPPFLAGS=-DSWMPI all > /dev/null 2>&1
     tools/check_ncTestRuns.sh clean all --mode=mpi --ntasks="${nTasks}" --jobs="${nJobs}"
     rm -r tests/ncTestRuns/results/testRuns-MPI
     mv tests/ncTestRuns/results/testRuns tests/ncTestRuns/results/testRuns-MPI
@@ -167,7 +209,8 @@ if $doParallelSOILWAT2 ; then
     tools/check_functionality.sh compare_ncTestRunSets \
         "tests/ncTestRuns/results/testRuns-NC" \
         "tests/ncTestRuns/results/testRuns-MPI" \
-        "false"
+        "false" \
+        "${nJobs}"
 fi
 
 
@@ -180,7 +223,8 @@ echo $'\n'\
 # re-create reference runs (with pentad weeks) before the test runs, and
 # remove reference runs and SOILWAT2 with pentad weeks afterwards
 # Note: test runs with the weather generator are expected to fail
-make clean CPPFLAGS="-DSWNC -DSW_WEEKDAYS=\'P\'" all > /dev/null 2>&1
+make clean > /dev/null 2>&1
+make -j "${nBuildJobs}" CPPFLAGS="-DSWNC -DSW_WEEKDAYS=\'P\'" all > /dev/null 2>&1
 
 if bin/SOILWAT2 -v 2>&1 | grep -q "cycle of 5 days"; then
     tools/check_ncTestRuns.sh cleanReference clean all --mode=nc --jobs="${nJobs}"

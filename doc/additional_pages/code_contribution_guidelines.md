@@ -29,11 +29,12 @@ Go back to the [main page](README.md).
     4. [Other guidelines](#other_guidelines)
 3. [Code documentation](#code_documentation)
 4. [Code tests](#code_tests)
-    1. [Unit tests](#unit_tests)
-    2. [Integration tests](#int_tests)
-    3. [Extra checks](#extra_tests)
-    4. [Continuous integration checks](#ci_tests)
-    5. [Sanitizers & leaks](#leaks_tests)
+    1. [Example use cases](#output_use_cases)
+    2. [Unit tests](#unit_tests)
+    3. [Integration tests](#int_tests)
+    4. [Extra checks](#extra_tests)
+    5. [Continuous integration checks](#ci_tests)
+    6. [Sanitizers & leaks](#leaks_tests)
 5. [Code debugging](#code_debugging)
 6. [Code versioning](#code_versioning)
 7. [Reverse dependencies](#revdep)
@@ -239,6 +240,24 @@ can be run with one script
 ```{.sh}
     tools/allOutputChecks.sh --outTag=<ref> --ntasks=2 --jobs=4
 ```
+
+where
+  * `--outTag` identifies the reference output, i.e.,
+    `tests/example/Output_<ref>-txt/` and `tests/example/Output_<ref>-nc/`
+    (they are created if they do not exist),
+  * `--ntasks` is the number of tasks of mpi-based ncTestRuns,
+  * `--jobs` is the number of ncTestRuns that are run and compared in parallel,
+  * `--walltime` is the maximum time (in seconds) of each target, e.g.,
+    compiling and running the example simulation (default is 600).
+
+SOILWAT2 is compiled with as many parallel jobs as there are processors
+(within a `slurm` job: processors allocated on the current node), but not more
+than 8 because additional jobs hardly reduce build time; set
+the environment variable `SW2_BUILD_JOBS` to use a different number.
+
+See [example use cases](#output_use_cases) for checks that are tailored to
+specific types of code changes.
+
 <br>
 
 __Testing framework__
@@ -248,7 +267,10 @@ The goal is to cover all code development with new or amended tests.
 Additionally, the github repository runs continuous integration checks.
 
 Ideally, create a reference output from a known state and name it
-`"Output_<ref>"` (where `<ref>` could be `"v820"` for example).
+`"Output_<ref>-txt"` (text-based) and `"Output_<ref>-nc"`
+(nc-based and mpi-based), where `<ref>` could be `"v820"` for example.
+The scripts add the endings `"-txt"` and `"-nc"`, i.e.,
+they expect the name `"Output_<ref>"`.
 
 Most of these tests and checks can be run with the following steps
 (after substituting `<ref>` with the actual name)
@@ -259,12 +281,12 @@ Most of these tests and checks can be run with the following steps
     tools/check_functionality.sh check_SOILWAT2 "CC=" "CXX=" "nc" "" "tests/example/Output_<ref>" "false"
 
     # Run mpi-based SOILWAT2 (using compiler mpicc/mpicxx) and compare output against Output_<ref>/
-    tools/check_functionality.sh check_SOILWAT2 "CC=mpicc" "CXX=mpicxx" "mpi" "2" "tests/example/Output_<ref>" "false"
+    tools/check_functionality.sh check_SOILWAT2 "CC=mpicc" "CXX=mpicxx" "mpi" "1" "tests/example/Output_<ref>" "false"
 
     # Compare output between text-based, nc-based, mpi-based SOILWAT2 and rSOILWAT2
     tools/check_outputModes.sh
 
-    # Check output of a large set of nc-based and mpi-based simulation experiments agains a reference
+    # Check output of a large set of nc-based and mpi-based simulation experiments against a reference
     tools/check_ncTestRuns.sh
     tools/check_ncTestRuns.sh --mode=mpi --ntasks=2
 
@@ -277,8 +299,158 @@ These checks can be modified to run the checks with a specific compiler and
 compare output from example runs against a previously created reference output
 (here, `Output_<ref>/` -- instead of creating a new reference), e.g.,
 ```{.sh}
-    tools/check_functionality.sh check_SOILWAT2 "CC=clang" "CXX=clang++" "txt" "tests/example/Output_<ref>" "false"
+    tools/check_functionality.sh check_SOILWAT2 "CC=clang" "CXX=clang++" "txt" "" "tests/example/Output_<ref>" "false"
 ```
+
+The arguments of `check_SOILWAT2` are the C compiler, the C++ compiler,
+the mode (`"txt"`, `"nc"`, or `"mpi"`), the number of tasks (mpi-mode only;
+the example simulation has one site and thus can use only one task),
+the reference output, and whether messages are verbose.
+
+
+__How output is compared__
+
+  * Output is compared by value against the reference; missing output files and
+    files that cannot be read count as differences.
+    The comparison requires `R` and, for nc-based output, the package `ncdf4`.
+  * Values of a variable are equal if their mean difference and their largest
+    difference are within the (relative) tolerance of the R function
+    `all.equal()`, i.e., about 1.5e-8.
+  * Attributes of netCDFs, e.g., units, are not compared.
+
+The outcome is one of
+
+| Message | Meaning |
+|:--------|:--------|
+| output reproduces reference exactly | files are identical |
+| output values reproduce reference exactly | values are identical but files are not, e.g., because netCDFs contain their creation date |
+| output reproduces reference within tolerance but not exactly | rounding differences, e.g., due to a different compiler |
+| output deviates beyond tolerance from reference | output changed; followed by a list of files that differ |
+
+
+<a name="output_use_cases"></a>
+### Example use cases
+
+Run the following commands from the top-level folder of the repository.
+
+
+__1) Code changes that should not affect output, e.g., refactoring__
+
+Create a reference before making changes
+(or after checking out the branch to compare against)
+
+```{.sh}
+    make clean clean_example
+    make bin_run
+    cp -r tests/example/Output tests/example/Output_before-txt
+
+    make clean clean_example
+    make CPPFLAGS=-DSWNC bin_run
+    cp -r tests/example/Output tests/example/Output_before-nc
+```
+
+Then, after each step of the code development, run the example simulation again
+and compare (here, for nc-based SOILWAT2)
+
+```{.sh}
+    make clean clean_example
+    make CPPFLAGS=-DSWNC bin_run
+    tools/check_functionality.sh compare_output_against_reference "nc" "tests/example/Output_before-nc" "false"
+```
+
+Finally, run the complete set of checks against the same reference
+
+```{.sh}
+    tools/allOutputChecks.sh --outTag=before --ntasks=2 --jobs=4
+```
+
+
+__2) Code changes that should affect only some output__
+
+Create a reference as in the first use case and run the modified code.
+The comparison lists all output files that differ; check that the list
+contains only the expected variables.
+Files with names that contain a specific text can be excluded with an
+additional argument, e.g., ignore weekly output
+
+```{.sh}
+    tools/check_functionality.sh compare_output_against_reference "nc" "tests/example/Output_before-nc" "false" "week"
+```
+
+Then, plot the output of both versions and their differences
+
+```{.sh}
+    Rscript tools/rscripts/Rscript__SW2_compareOutputNC.R \
+        --pathToOut1=tests/example/Output_before-nc \
+        --pathToOut2=tests/example/Output \
+        --pathToFigures=tools/figures/before_vs_after
+```
+
+
+__3) Code changes to inputs or outputs of nc-based SOILWAT2__
+
+Check that all modes still produce the same output and that a relevant subset
+of the ncTestRuns is successful
+
+```{.sh}
+    tools/check_outputModes.sh
+
+    make clean
+    make CPPFLAGS=-DSWNC all
+    tools/check_ncTestRuns.sh --testRun=1-10 --jobs=4
+```
+
+
+__4) Compare ncTestRuns between two versions of the code__
+
+ncTestRuns are checked against reference runs that are created by the same
+version of the code. To identify how output of all simulation experiments
+changes between two versions, keep the results of the first version and compare
+the two sets (here, with four parallel processes; `"true"` lists all
+test runs that differ)
+
+```{.sh}
+    # on the first version (compiled as nc-based SOILWAT2)
+    tools/check_ncTestRuns.sh cleanReference clean all --jobs=4
+    mv tests/ncTestRuns/results/testRuns tests/ncTestRuns/results/testRuns-before
+
+    # on the second version (compiled as nc-based SOILWAT2)
+    tools/check_ncTestRuns.sh cleanReference clean all --jobs=4
+    tools/check_functionality.sh compare_ncTestRunSets \
+        tests/ncTestRuns/results/testRuns-before \
+        tests/ncTestRuns/results/testRuns \
+        "true" "4"
+```
+
+Note: each set of all ncTestRuns requires several gigabytes of disk space.
+
+
+__5) Compare output of any two simulation runs, e.g., in a script__
+
+```{.sh}
+    Rscript tools/rscripts/Rscript__SW2_checkOutputEquality.R \
+        --mode=nc --path1=<path/to/reference/Output> --path2=<path/to/Output> \
+        --jobs=4
+    echo $?
+```
+
+The script lists files that differ; the exit status is
+0 if all values are identical, 2 if they are equal within tolerance, and
+1 if they differ (or if the comparison failed).
+
+
+__6) Run checks with a specific compiler__
+
+```{.sh}
+    tools/check_functionality.sh has_working_sanitizer clang-mp-23 && echo "ok"
+    tools/check_functionality.sh check_SOILWAT2 "CC=clang-mp-23" "CXX=clang++-mp-23" "nc" "" "tests/example/Output_before" "false"
+
+    # mpi-based SOILWAT2 if mpicc/mpicxx are provided by Open MPI
+    OMPI_CC=clang-mp-23 OMPI_CXX=clang++-mp-23 tools/check_functionality.sh check_SOILWAT2 "CC=mpicc" "CXX=mpicxx" "mpi" "1" "tests/example/Output_before" "false"
+```
+
+The first command tests if programs with sanitizers work with that compiler,
+see [sanitizers](#leaks_tests).
 
 
 The next sections provide additional details.
@@ -416,21 +588,28 @@ Depending on the purpose of the development branch
 the new output should be exactly the same as reference output or
 differ in specific ways in specific variables.
 
-The following steps provide a starting point for such comparisons:
+The following steps provide a starting point for such comparisons
+(see also [example use cases](#output_use_cases)):
 
 ```{.sh}
-    # Simulate on reference branch and copy output to "Output_ref"
+    # Simulate on reference branch and copy output to "Output_ref-txt"
     git checkout master
+    make clean clean_example
     make bin_run
-    cp -r tests/example/Output tests/example/Output_ref
+    cp -r tests/example/Output tests/example/Output_ref-txt
 
     # Switch to development branch <branch_xxx> and run the same simulation
     git checkout <branch_xxx>
+    make clean clean_example
     make bin_run
 
     # Compare the two sets of outputs
-    #   * Lists all output files and determine if they are exactly they same
-    diff tests/example/Output/ tests/example/Output_ref/ -qs
+    #   * Determine if values are the same (exactly or within tolerance)
+    tools/check_functionality.sh compare_output_against_reference "txt" "tests/example/Output_ref-txt" "false"
+
+    #   * List all output files and determine if they are exactly the same
+    #     (netCDFs always differ because they contain their creation date)
+    diff -qs tests/example/Output/ tests/example/Output_ref-txt/
 ```
 
 <br>
@@ -477,7 +656,7 @@ released if they pass all checks on the continuous integration servers
 (see `.github/workflows/`).
 
 Please run the "severe", "sanitizer", and "leak" targets locally
-(see also `tools/check_SOILWAT2.sh`)
+(see also `check_SOILWAT2` of `tools/check_functionality.sh`)
 ```{.sh}
       make clean_build bin_debug_severe
       make clean_test test_severe
@@ -506,6 +685,37 @@ The address sanitizer may not work correctly and/or fail when used with the
 (see [Sanitizer issue #1026](https://github.com/google/sanitizers/issues/1026)).
 A separate installation of `clang` may be required,
 e.g., via `homebrew` or `macports`.
+
+Programs with the address sanitizer may also hang before they start if the
+sanitizer runtime library of the compiler does not support the version of the
+operating system. This is a known problem on recent versions of macOS
+(since about v26.4) with `clang` older than v22.1.3
+(see [LLVM issue #200447](https://github.com/llvm/llvm-project/issues/200447);
+version numbers of `Apple-clang` differ);
+we also observed it with `gcc` v15 from `macports`.
+This affects the "severe" targets, too, because they use sanitizers.
+Check if sanitizers work with a compiler, e.g., for `gcc`, by
+```{.sh}
+      tools/check_functionality.sh has_working_sanitizer gcc && echo "ok"
+```
+This check incorrectly reports that sanitizers do not work if
+  * the compiler is specified with arguments or a wrapper,
+    e.g., `"gcc -m64"` or `"ccache gcc"`
+    (use a single command, e.g., `gcc`), or
+  * the temporary directory does not allow execution of programs, e.g.,
+    on some HPC systems (set the environment variable `TMPDIR` to an existing
+    directory that does, e.g., `TMPDIR="${HOME}/tmp"`).
+
+The output checks consider this automatically:
+`check_SOILWAT2` runs "severe" targets without sanitizers and
+skips the sanitizer targets if sanitizers do not work with the compiler;
+`tools/allOutputChecks.sh` uses (also for `mpicc`) an installed version of
+`clang` with working sanitizers, if there is any.
+To run a "severe" target without sanitizers, e.g.,
+```{.sh}
+      make clean_test
+      SW2_SANITIZER=sanitizer-no make CC=gcc CXX=g++ test_severe
+```
 
 
 If `clang` is installed in a non-default location and

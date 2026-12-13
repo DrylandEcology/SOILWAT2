@@ -51,7 +51,10 @@ on your side.
       - `POSIX API` (needs to be activated on `cygwin`, see `makefile`)
       - [gcc][] version 13 or newer and [clang/llvm][] version 15 or newer
         that support compilation flags used by testing and debugging scripts
-        (see `tools/compile_flags.sh`)
+        (see `tools/compile_flags.sh`);
+        recent versions of macOS may require a newer version, see section
+        "Sanitizers & leaks" of the
+        [contribution guidelines](doc/additional_pages/code_contribution_guidelines.md)
     - GNU-compliant [make](https://www.gnu.org/software/make/)
     - [git][] to download the code from the `github` repository
   - additionally, on Windows OS:
@@ -152,6 +155,19 @@ on your side.
 ```{.sh}
     make CPPFLAGS="-DSW_WEEKDAYS=\'P\'"
 ```
+
+  * Use several processors to compile faster, e.g.,
+```{.sh}
+    make -j 4 CPPFLAGS=-DSWNC
+```
+
+  * Remove previously compiled files before compiling with a different compiler
+    or with different options, e.g., to switch from text-mode to nc-mode
+    (otherwise, `make` does not update the existing executable)
+```{.sh}
+    make clean
+    make CPPFLAGS=-DSWNC
+```
 <br>
 
 
@@ -183,7 +199,7 @@ on your side.
 
 
 ### Example simulation
-  * The source code contains a complete example simulation simulation in
+  * The source code contains a complete example simulation in
     `tests/example/`
 
   * The inputs comprise the configuration file `files.in` and
@@ -209,8 +225,11 @@ on your side.
     or, equivalently,
 ```{.sh}
     make CPPFLAGS=-DSWNC
-    bin/SOILWAT2 -d ./tests/example -f files.in
+    bin/SOILWAT2 -d ./tests/example -f files.in -r
 ```
+    Option `-r` uses the automatically created template as domain netCDF;
+    without it, the first run stops after creating the template.
+
     See the section "nc-based SOILWAT2" in `makefile` for an overview on how to
     provide the compilation with specific headers and libraries of
     the dependencies including netcdf-c and udunits2.
@@ -222,11 +241,21 @@ on your side.
     or, equivalently,
 ```{.sh}
     make CPPFLAGS=-DSWMPI CC=mpicc
-    mpirun -n 2 bin/SOILWAT2 -d ./tests/example -f files.in
+    mpirun -n 1 bin/SOILWAT2 -d ./tests/example -f files.in -r
 ```
+    The example simulation has only one site and can use only one process;
+    simulations with more sites or grid cells can use more processes.
+
     See the section "mpi-based SOILWAT2" in `makefile` for an overview on how to
     provide the compilation with specific headers and libraries of
     the dependencies including netcdf-c and udunits2.
+
+  * Remove output, logfiles, and automatically created netCDFs before repeating
+    the example simulation
+    (otherwise, nc-mode and mpi-mode stop because all sites are completed), e.g.,
+```{.sh}
+    make clean_example
+```
 
   * Warning and error messages, if any, are written to a
     logfile `logs/logfile.log`
@@ -257,7 +286,11 @@ on your side.
         * In text-mode, the output files are in `.csv` format
         * In nc-mode and mpi-mode, the output files are in `.nc` format
   * Outputs are explained in detail
-    [here](doc/additional_pages/SOILWAT2_Inputs.md).
+    [here](doc/additional_pages/SOILWAT2_Outputs.md).
+
+  * Checks of the code and comparisons of output between simulation runs are
+    described in the
+    [contribution guidelines](doc/additional_pages/code_contribution_guidelines.md).
 
 <br>
 

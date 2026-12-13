@@ -525,6 +525,7 @@ deps := $(objects_lib:.o=.d) $(objects_bin:.o=.d) $(objects_lib_pcg:.o=.d) \
 
 
 #--- Convenience targets for testing
+# `+` lets scripts that call `make` use the parallel jobs of `make -j`
 .PHONY : bin_run
 bin_run : all
 		./tools/run_bin.sh --ntasks=$(SW_NTASKS)
@@ -535,11 +536,11 @@ test_run : test
 
 .PHONY : test_severe
 test_severe :
-		./tools/run_test_severe.sh
+		+./tools/run_test_severe.sh
 
 .PHONY : test_sanitizer
 test_sanitizer :
-		./tools/run_test_sanitizer.sh
+		+./tools/run_test_sanitizer.sh
 
 .PHONY : test_leaks
 test_leaks : test
@@ -555,15 +556,15 @@ test_rep3rnd : test
 
 .PHONY : bin_debug
 bin_debug :
-		./tools/run_debug.sh --ntasks=$(SW_NTASKS)
+		+./tools/run_debug.sh --ntasks=$(SW_NTASKS)
 
 .PHONY : bin_debug_severe
 bin_debug_severe :
-		./tools/run_debug_severe.sh --ntasks=$(SW_NTASKS)
+		+./tools/run_debug_severe.sh --ntasks=$(SW_NTASKS)
 
 .PHONY : bin_sanitizer
 bin_sanitizer :
-		./tools/run_bin_sanitizer.sh --ntasks=$(SW_NTASKS)
+		+./tools/run_bin_sanitizer.sh --ntasks=$(SW_NTASKS)
 
 .PHONY : bin_leaks
 bin_leaks : all
