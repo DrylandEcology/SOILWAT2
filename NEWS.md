@@ -2,54 +2,53 @@
 
 # SOILWAT2 v8.5.0-devel
 * This version produces similar but not identical simulation output
-  as previously because of the following changes:
-  * Litter interception is now correct also for more than one vegetation type
-    with litter
+  as previously because of the following changes (see below for details):
+  * Litter interception with more than one vegetation type
+  * Solar radiation on tilted surfaces at high latitudes or with a low sun
+    (#540)
+  * Vapor pressure and potential evapotranspiration with relative or specific
+    humidity inputs (#541)
+  * Potential evapotranspiration on days without evaporative demand
+  * Longwave radiation with both daily shortwave radiation and
+    mean monthly cloud cover inputs
+  * Transpiration and hydraulic redistribution for some combinations of
+    rooting profiles, soil layers, and transpiration regions
+  * Evaporation from saturated soils and from soils shallower than 15 cm
+  * Saturated and minimum soil water content for some soil inputs
+  * Snowmelt in the southern hemisphere
   * Derived metrics `"ddd5C30bar000to100cm"` and `"wdd5C15bar000to100cm"`
-    no longer require the absence of a snowpack (#538)
-  * Solar radiation is estimated correctly on tilted surfaces also at
-    high latitudes and with a low sun (#540)
-  * Estimation of potential evaporation is improved for
-    relative or specific humidity inputs (#541)
-  * Potential evapotranspiration is now zero when Penman's estimate is negative
+    (#538)
 
 * The simulation approach is now space-before-time instead of time-before-space
   (#485; @N1ckP3rsl3y).
 
-* An interrupted simulation can now be restarted from a cache-state netCDF.
-  The cached state contains intermediate values that are written to disk when
-  SOILWAT2 is interrupted or a restart is requested (#502; @N1ckP3rsl3y).
-  An interrupt (`SIGINT`, `SIGTERM`, or `SIGUSR1`) takes effect after the
-  current day has been simulated, i.e., stopping may take as long as reading
-  one year of weather inputs and simulating one day, before output and cache
-  are written. With Open MPI, send `SIGUSR1` to `mpirun`, which forwards it
-  to all processes; `mpirun` kills the processes on `SIGINT` or `SIGTERM`.
-  An interrupt during setup takes effect between the setup steps that create
-  files (e.g., between two output files), so that no incomplete file remains.
-  netCDF files are created (and the cache file is rewritten) under a temporary
-  name and receive their final name only when complete, so that a kill
-  (e.g., `SIGKILL`), a crash, or a full disk does not leave an incomplete file.
-  A run that stops on an interrupt before the end of the simulation reports
-  this and ends with exit status 3 (complete run: 0; error: 1).
+* An interrupted simulation can now be restarted from a cache-state netCDF
+  (#502; @N1ckP3rsl3y, @dschlaep). An interrupt (`SIGINT`, `SIGTERM`, or
+  `SIGUSR1`) takes effect after the current day or setup step; an interrupted
+  run ends with exit status 3. See `"SOILWAT2_Restarts.md"`, e.g., for how to
+  interrupt mpi-based runs.
 
 * A completed simulation can now be restarted with an extended simulation
-  end date. An extension requires that output files have been created such that,
-  if strided, they cover the full output stride (and not trimmed to the
-  simulated time period as by default), or that, if unstrided, the time
-  dimension is unlimited (and not fixed as by default) (#504; @N1ckP3rsl3y).
+  end date if its output files cover the full output stride or have an
+  unlimited time dimension (see new inputs of `"desc_nc.in"`)
+  (#504; @N1ckP3rsl3y).
+
+* A simulation can now start on any day of the first year
+  (and end on any day of the last year, as before); outputs contain only
+  complete weeks, months, seasons, and years. Missing weather before
+  `"StartDoy"` that is needed by spinup or annual climate predictors is filled
+  from a complete year (with a warning) (@dschlaep).
 
 * New command-line option `-s <number>` simulates the next `<number>` days of
   all simulation units and exits; it replaces the previous option `-s`
   that selected one specific simulation unit (@N1ckP3rsl3y).
 
-* netCDF output variables can now be packed, i.e., stored with
-  reduced precision as `"integer"` (32-bit) or `"short"` (16-bit) types
-  instead of as `"double"`; packing is determined by user-provided
-  `"scale_factor"` and `"add_offset"` (#527; @N1ckP3rsl3y, @dschlaep).
+* netCDF output variables can now be packed, i.e., stored with reduced
+  precision as `"integer"` (32-bit) or `"short"` (16-bit) types
+  (#527; @N1ckP3rsl3y, @dschlaep).
 
 * Output time periods can now be selected individually for each netCDF output
-  variable; the program reports an error if a netCDF output variable requests
-  a time period that is turned off by `"outsetup.in"` (#530; @N1ckP3rsl3y).
+  variable (#530; @N1ckP3rsl3y).
 
 * New time period for seasonal output: March-May, June-August,
   September-November, December-February (#533; @N1ckP3rsl3y, @dschlaep).
@@ -59,122 +58,103 @@
   (#536; @N1ckP3rsl3y, @dschlaep).
 
 * netCDF output files now contain the ACCD-recommended global attribute
-  `"time_coverage_resolution"` (ISO 8601 duration of the output period):
-  `"P1D"` (daily), `"P5D"` (pentad weeks) or `"P7D"` (heptad weeks),
-  `"P1M"` (monthly), `"P3M"` (seasonal), and `"P1Y"` (yearly) (@dschlaep).
-
-* Input and output netCDF files are now opened only while they are needed
-  instead of keeping all of them open for the duration of a simulation which
-  reduces the number of simultaneously open files
-  (addressing #465; @N1ckP3rsl3y).
-
-* Memory used for reading inputs and for writing output is now determined by
-  the memory that a user allocates to a process via the new input file
-  `"system.in"` (@N1ckP3rsl3y).
-
-* The number of failed simulation units that the program tolerates before
-  shutting down early is now a domain-wide threshold expressed as a
-  percentage of active simulation units instead of a count of errors within
-  a single rank; the threshold is now active in all nc-enabled modes
-  (@N1ckP3rsl3y).
-
-* Progress of simulations is now reported to the console as one dot per
-  simulated year; warnings and errors of individual simulation units are
-  reported after the simulation set completed instead of repeatedly during
-  execution; and the final summary log additionally reports the average
-  number of warnings per simulation unit (@N1ckP3rsl3y).
+  `"time_coverage_resolution"`, e.g., `"P1D"` for daily output (@dschlaep).
 
 * New derived metrics: wet days, dry and wet degree-days on days without
   snowpack, and available soil water within the soil depth ranges
   0-20 cm, 20-60 cm, and 60 cm to the bottom of the soil profile
   (#538; @N1ckP3rsl3y, @dschlaep).
 
-* Documentation now describes the replicability of SOILWAT2 simulations
-  (addressing #529; @dschlaep).
-
-* Increased test coverage of SOILWAT2 features and use cases by the
-  `"ncTestRuns"` framework, including packed netCDF output, restarts with
-  expanded simulation end dates, and simulation domains that are stored
-  contiguously or in chunks smaller than the domain (@dschlaep).
+* New option to use mean monthly downward surface shortwave radiation
+  instead of daily inputs (#544; @dschlaep).
 
 * Actual vapor pressure is now the only humidity variable used by the
   simulation (#541; @dschlaep).
 
-* A simulation can now start on any day of the first year
-  (and end on any day of the last year, as before); outputs contain only
-  complete weeks, months, seasons, and years. Spinup continues through the
-  days before `"StartDoy"` of the first year (without output). Missing weather
-  of days before `"StartDoy"` that the simulation needs
-  (spinup, annual climate predictors) is filled with the same calendar dates of
-  a complete year (with a warning) (@dschlaep).
+* netCDF files are now opened only while they are needed, which reduces the
+  number of simultaneously open files (addressing #465; @N1ckP3rsl3y).
 
-* New option to use mean monthly downward surface shortwave radiation
-  instead of daily inputs (#544; @dschlaep).
+* Memory used for reading inputs and for writing output is now determined by
+  the memory that a user allocates to a process via the new input file
+  `"system.in"` (@N1ckP3rsl3y).
+
+* The program now shuts down early if the percentage of failed simulation units
+  reaches a domain-wide threshold (all nc-enabled modes) instead of a
+  count of errors within a single rank (@N1ckP3rsl3y).
+
+* Console output now shows one dot per simulated year, reports warnings and
+  errors of simulation units after the simulation set completed, and includes
+  the average number of warnings per simulation unit (@N1ckP3rsl3y).
+
+* Documentation now describes the replicability of SOILWAT2 simulations
+  (addressing #529; @dschlaep).
+
+* Increased test coverage of SOILWAT2 features and use cases by the
+  `"ncTestRuns"` framework (@dschlaep).
 
 
 ## Bugfixes
+* Fixed about 50 additional, mostly minor bugs based on code reviews by Claude,
+  e.g., crashes on malformed inputs, memory leaks, and misleading messages
+  (@N1ckP3rsl3y, @dschlaep).
 * Removed user-provided constant N_SUID_ASSIGN (#469; @N1ckP3rsl3y).
 * Program can now run on multiple nodes and no longer stalls or degrades
   performance (#470; @N1ckP3rsl3y).
-* The program no longer crashes, but reports an error, if the `TIMESTEP` line
-  of `"outsetup.in"` contains characters other than letters and spaces
-  (@N1ckP3rsl3y).
-* The error message that reports mismatching dimension sizes of nc-output
-  no longer crashes the program (@N1ckP3rsl3y).
-* Litter interception is no longer underestimated if more than one vegetation
-  type has both cover and litter (@dschlaep).
+* Program no longer crashes on an invalid `TIMESTEP` line of `"outsetup.in"` or
+  when reporting mismatching dimension sizes of nc-output (@N1ckP3rsl3y).
 * Program reports an error if any text output file name(s) is missing within
   `"outsetup.in"` (@N1ckP3rsl3y).
-* Inputs for the weather generator (`"mkv_prob.in"` and `"mkv_covar.in"`) are
-  now checked for missing, repeated, extra, and out-of-sequence days or weeks
-  and for a positive variance of maximum temperature (@dschlaep).
-* Solar radiation on tilted surfaces is now correct also at high latitudes
-  and with a low sun: sunlit periods are calculated from the exact sunrise and
-  sunset hour angles on the slope (Allen et al. 2006 remains available with
-  `CPPFLAGS=-Dsun_hourangles_Allen2006`); with observed radiation as input,
-  direct beam radiation on the slope no longer exceeds extraterrestrial
-  radiation; and radiation is no longer NaN during polar night
-  (#540; @dschlaep).
-* Daily humidity inputs no longer overestimate vapor pressure if
-  estimated from specific humidity and now work correctly if only
-  dew point temperature is provided (#541; @dschlaep).
-  Specific humidity inputs now use correct internal units also from nc-inputs.
-* nc-based inputs no longer use stale mean air temperature values
-  (from the previous simulated year) on days with missing
-  maximum or minimum air temperature (@dschlaep).
-* Estimated potential evaporation coefficients are now correct also
-  if a soils is shallower than 15 cm or if the top soil layer is
-  impermeable (@N1ckP3rsl3y, @dschlaep).
-* Potential evapotranspiration no longer has a minimum value of
-  0.01 cm/day; it is zero if Penman's estimate is negative. Previously,
-  the minimum value produced sublimation and evaporation on days with little
-  or no evaporative demand (@dschlaep).
-* A partial last simulation year (`"EndDoy"` before December 31) no longer
-  corrupts annual climate predictors where they are used, i.e., vegetation
-  estimated from long-term climate and, in a single-year simulation, dynamic
-  vegetation and the soil temperature boundary from annual air temperature.
-  The predictors are now based on a full calendar year; missing weather after
-  the last day is an error (@dschlaep).
-* Imputation by `"LOCF"` no longer produces a mean air temperature of about
-  500 C if the preceding day lacks maximum or minimum air temperature (e.g.,
-  on the first day of weather inputs); such a day remains missing and stops
-  the simulation with an error when it is simulated or needed by annual
-  climate predictors after `"EndDoy"` (days before `"StartDoy"` may be
-  filled instead, see above) (@dschlaep).
-* Vegetation estimated from long-term climate (`"veg_method"` 1) now stops
-  with an error if weather of a day is missing after imputation (e.g., with
-  historical weather only); previously, missing values (999) entered the
-  climate normals (@dschlaep).
+* The text-based mode now stops at the first simulation error (@N1ckP3rsl3y).
+* Single-year simulations are no longer rejected because of the spinup scope
+  (@N1ckP3rsl3y).
+* Masked sites and grid cells are now identified correctly for every storage
+  layout (contiguous or chunked) of the simulation domain
+  (@N1ckP3rsl3y, @dschlaep).
 * Spatial index files now match each site or grid cell of the simulation
-  domain with the correct input site or grid cell; they also need now much less
+  domain with the correct input site or grid cell; they also now need much less
   memory and time (#545; @dschlaep).
+* Litter interception is no longer underestimated if more than one vegetation
+  type has both cover and litter (@dschlaep).
+* Solar radiation on tilted surfaces is now correct also at high latitudes
+  and with a low sun, and it is no longer NaN during polar night; hour angles by
+  Allen et al. 2006 remain available with
+  `CPPFLAGS=-Dsun_hourangles_Allen2006` (#540; @dschlaep).
+* Daily shortwave radiation inputs now override mean monthly cloud cover also
+  for the calculation of net longwave radiation (@dschlaep).
+* Vapor pressure is no longer overestimated from specific humidity and is now
+  also correct if only dew point temperature is provided; specific humidity from
+  nc-inputs is no longer 10 times too small (#541; @dschlaep).
+* Potential evapotranspiration no longer has a minimum value of 0.01 cm/day,
+  which produced sublimation and evaporation on days with little or no
+  evaporative demand (@dschlaep).
+* Transpiration now accounts for roots below rootless soil layers and for
+  transpiration regions after a region without its own soil layer; hydraulic
+  redistribution no longer occurs if all roots are in one soil layer
+  (@N1ckP3rsl3y).
+* Evaporation is no longer zero from saturated soils (SWRCs of van Genuchten and
+  FXW) (@N1ckP3rsl3y).
+* Estimated potential evaporation coefficients are now correct also
+  if a soil is shallower than 15 cm or if the top soil layer is
+  impermeable (@N1ckP3rsl3y, @dschlaep).
+* Saturated soil water content is no longer underestimated for soils with
+  organic matter (PTF `"Cosby1984AndOthers"`), and a minimum soil water content
+  that is provided as volumetric water content is no longer divided by
+  soil layer width (@N1ckP3rsl3y).
+* Seasonality of snowmelt is now correct in the southern hemisphere
+  (@N1ckP3rsl3y).
+* A partial last simulation year (`"EndDoy"` before December 31) no longer
+  corrupts annual climate predictors; missing weather after `"EndDoy"` that the
+  predictors need is now an error (@dschlaep).
+* Imputation by `"LOCF"` no longer produces a mean air temperature of about
+  500 C if the preceding day lacks maximum or minimum air temperature
+  (@dschlaep).
+* Vegetation estimated from long-term climate (`"veg_method"` 1) now stops
+  with an error if weather is missing after imputation instead of including
+  missing values (999) in the climate normals (@dschlaep).
 * Time values of strided nc-output files are now correct also if the file of an
-  earlier stride exists already, e.g., if an interrupted setup is resumed.
-  Previously, such files started at the time of an earlier stride. The program
-  now reports an error if the time axis of an existing nc-output file starts at
-  an unexpected time (@dschlaep).
+  earlier stride exists already (@dschlaep).
 * Output values are no longer written under wrong dates if existing
-  nc-output file do not cover the requested time period (@dschlaep).
+  nc-output files do not cover the requested time period (@dschlaep).
 * Changing `"EndYear"` before a simulation is complete now produces an error
   if output would be split over files with different names (@dschlaep).
 
@@ -184,13 +164,19 @@
   allocated to a process in nc-enabled modes.
 * New entries in `"files.in"` for the new input file `"system.in"` and
   for the cache-state file.
+* Output directory and text output file names in `"outsetup.in"` are now
+  identified by keys (e.g., `"outputDir"`, `"dailyOut"`, `"dailySlyrOut"`)
+  instead of by their position; previous versions of the file must be updated.
 * New option for time step in `"outsetup.in"`: `"sn"` for seasonal output.
-* Input `"MaxSimErrors"` of `"domain.in"`, i.e., the maximum number of
-  simulation errors within one rank, is replaced by `"MaxPercSimErrors"`,
+* Input `"MaxSimErrors"` of `"domain.in"` is replaced by `"MaxPercSimErrors"`,
   i.e., the maximum percentage of failed simulation units among the active
-  simulation units of the domain.
+  simulation units of the domain (default is 50).
+* `"SpinupScope"` of `"domain.in"` now counts complete simulation years;
+  it is an error if spinup is requested and the scope exceeds their number.
 * The nc-input variable `"progress"` is renamed to `"progress_status"`
   (in `"SW2_netCDF_input_variables.tsv"`).
+* New column `"ncStrideEnd"` via `"SW2_netCDF_input_variables.tsv"` with the
+  last year of a strided weather data set (`NA` if unknown).
 * New columns `"Output type"`, `"Scale factor"`, and `"Add offset"` via
   `"SW2_netCDF_output_variables.tsv"` to request packed values of a
   netCDF output variable.
@@ -198,35 +184,38 @@
   `"SW2_netCDF_output_variables.tsv"` to select the output time periods of
   each netCDF output variable; the selection must be a subset of the
   time steps requested by `"outsetup.in"`.
-* New flag in `"weathsetup.in"` for mean monthly shortwave radiation.
-* New row in `"climate.in"` with mean monthly downward surface
-  shortwave radiation; values are used and validated only if mean monthly
-  shortwave radiation is turned on (via `"weathsetup.in"`).
-* New nc-input variable `"shortWaveRad"` of the input group `"inClimate"`
-  (in `"SW2_netCDF_input_variables.tsv"`).
+* Column `"netCDF cell_method"` of `"SW2_netCDF_output_variables.tsv"` is
+  renamed to `"netCDF cell_methods"`.
 * New inputs `"trimOutputToSimulationTime"` and
   `"enableExpandedSimulationTime"` via `"desc_nc.in"` to trim output files
   to the simulated time period or to enable an expandable simulation
   end date.
+* New inputs for mean monthly downward surface shortwave radiation: a flag in
+  `"weathsetup.in"`, a row in `"climate.in"`, and the nc-input variable
+  `"shortWaveRad"` of the input group `"inClimate"`
+  (in `"SW2_netCDF_input_variables.tsv"`).
 * New input `"isRelHumidInputOverIce"` via `"weathsetup.in"` describes
   the convention of daily relative humidity inputs: relative to saturation over
   liquid water at all temperatures (default) or over ice at or below 0 C.
 * If more than one daily humidity input is provided, then vapor pressure is
   determined, in order of precedence, from vapor pressure, dew point,
-  specific humidity, max/min relative humidity, and relative humidity;
-  each is used on days when it is not missing (see `"SOILWAT2_Inputs.md"`).
+  specific humidity, max/min relative humidity, and relative humidity
+  (see `"SOILWAT2_Inputs.md"`).
 * Humidity scaling parameters in `"weathsetup.in"` are now applied to
-  actual vapor pressure, scaling of maximum/minimum air temperature now
-  affects actual vapor pressure and vapor pressure scaling is applied
-  to the temperature-adjusted vapor pressure (see `"SOILWAT2_Inputs.md"`).
-* `"SpinupScope"` of `"domain.in"` now counts complete simulation years.
-  It is an error if spinup is requested and the scope exceeds the number of
-  complete years (e.g., single-year simulation with `"StartDoy"` > 1).
-* New column `"ncStrideEnd"` via `"SW2_netCDF_input_variables.tsv"` with the
-  last year of a strided weather data set (`NA` if unknown).
+  actual vapor pressure, which is now also affected by scaling of
+  air temperature (see `"SOILWAT2_Inputs.md"`).
 * `"veg_method"` 1 of `"veg.in"` (vegetation estimated from long-term climate)
   is currently an error in nc-enabled modes, and any `"veg_method"` other
   than 0 is an error with STEPWAT2.
+* Turning off deep drainage (`"deepdrain"` 0 of `"siteparam.in"`) is now an
+  error; previously, drainage continued but was not reported.
+* More inputs are now checked and produce an error if invalid: latitude, slope,
+  aspect, and elevation; minimum larger than maximum relative humidity;
+  order of minimum, wilting point, field capacity, and saturated
+  soil water content; positive `"maxCondroot"`; vegetation establishment
+  without soil layers; days or weeks and variance of weather generator inputs
+  (`"mkv_prob.in"`, `"mkv_covar.in"`).
+
 
 ## Changes to outputs
 * nc-output file names for unstrided expandable output (for which the time
@@ -241,14 +230,13 @@
   `"ddd5C0SWE30bar000to100cm"`, `"wdd5C0SWE15bar000to100cm"`, and
   `"wet15bar000to100cm"`; new in output group `"DERIVEDAVG"`:
   `"swa30bar000to020cm"`, `"swa30bar020to060cm"`, and `"swa30bar060toMAXcm"`.
-* Weeks, months, seasons, and years that start before `"StartDoy"` of the
-  first year are not output; daily output starts on `"StartDoy"`.
-  The time axis of nc-output files starts on January 1 also if `"StartDoy"` > 1
-  (time steps before the first output contain fill values).
-* Rows of array-based output (e.g., rSOILWAT2) are now aligned to the calendar:
-  one row for every day, week, month, season (except December-February of
-  the last year), and year of the simulated calendar years, also if
-  `"StartDoy"` > 1 or `"EndDoy"` < 365.
+* Output starts with the first complete week, month, season, or year
+  (daily output: on `"StartDoy"`). The time axis of nc-output files starts on
+  January 1 also if `"StartDoy"` > 1 (with fill values before the first output).
+* Rows of array-based output (e.g., rSOILWAT2) are now aligned to the calendar,
+  i.e., one row for every time step of the simulated calendar years
+  (except December-February of the last year), also if `"StartDoy"` > 1 or
+  `"EndDoy"` < 365.
 
 
 # SOILWAT2 v8.4.0
