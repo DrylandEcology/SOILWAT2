@@ -119,6 +119,7 @@ TEST(AtmDemSimTest, SolarPosSW_HourAnglesSymmetries) {
     //      symmetric in aspect reflected around South aspect
     //  - Expectation 3: Tilted sunset(s)/sunrises(s):
     //      symmetric in aspect reflected around South aspect
+    //      (aspect 0: up to a shift by 2 pi if sunshine spans midnight)
     //  - Expectation 4: Daylength:
     //      approximately symmetric in day of year reflected around
     //      June solstice, 172 ± ddoy;
@@ -161,6 +162,7 @@ TEST(AtmDemSimTest, SolarPosSW_HourAnglesSymmetries) {
     double int_cos_theta[2];
     double int_sin_beta[2];
     double daylength[4][14];
+    double shift;
     std::ostringstream msg;
     std::ostringstream msg2;
 
@@ -292,6 +294,19 @@ TEST(AtmDemSimTest, SolarPosSW_HourAnglesSymmetries) {
                     //------ Expectation 3: Tilted sunrise/sunset:
                     // negatively symmetric in aspect reflected around South
                     // aspect
+
+                    // Aspects 0 and -0 are identical, but the sign of zero
+                    // determines whether a period of sunshine centered on
+                    // midnight is centered on -pi or pi, i.e., hour angles may
+                    // be shifted by 2 pi. The sign may be lost, e.g., gcc with
+                    // optimization on macOS calculates `sin(-0.)` as 0.
+                    shift = 0.;
+                    if (iasp == 0 && o[0][itime][5] > swPI &&
+                        o[1][itime][5] > swPI) {
+                        // both periods are centered on pi
+                        shift = swPI2;
+                    }
+
                     for (k2 = 0; k2 < 4; k2++) {
                         // k2 = 0: `o[.][2]` (first sunrise) vs `o[.][5]` (final
                         // sunset) k2 = 1: `o[.][3]` (first sunset) vs `o[.][4]`
@@ -313,7 +328,9 @@ TEST(AtmDemSimTest, SolarPosSW_HourAnglesSymmetries) {
                         } else {
                             // no values missing
                             EXPECT_NEAR(
-                                o[0][itime][2 + k2], -o[1][itime][5 - k2], tol9
+                                o[0][itime][2 + k2],
+                                shift - o[1][itime][5 - k2],
+                                tol9
                             ) << "symmetry (reflected aspect) of tilted "
                                  "sunrise/sunset for "
                               << msg.str() << " k2 = " << k2
