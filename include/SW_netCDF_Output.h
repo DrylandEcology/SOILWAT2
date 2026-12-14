@@ -37,6 +37,17 @@ void SW_NCOUT_handle_packed_arrs(
 
 TimeInt SW_NCOUT_calc_weeks(TimeInt rangeStart, TimeInt rangeEnd);
 
+void SW_NCOUT_check_chunks(
+    const char *fileName,
+    const size_t fileChunks[],
+    const size_t runSizes[],
+    Bool checkSpace,
+    Bool report,
+    Bool *timeMismatch,
+    Bool *spaceMismatch,
+    LOG_INFO *LogInfo
+);
+
 void SW_NCOUT_set_block_size(
     SW_NETCDF_OUT *netCDFOutput,
     int key,

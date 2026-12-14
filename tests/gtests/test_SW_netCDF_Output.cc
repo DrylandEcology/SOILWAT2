@@ -747,6 +747,86 @@ TEST(NCOutTest, NCOutWriteBlocksAlignedWithTimeChunks) {
 }
 #endif // !SWMPI
 
+// Test that chunks of existing files that may slow down output are reported
+// once
+TEST(NCOutTest, NCOutCheckChunks) {
+    const char *fileName = "Output/AET_1980_day.nc";
+    const size_t runSizes[] = {100, 5, 20}; // time, y, x
+
+    struct ChunkCase {
+        size_t chunks[3]; // file: time, y, x
+        Bool checkSpace;
+        Bool timeMismatch;  // expected
+        Bool spaceMismatch; // expected
+    };
+
+    const ChunkCase cases[] = {
+        {{100, 5, 20}, swTRUE, swFALSE, swFALSE},
+        {{50, 5, 20}, swTRUE, swFALSE, swFALSE}, // buffer holds two chunks
+        {{101, 5, 20}, swTRUE, swTRUE, swFALSE},
+        {{100, 4, 20}, swTRUE, swFALSE, swTRUE},
+        {{100, 5, 21}, swTRUE, swFALSE, swTRUE},
+        {{100, 4, 21}, swFALSE, swFALSE, swFALSE}, // one process
+        {{365, 4, 21}, swTRUE, swTRUE, swTRUE},
+        {{0, 0, 0}, swTRUE, swFALSE, swFALSE}, // unknown chunks
+    };
+
+    for (const ChunkCase &x : cases) {
+        LOG_INFO LogInfo;
+        Bool timeMismatch = swFALSE;
+        Bool spaceMismatch = swFALSE;
+        const int nWarnings = ((x.timeMismatch != swFALSE) ? 1 : 0) +
+                              ((x.spaceMismatch != swFALSE) ? 1 : 0);
+        int k;
+
+        sw_init_logs(NULL, &LogInfo);
+
+        // Second call: mismatches are not reported again
+        for (k = 0; k < 2; k++) {
+            SW_NCOUT_check_chunks(
+                fileName,
+                x.chunks,
+                runSizes,
+                x.checkSpace,
+                swTRUE, // report
+                &timeMismatch,
+                &spaceMismatch,
+                &LogInfo
+            );
+            EXPECT_EQ(timeMismatch, x.timeMismatch) << "time " << x.chunks[0];
+            EXPECT_EQ(spaceMismatch, x.spaceMismatch) << "y " << x.chunks[1];
+            EXPECT_EQ(LogInfo.numWarnings, nWarnings);
+            EXPECT_EQ(LogInfo.stopRun, swFALSE);
+        }
+
+        if (x.timeMismatch != swFALSE) {
+            EXPECT_THAT(LogInfo.warningMsgs[0], HasSubstr("'AET_1980_day.nc'"));
+            EXPECT_THAT(LogInfo.warningMsgs[0], HasSubstr("new output files."));
+        }
+    }
+
+    // Other processes find mismatches but do not report them
+    LOG_INFO LogInfo;
+    Bool timeMismatch = swFALSE;
+    Bool spaceMismatch = swFALSE;
+    const size_t chunks[] = {365, 4, 21};
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_NCOUT_check_chunks(
+        fileName,
+        chunks,
+        runSizes,
+        swTRUE,
+        swFALSE, // do not report
+        &timeMismatch,
+        &spaceMismatch,
+        &LogInfo
+    );
+    EXPECT_EQ(timeMismatch, swTRUE);
+    EXPECT_EQ(spaceMismatch, swTRUE);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+}
+
 // Test the number of time steps of an output block
 TEST(NCOutTest, NCOutSetBlockSize) {
     const int key = eSW_Temp;

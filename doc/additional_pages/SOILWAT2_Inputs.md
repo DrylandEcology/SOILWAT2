@@ -216,11 +216,14 @@ divides the domain:
   * both modes: the temporal chunk size is derived from the available memory
     (`AvailableMem` in `Input_nc/system.in`) and the size of the domain.
 
-Existing output files are not checked for their chunking.
-Therefore, prepare the output files with the same mode, number of processes,
+Prepare the output files with the same mode, number of processes,
 and `AvailableMem` as the production run; otherwise, the production run
-writes into chunks that do not match its decomposition, which may slow down
-parallel output.
+may write into chunks that do not match. This does not affect output values but
+may slow down the output. A run warns (once, in the log file) if existing
+output files that it continues to write
+  * have temporal chunks with more time steps than the run can write at once, or
+  * have spatial chunks that differ from the subdomains of the processes
+    (mpi mode only).
 
 ### Checks that occur during setup (included in a `-p` run)
 

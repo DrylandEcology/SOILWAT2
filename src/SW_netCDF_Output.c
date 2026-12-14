@@ -1437,24 +1437,30 @@ closeFile:
 }
 
 /**
-@brief Get the length of the time chunks of an existing output file
+@brief Get the size of the time and space chunks of an existing output file
 
-All variables of an output file are created with the same time chunks;
+All variables of an output file are created with the same time and space chunks;
 this uses the first requested variable. "time" is the first dimension of
-output variables.
+output variables and the space dimensions are the last ones.
 
 @param[in] fileID Identifier of the open output netCDF file
 @param[in] OutDom Struct of type SW_OUT_DOM that holds output
     information that do not change throughout simulation runs
 @param[in] key Output key
 @param[in] pd Output period
-
-@return Length of the time chunks; 0 if the file is not chunked or the
-variable is missing (missing variables are an error, see
-check_output_file_vars())
+@param[in] nSpaceDims Number of space dimensions: 1 (sites) or 2 (grid)
+@param[out] fileChunks Size of the chunks (array of length 1 + NC_DIMS): time
+    and sites, or time, latitude/y, and longitude/x; 0 if not used, if the
+    file is not chunked, or if the variable is missing (missing variables are an
+    error, see check_output_file_vars())
 */
-static size_t get_file_time_chunk(
-    int fileID, const SW_OUT_DOM *OutDom, int key, OutPeriod pd
+static void get_file_chunks(
+    int fileID,
+    const SW_OUT_DOM *OutDom,
+    int key,
+    OutPeriod pd,
+    int nSpaceDims,
+    size_t fileChunks[]
 ) {
     size_t chunkSizes[MAX_NUM_DIMS] = {0};
     char **varInfo;
@@ -1462,6 +1468,11 @@ static size_t get_file_time_chunk(
     int nDims = 0;
     int storage = NC_CONTIGUOUS;
     int var;
+    int dim;
+
+    for (dim = 0; dim < 1 + NC_DIMS; dim++) {
+        fileChunks[dim] = 0;
+    }
 
     for (var = 0; var < OutDom->nvar_OUT[key]; var++) {
         if (OutDom->netCDFOutput.reqOutputVars[key][var] &&
@@ -1472,19 +1483,20 @@ static size_t get_file_time_chunk(
             if (nc_inq_varid(fileID, varInfo[VARNAME_INDEX], &varID) ==
                     NC_NOERR &&
                 nc_inq_varndims(fileID, varID, &nDims) == NC_NOERR &&
-                nDims > 0 && nDims <= MAX_NUM_DIMS &&
+                nDims > nSpaceDims && nDims <= MAX_NUM_DIMS &&
                 nc_inq_var_chunking(fileID, varID, &storage, chunkSizes) ==
                     NC_NOERR &&
                 storage == NC_CHUNKED) {
 
-                return chunkSizes[0];
+                fileChunks[0] = chunkSizes[0];
+                for (dim = 0; dim < nSpaceDims; dim++) {
+                    fileChunks[1 + dim] = chunkSizes[nDims - nSpaceDims + dim];
+                }
             }
 
-            return 0;
+            return;
         }
     }
-
-    return 0;
 }
 
 /**
@@ -2419,6 +2431,80 @@ static void check_missing_output_file(
             year,
             fileName
         );
+    }
+}
+
+/**
+@brief Warn if an existing output file has chunks that may slow down the output
+of this run
+
+Chunks are set when a file is created and depend on the available memory, the
+domain, and the number of processes of the run that created the file. Output
+values are not affected, but a run that writes only a part of a chunk at once is
+slower:
+
+    - time: the output buffer is shorter than the chunks of the file
+      (a longer buffer is fine, see SW_NCOUT_set_block_size());
+    - space: chunks differ from the subdomains of the processes.
+
+Each of the two warnings is issued once, i.e., only if the corresponding
+mismatch was not found before.
+
+@param[in] fileName Name of the output file (used in messages)
+@param[in] fileChunks Size of the chunks of the file (array of length
+    1 + NC_DIMS), see get_file_chunks(); 0 if unknown or unused
+@param[in] runSizes Corresponding sizes of this run: number of time steps of
+    the output buffer and chunk sizes in space; 0 if unused
+@param[in] checkSpace Specifies if chunks are compared in space; not useful
+    for a single process because it always writes the entire domain
+@param[in] report Specifies if this process issues the warnings
+@param[in,out] timeMismatch Was a mismatch in time found?
+@param[in,out] spaceMismatch Was a mismatch in space found?
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_NCOUT_check_chunks(
+    const char *fileName,
+    const size_t fileChunks[],
+    const size_t runSizes[],
+    Bool checkSpace,
+    Bool report,
+    Bool *timeMismatch,
+    Bool *spaceMismatch,
+    LOG_INFO *LogInfo
+) {
+    if (!*timeMismatch && fileChunks[0] > runSizes[0]) {
+        *timeMismatch = swTRUE;
+
+        if (report) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Output may be slow: this run writes at most %zu time steps at "
+                "once but chunks of '%s' have %zu. Use the same AvailableMem "
+                "and number of processes as the run that created the output "
+                "files or start with new output files.",
+                runSizes[0],
+                BaseName(fileName),
+                fileChunks[0]
+            );
+        }
+    }
+
+    if (checkSpace && !*spaceMismatch && fileChunks[1] > 0 &&
+        (fileChunks[1] != runSizes[1] || fileChunks[2] != runSizes[2])) {
+        *spaceMismatch = swTRUE;
+
+        if (report) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Output may be slow: processes divide the domain differently "
+                "than the chunks of '%s'. Use the same mode and number of "
+                "processes as the run that created the output files or start "
+                "with new output files.",
+                BaseName(fileName)
+            );
+        }
     }
 }
 
@@ -4075,6 +4161,19 @@ void SW_NCOUT_create_output_files(
     Bool fileExists = swFALSE;
     Bool anyFileExists;
 
+    // Chunks of existing files
+#if defined(SWMPI)
+    const Bool checkSpaceChunks = swTRUE;
+#else
+    const Bool checkSpaceChunks = swFALSE;
+#endif
+    size_t fileChunks[1 + NC_DIMS] = {0};
+    size_t runSizes[1 + NC_DIMS] = {0};
+    Bool timeMismatch = swFALSE;
+    Bool spaceMismatch = swFALSE;
+    TimeInt nextYear;
+    TimeInt nextDoy;
+
     double *newTimeVals[SW_OUTNPERIODS] = {NULL};
     double *newTimeBndsVals[SW_OUTNPERIODS] = {NULL};
     size_t expTimeSize[SW_OUTNPERIODS] = {0};
@@ -4086,6 +4185,18 @@ void SW_NCOUT_create_output_files(
         (strideOutYears == -1) ? numYears : (unsigned int) strideOutYears;
 
     yearFormat = (strideOutYears == 1) ? (char *) "%d" : (char *) "%d-%d";
+
+    runSizes[1] = SW_Domain->spaceChunk[0];
+    runSizes[2] = isSimDomDiscrete ? 0 : SW_Domain->spaceChunk[1];
+
+    // Next simulation day
+    Time_sim_day_to_date(
+        SW_Domain->startyr,
+        SW_Domain->firstSimDoy,
+        SW_Domain->startSimDay,
+        &nextYear,
+        &nextDoy
+    );
 
     Time_init_model(numDaysInMonth);
     Time_new_year(SW_Domain->endyr, numDaysInMonth, cumDaysInMonth);
@@ -4228,10 +4339,31 @@ void SW_NCOUT_create_output_files(
                         );
 
                         // Existing files keep their chunks
+                        get_file_chunks(
+                            fileID,
+                            &SW_Domain->OutDom,
+                            key,
+                            pd,
+                            isSimDomDiscrete ? 1 : 2,
+                            fileChunks
+                        );
                         SW_PathOutputs->outTimeChunks[key][pd][fileNum] =
-                            get_file_time_chunk(
-                                fileID, &SW_Domain->OutDom, key, pd
+                            fileChunks[0];
+
+                        // Files of earlier years are already complete
+                        if (rangeEnd > nextYear) {
+                            runSizes[0] = SW_Domain->OutDom.nrow_OUT[key][pd];
+                            SW_NCOUT_check_chunks(
+                                fileNameBuf,
+                                fileChunks,
+                                runSizes,
+                                checkSpaceChunks,
+                                (Bool) (SW_Domain->rank == ROOT_PROC),
+                                &timeMismatch,
+                                &spaceMismatch,
+                                LogInfo
                             );
+                        }
 
                         if (strideOutYears == -1 && !LogInfo->stopRun) {
                             add_new_temp_to_unlimited(
