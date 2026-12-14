@@ -172,6 +172,8 @@ listInputWeather <- NULL
 listOutputWeather <- NULL
 printReportRow <- NULL
 getSW2WeekLength <- NULL
+readLogExclusionPatterns <- NULL
+readLogMessages <- NULL
 parseTestRuns <- NULL
 limitJobs <- NULL
 initializeNCLibraries <- NULL
@@ -287,10 +289,9 @@ vars_other <- c(
 )
 
 #--- List of excluded warning
-fep <- file.path(dir_dataraw, "logfileExclusionPatterns.txt")
-listExclusionPatterns <- if (file.exists(fep)) {
-  readLines(fep)
-}
+listExclusionPatterns <- readLogExclusionPatterns(
+  file.path(dir_dataraw, "logfileExclusionPatterns.txt")
+)
 
 
 #--- * Specifications of reference runs ------
@@ -450,26 +451,10 @@ checkTestRun <- function(k0) {
   #--- * Check output ------
   dir_testRunOutput <- file.path(dir_testRun, "Output")
 
-  fname_logfiles <- list.files(
-    path = file.path(dir_testRun, "logs"),
-    pattern = "logfile.log",
-    full.names = TRUE
+  logfile <- readLogMessages(
+    dir_testRun,
+    exclusionPatterns = listExclusionPatterns
   )
-  has_logfile <- length(fname_logfiles) > 0L
-
-  logfile <- if (has_logfile) {
-    lapply(fname_logfiles, readLines) |>
-      do.call(c, args = _)
-  }
-
-  if (length(listExclusionPatterns) > 0L) {
-    idsRemove <- lapply(listExclusionPatterns, grep, x = logfile) |>
-      unlist() |>
-      unique()
-    if (length(idsRemove) > 0L) {
-      logfile <- logfile[-idsRemove]
-    }
-  }
 
   resTestRuns[k0, "MessageRun"] <- appendToMessage(
     hasMsg = res[["msg"]],
@@ -498,7 +483,7 @@ checkTestRun <- function(k0) {
         grepl(expectedText, x = logfile, fixed = TRUE)
     )
 
-    if (has_logfile && hasExpectedError) {
+    if (hasExpectedError) {
       resTestRuns[k0, "CheckRun"] <- "ok"
     } else {
       resTestRuns[k0, "CheckRun"] <- "failed"
@@ -514,7 +499,7 @@ checkTestRun <- function(k0) {
     #--- ..** Expected success ------
     res <- if (treatWarningsAsErrors) {
       # Expect: no logfile or logfile without any message
-      is.null(logfile) || length(logfile) == 0L
+      length(logfile) == 0L
     } else {
       # Expect: no logfile or logfile without error message
       !any(grepl("ERROR:", x = logfile, fixed = TRUE))

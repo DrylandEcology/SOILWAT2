@@ -1159,6 +1159,44 @@ invokeSW2 <- function(
   list(res, msg = msg)
 }
 
+#' Read regular expressions of expected log messages
+#'
+#' @param filename File name with one regular expression per line.
+#'
+#' @return A character vector (without empty lines);
+#' of length zero if the file does not exist.
+readLogExclusionPatterns <- function(filename) {
+  res <- if (file.exists(filename)) readLines(filename) else character(0L)
+  res[nzchar(trimws(res))] # an empty pattern would match every message
+}
+
+#' Read messages from the log files of a SOILWAT2 run
+#'
+#' Log files are "logfile.log" and, in mpi mode, "rank_*_logfile.log".
+#'
+#' @param path_run Path to the simulation run, i.e., the parent of "logs".
+#' @param exclusionPatterns Regular expressions (character vector);
+#' lines that match any of them are removed.
+#'
+#' @return A character vector with the remaining lines of all log files;
+#' of length zero if there are none.
+readLogMessages <- function(path_run, exclusionPatterns = NULL) {
+  res <- list.files(
+    path = file.path(path_run, "logs"),
+    pattern = "logfile.log",
+    full.names = TRUE
+  ) |>
+    lapply(readLines) |>
+    unlist() |>
+    as.character()
+
+  for (pattern in exclusionPatterns) {
+    res <- grep(pattern, x = res, value = TRUE, invert = TRUE)
+  }
+
+  res
+}
+
 #' Start the simulation but stop before the simulation end date;
 #' then, restart simulation from cache file until the end date.
 #' @noRd

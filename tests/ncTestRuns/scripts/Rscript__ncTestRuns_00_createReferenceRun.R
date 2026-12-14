@@ -92,6 +92,8 @@ toggleNCInputTSV <- NULL
 setTxtInput <- NULL
 runSW2 <- NULL
 getSW2WeekLength <- NULL
+readLogExclusionPatterns <- NULL
+readLogMessages <- NULL
 createTestWeather <- NULL
 writeTestWeatherTxt <- NULL
 
@@ -106,6 +108,21 @@ res <- lapply(
 # The example inputs of the weather generator ("mkv_covar.in") provide
 # 7-day weeks; SOILWAT2 compiled with other week lengths fails to read them
 wkdays <- getSW2WeekLength(fname_sw2)
+
+
+#------ . ------
+#------ Expected log messages ------
+listExclusionPatterns <- readLogExclusionPatterns(
+  file.path(dir_dataraw, "logfileExclusionPatterns.txt")
+)
+
+# Reference runs use monthly shortwave radiation from "climate.in".
+# Do not add this pattern to "logfileExclusionPatterns.txt": testRuns read
+# these values from netCDF, i.e., the warning identifies a faulty testRun
+patternMonthlyRSDS <- paste0(
+  "Mean monthly shortwave radiation is used, but variable ",
+  "'shortWaveRad' of input group 'inClimate' is not read from netCDF"
+)
 
 
 #------ . ------
@@ -376,11 +393,17 @@ for (k0 in seq_along(dir_refRuns)) {
     renameDomainTemplate = TRUE
   )
 
-  fname_logfile <- file.path(dir_refRuns[[k0]], "logs", "rank_0_logfile.log")
-  has_logfile <- file.exists(fname_logfile)
+  logMessages <- readLogMessages(
+    dir_refRuns[[k0]],
+    exclusionPatterns = c(
+      listExclusionPatterns,
+      if (grepl("monthlyRSDS", basename(dir_refRuns[[k0]]), fixed = TRUE)) {
+        patternMonthlyRSDS
+      }
+    )
+  )
 
-  logfile <- if (has_logfile) readLines(fname_logfile)
-  has_logContent <- nzchar(paste(logfile, collapse = " "))
+  isError <- grepl("ERROR:", x = logMessages, fixed = TRUE)
 
   # Until we provide weather generator inputs for 5-day weeks,
   # expect the weather generator-based testRuns to fail
@@ -388,18 +411,8 @@ for (k0 in seq_along(dir_refRuns)) {
     grepl("wGen", basename(dir_refRuns[[k0]]), fixed = TRUE)
 
   if (expectFailure) {
-    # Errors during setup are reported in "logs/logfile.log"
-    allLogfiles <- list.files(
-      path = file.path(dir_refRuns[[k0]], "logs"),
-      pattern = "logfile.log",
-      full.names = TRUE
-    ) |>
-      lapply(readLines) |>
-      unlist()
-
     hasExpectedError <- any(
-      grepl("ERROR:", x = allLogfiles, fixed = TRUE) &
-        grepl("mkv_covar.in", x = allLogfiles, fixed = TRUE)
+      isError & grepl("mkv_covar.in", x = logMessages, fixed = TRUE)
     )
 
     if (!hasExpectedError) {
@@ -423,14 +436,24 @@ for (k0 in seq_along(dir_refRuns)) {
       "days.",
       fill = TRUE
     )
-  } else if (!is.null(res[["msg"]]) || has_logContent) {
+  } else if (!is.null(res[["msg"]]) || any(isError)) {
     cat(
       "Reference run",
       shQuote(basename(dir_refRuns[[k0]])),
       "failed.",
       fill = TRUE
     )
+    writeLines(c(res[["msg"]], logMessages))
     quit(status = 1L)
+  } else if (length(logMessages) > 0L) {
+    # Unexpected warnings are reported but are not failures
+    cat(
+      "Reference run",
+      shQuote(basename(dir_refRuns[[k0]])),
+      "succeeded with messages:",
+      fill = TRUE
+    )
+    writeLines(logMessages)
   }
 }
 
