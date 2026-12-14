@@ -1197,6 +1197,30 @@ readLogMessages <- function(path_run, exclusionPatterns = NULL) {
   res
 }
 
+#' Check if a reference run is complete
+#'
+#' @param path_run Path to the reference run.
+#' @param expectFailure A logical value. Is SOILWAT2 expected to fail?
+#'
+#' @return A logical value: `TRUE` if the run produced output netCDFs and did
+#' not log any error or, if `expectFailure`, if the run logged an error.
+isReferenceComplete <- function(path_run, expectFailure = FALSE) {
+  hasError <- any(
+    grepl("ERROR:", x = readLogMessages(path_run), fixed = TRUE)
+  )
+
+  if (expectFailure) {
+    return(hasError)
+  }
+
+  fnames <- list.files(
+    path = file.path(path_run, "Output"),
+    pattern = "\\.nc$"
+  )
+
+  length(fnames) > 0L && !hasError
+}
+
 #' Start the simulation but stop before the simulation end date;
 #' then, restart simulation from cache file until the end date.
 #' @noRd

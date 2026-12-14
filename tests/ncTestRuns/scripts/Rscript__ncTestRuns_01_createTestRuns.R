@@ -683,6 +683,8 @@ for (k0 in seq_len(nrow(listTestRuns))) {
 
   #--- ..** Copy SOILWAT2/tests/example ------
   # Exclude all netCDF files
+  # Replace an existing testRun template (domain templates are re-used)
+  unlink(dir_testRun, recursive = TRUE)
   stopifnot(copySW2Example(from = dir_swex, to = dir_testRun))
 
   dir_testrun_swinnc <- file.path(dir_testRun, "Input_nc")

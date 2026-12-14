@@ -30,8 +30,10 @@ Options:
     -ref, --reference <path/to/referenceRuns>
     --reference=<path/to/referenceRuns>
                         Path to folder with the reference run(s). If the default
-                        is selected as reference and output is missing, then
-                        SOILWAT2 will be run to create the reference outputs.
+                        is selected as reference, then SOILWAT2 will be run
+                        to create missing or incomplete reference runs;
+                        existing reference runs are kept
+                        (use 'cleanReference' to re-create all of them).
                         Default is 'tests/ncTestRuns/results/referenceRuns' with
                         one folder per reference run (e.g., 'example/Output/'
                         and 'example-wGen/Output/')
@@ -343,22 +345,32 @@ if ! hasSW2 "${sw2}" "${withMode}"; then
 fi
 
 
-if [ ! -d "${dirReferences}" ] && [ "${dirReferences}" = "${dirRefDefaults}" ]; then
-    echo $'\n'"Run SOILWAT2 to create default reference output ..."
-    make clean_example
-
-    Rscript \
-        "${dir_ncTestRuns}"/scripts/Rscript__ncTestRuns_00_createReferenceRun.R \
-        --path-to-ncTestRuns="${dir_ncTestRuns}" \
-        --path-to-sw2="${sw2}" \
-        --swMode="${withMode}" \
-        --ntasks=1 \
+if [ "${dirReferences}" = "${dirRefDefaults}" ]; then
+    argsReferences=(
+        "${dir_ncTestRuns}"/scripts/Rscript__ncTestRuns_00_createReferenceRun.R
+        --path-to-ncTestRuns="${dir_ncTestRuns}"
+        --path-to-sw2="${sw2}"
+        --swMode="${withMode}"
+        --ntasks=1
         --path-to-references="${dirReferences}"
-    status=$?
+    )
 
-    if [ $status -ne 0 ]; then
-        echo $'\n'"Failed to create default reference run ..."
+    if ! missingReferences=$(Rscript "${argsReferences[@]}" --listMissing); then
+        echo $'\n'"Failed to identify missing default reference runs ..."
         exit 1
+    fi
+
+    if [ -n "${missingReferences}" ]; then
+        echo $'\n'"Run SOILWAT2 to create missing default reference runs:"
+        echo "${missingReferences}"
+        echo "Any other existing reference runs are kept" \
+            "(use 'cleanReference' to re-create all)."
+        make clean_example
+
+        if ! Rscript "${argsReferences[@]}"; then
+            echo $'\n'"Failed to create default reference runs ..."
+            exit 1
+        fi
     fi
 fi
 
@@ -385,12 +397,16 @@ if [ "${doCreate}" = "true" ]; then
         exit 1
     fi
 
-    Rscript \
+    if ! Rscript \
         "${dir_ncTestRuns}"/scripts/Rscript__ncTestRuns_01_createTestRuns.R \
         --path-to-ncTestRuns="${dir_ncTestRuns}" \
         --path-to-sw2="${sw2}" \
         --swMode="${withMode}" \
-        --testRuns="${testRuns}"
+        --testRuns="${testRuns}"; then
+
+        echo $'\n'"Failed to create ncTestRuns ..."
+        exit 1
+    fi
 fi
 
 

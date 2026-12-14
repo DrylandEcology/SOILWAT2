@@ -1,5 +1,5 @@
 #------------------------------------------------------------------------------#
-# Create a nc-based SOILWAT2 reference run
+# Create missing nc-based SOILWAT2 reference runs
 #
 # This is based on the "example" run (tests/example):
 #   inputs (other than the domain) are all from text files;
@@ -13,8 +13,16 @@
 #       --path-to-sw2=<...> \
 #       --swMode=<...> \
 #       --ntasks=<...> \
-#       --path-to-references=<...>
+#       --path-to-references=<...> \
+#       --listMissing
 # ```
+#
+# Existing, complete reference runs are kept. A reference run is created in a
+# temporary folder "<reference>.tmp" that is renamed only after success;
+# the temporary folder of a failed run remains available for inspection.
+#
+# With `--listMissing`, the script prints the names of missing (or incomplete)
+# reference runs, one per line, and exits without creating them.
 #------------------------------------------------------------------------------#
 
 #------ Requirements ------
@@ -43,6 +51,9 @@ nTasks <- if (any(ids)) {
   # An empty value (option not set) means "unspecified"
   if (nzchar(tmp)) as.integer(tmp)
 }
+
+
+listMissing <- "--listMissing" %in% args
 
 
 #------ Paths (possibly as command-line arguments) ------
@@ -94,6 +105,7 @@ runSW2 <- NULL
 getSW2WeekLength <- NULL
 readLogExclusionPatterns <- NULL
 readLogMessages <- NULL
+isReferenceComplete <- NULL
 createTestWeather <- NULL
 writeTestWeatherTxt <- NULL
 
@@ -150,7 +162,31 @@ listTestRuns <- utils::read.csv(
 refRuns <- unique(listTestRuns[["reference"]])
 stopifnot(refRuns %in% implementedReferences)
 
-dir_refRuns <- file.path(dir_prj, "..", "..", path_refFolder, refRuns)
+# Until we provide weather generator inputs for 5-day weeks,
+# expect the weather generator-based reference runs to fail
+expectFailures <- wkdays != 7L & grepl("wGen", refRuns, fixed = TRUE)
+
+
+#--- * Identify missing reference runs ------
+dir_finalRefRuns <- file.path(dir_prj, "..", "..", path_refFolder, refRuns)
+
+isMissing <- !mapply(
+  isReferenceComplete,
+  path_run = dir_finalRefRuns,
+  expectFailure = expectFailures
+)
+
+if (listMissing) {
+  writeLines(refRuns[isMissing])
+  quit(status = 0L)
+}
+
+refRuns <- refRuns[isMissing]
+expectFailures <- expectFailures[isMissing]
+dir_finalRefRuns <- dir_finalRefRuns[isMissing]
+
+# Temporary folders: failed or interrupted runs are not mistaken for references
+dir_refRuns <- paste0(dir_finalRefRuns, ".tmp")
 
 
 for (k0 in seq_along(dir_refRuns)) {
@@ -405,12 +441,7 @@ for (k0 in seq_along(dir_refRuns)) {
 
   isError <- grepl("ERROR:", x = logMessages, fixed = TRUE)
 
-  # Until we provide weather generator inputs for 5-day weeks,
-  # expect the weather generator-based testRuns to fail
-  expectFailure <- wkdays != 7L &&
-    grepl("wGen", basename(dir_refRuns[[k0]]), fixed = TRUE)
-
-  if (expectFailure) {
+  if (expectFailures[[k0]]) {
     hasExpectedError <- any(
       isError & grepl("mkv_covar.in", x = logMessages, fixed = TRUE)
     )
@@ -418,7 +449,7 @@ for (k0 in seq_along(dir_refRuns)) {
     if (!hasExpectedError) {
       cat(
         "Reference run",
-        shQuote(basename(dir_refRuns[[k0]])),
+        shQuote(refRuns[[k0]]),
         "failed to produce the expected error for weeks of",
         wkdays,
         "days.",
@@ -429,7 +460,7 @@ for (k0 in seq_along(dir_refRuns)) {
 
     cat(
       "Reference run",
-      shQuote(basename(dir_refRuns[[k0]])),
+      shQuote(refRuns[[k0]]),
       "failed as expected:",
       "weather generator inputs require weeks of 7 days but SOILWAT2 uses",
       wkdays,
@@ -439,22 +470,29 @@ for (k0 in seq_along(dir_refRuns)) {
   } else if (!is.null(res[["msg"]]) || any(isError)) {
     cat(
       "Reference run",
-      shQuote(basename(dir_refRuns[[k0]])),
+      shQuote(refRuns[[k0]]),
       "failed.",
       fill = TRUE
     )
+    cat("See", shQuote(dir_refRuns[[k0]]), fill = TRUE)
     writeLines(c(res[["msg"]], logMessages))
     quit(status = 1L)
   } else if (length(logMessages) > 0L) {
     # Unexpected warnings are reported but are not failures
     cat(
       "Reference run",
-      shQuote(basename(dir_refRuns[[k0]])),
+      shQuote(refRuns[[k0]]),
       "succeeded with messages:",
       fill = TRUE
     )
     writeLines(logMessages)
   }
+
+  #--- * Make completed reference run available ------
+  unlink(dir_finalRefRuns[[k0]], recursive = TRUE)
+  stopifnot(
+    file.rename(from = dir_refRuns[[k0]], to = dir_finalRefRuns[[k0]])
+  )
 }
 
 #------ . ------
