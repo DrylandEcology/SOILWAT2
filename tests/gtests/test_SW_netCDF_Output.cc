@@ -17,6 +17,7 @@
 #include <string>                        // for string, to_string
 #include <vector>                        // for vector
 
+using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 
 namespace {
@@ -478,21 +479,28 @@ The value of time step `i` is `100 + i`.
 
 @param[in] nFiles Number of output files
 @param[in] nFileSteps Number of time steps per file
-@param[in] nRows Number of rows (time steps) of a time chunk
-@param[in] nSimSteps Number of simulated time steps
+@param[in] nRows Number of rows (time steps) of the output buffer
+@param[in] timeChunk Length of the time chunks of the files
+@param[in] firstStep First simulated time step (> 0: restart); it must belong
+    to the first file
+@param[in] nSimSteps Last simulated time step + 1
 @param[in] endsWithPeriod Does the simulation end with the last time step?
     Otherwise, it ends later, within a period that is not output.
 @param[in] initValue Value of all time steps of the files before the simulation
 @param[out] values Values of all time steps of all files
+@param[out] blockEnds Time step (across all files) after each written block
 */
 void writeOutputInTimeChunks(
     unsigned int nFiles,
     size_t nFileSteps,
     size_t nRows,
+    size_t timeChunk,
+    size_t firstStep,
     size_t nSimSteps,
     Bool endsWithPeriod,
     double initValue,
-    std::vector<double> &values
+    std::vector<double> &values,
+    std::vector<size_t> &blockEnds
 ) {
     const int key = eSW_Temp;
     const OutPeriod pd = eSW_Day;
@@ -519,9 +527,11 @@ void writeOutputInTimeChunks(
     std::vector<std::string> names(nFiles);
     std::vector<char *> namePtrs(nFiles);
     std::vector<size_t> fileSizes(nFiles, nFileSteps);
+    std::vector<size_t> fileChunks(nFiles, timeChunk);
     const std::vector<double> initValues(nFileSteps, initValue);
     char **fileNames[SW_OUTNKEYS][SW_OUTNPERIODS] = {{NULL}};
     size_t *timeSizes[SW_OUTNPERIODS] = {NULL};
+    size_t *timeChunks[SW_OUTNKEYS][SW_OUTNPERIODS] = {{NULL}};
     int openOutFileIDs[SW_OUTNKEYS][SW_OUTNPERIODS];
     int ncFileID = -1;
     int dimIDs[2] = {0};
@@ -535,6 +545,7 @@ void writeOutputInTimeChunks(
     size_t spatialStarts[NC_DIMS] = {0, 0};
     size_t spatialCounts[NC_DIMS] = {1, 0}; // one site
     size_t step;
+    size_t nFilled;
     unsigned int file;
     int k;
     OutPeriod p;
@@ -580,13 +591,24 @@ void writeOutputInTimeChunks(
     outVarIDs[key] = keyVarIDs;
     fileNames[key][pd] = namePtrs.data();
     timeSizes[pd] = fileSizes.data();
+    timeChunks[key][pd] = fileChunks.data();
     p_OUT[key][pd] = buffer.data();
 
-    for (step = 0; step < nCalls; step++) {
+    // First write position as in `SW_NCOUT_init_write_positions()`
+    netCDFOut->outTempStart[key][pd] = firstStep;
+    SW_NCOUT_set_block_size(
+        netCDFOut, key, pd, nRows, nFiles, fileSizes.data(), fileChunks.data()
+    );
+
+    blockEnds.clear();
+
+    for (step = firstStep; step < nCalls; step++) {
         writeit[pd] = (step < nSimSteps) ? swTRUE : swFALSE;
         if (writeit[pd] != swFALSE) {
+            ASSERT_LT(irow_OUT[key][pd], nRows);
             buffer[irow_OUT[key][pd]] = 100. + (double) step;
         }
+        nFilled = irow_OUT[key][pd] + ((writeit[pd] != swFALSE) ? 1 : 0);
 
         SW_NCOUT_write_output(
             OutDom,
@@ -606,13 +628,16 @@ void writeOutputInTimeChunks(
             writeit,
             irow_OUT,
             timeSizes,
+            timeChunks,
             &LogInfo
         );
         ASSERT_EQ(LogInfo.stopRun, swFALSE) << LogInfo.errorMsg;
 
-        // Row counter as in `finalize_sites_day()`
-        if (writeit[pd] != swFALSE) {
-            irow_OUT[key][pd] = (irow_OUT[key][pd] + 1) % nRows;
+        // The buffer is emptied if (and only if) a block was written
+        if (nFilled > 0 && irow_OUT[key][pd] == 0) {
+            blockEnds.push_back(step + ((writeit[pd] != swFALSE) ? 1 : 0));
+        } else {
+            EXPECT_EQ(irow_OUT[key][pd], nFilled);
         }
     }
 
@@ -644,6 +669,7 @@ TEST(NCOutTest, NCOutWritePartlyFilledTimeChunk) {
     const unsigned int testNFiles[] = {1, 3};
     const double initValue = -1.; // differs from simulated and fill values
     std::vector<double> values;
+    std::vector<size_t> blockEnds;
     size_t nSimSteps;
     size_t step;
     unsigned int k;
@@ -659,10 +685,13 @@ TEST(NCOutTest, NCOutWritePartlyFilledTimeChunk) {
                 testNFiles[k],
                 nTotalSteps / testNFiles[k],
                 nRows,
+                nRows, // time chunks of the files
+                0,     // first simulated time step
                 nSimSteps,
                 (endsWithPeriod != 0) ? swTRUE : swFALSE,
                 initValue,
-                values
+                values,
+                blockEnds
             );
             ASSERT_FALSE(HasFatalFailure());
             ASSERT_EQ(values.size(), nTotalSteps);
@@ -678,7 +707,102 @@ TEST(NCOutTest, NCOutWritePartlyFilledTimeChunk) {
         }
     }
 }
+
+// Test that blocks of time steps end at the boundaries of the time chunks of
+// the files after a restart within a chunk and in later files
+TEST(NCOutTest, NCOutWriteBlocksAlignedWithTimeChunks) {
+    const unsigned int nFiles = 2;
+    const size_t nFileSteps = 10;
+    const size_t firstStep = 2; // within the first chunk
+    const size_t nSimSteps = 18;
+    const double initValue = -1.;
+    std::vector<double> values;
+    std::vector<size_t> blockEnds;
+    size_t step;
+
+    // Buffer holds one chunk: the first file has chunks 0-3, 4-7, and 8-9
+    writeOutputInTimeChunks(
+        nFiles,
+        nFileSteps,
+        4, // rows of the buffer
+        4, // time chunks of the files
+        firstStep,
+        nSimSteps,
+        swTRUE,
+        initValue,
+        values,
+        blockEnds
+    );
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_THAT(blockEnds, ElementsAre(4, 8, 10, 14, 18));
+
+    for (step = 0; step < nFiles * nFileSteps; step++) {
+        EXPECT_DOUBLE_EQ(
+            values[step],
+            (step >= firstStep && step < nSimSteps) ? 100. + (double) step :
+                                                      initValue
+        ) << "step = "
+          << step;
+    }
+}
 #endif // !SWMPI
+
+// Test the number of time steps of an output block
+TEST(NCOutTest, NCOutSetBlockSize) {
+    const int key = eSW_Temp;
+    const OutPeriod pd = eSW_Day;
+    const unsigned int nFiles = 3;
+    const size_t timeSizes[] = {10, 10, 0};
+
+    struct BlockCase {
+        size_t nrow;       // time steps that the buffer can hold
+        size_t chunk;      // length of the time chunks of the file
+        unsigned int file; // next write: file
+        size_t start;      // next write: time step in the file
+        size_t expected;   // expected time steps of the block
+    };
+
+    const BlockCase cases[] = {
+        // Buffer and chunks have the same length
+        {4, 4, 0, 0, 4}, // at a boundary
+        {4, 4, 0, 2, 2}, // within a chunk: up to the next boundary
+        {4, 4, 0, 8, 2}, // up to the end of the file
+        {4, 4, 1, 0, 4}, // next file
+        // Buffer is longer than chunks
+        {7, 4, 0, 0, 4},
+        {7, 4, 0, 2, 6},  // across one boundary up to the next one
+        {7, 4, 0, 3, 7},  // up to the end of the file (within a chunk)
+        {20, 4, 0, 1, 9}, // up to the end of the file, not into the next one
+        {20, 10, 1, 0, 10},
+        // Buffer is shorter than chunks
+        {3, 4, 0, 0, 3},
+        {3, 4, 0, 3, 1}, // not across a boundary
+        // Length of chunks is unknown
+        {4, 0, 0, 2, 4},
+        {4, 0, 0, 7, 3},
+        // Nothing left to write: file without time steps, after the last file
+        {4, 4, 2, 0, 4},
+        {4, 4, 3, 0, 4},
+    };
+
+    std::vector<SW_NETCDF_OUT> netCDFOuts(1);
+    SW_NETCDF_OUT *netCDFOut = netCDFOuts.data();
+
+    for (const BlockCase &x : cases) {
+        const size_t timeChunks[] = {x.chunk, x.chunk, x.chunk};
+
+        netCDFOut->runOutFileIndex[key][pd] = x.file;
+        netCDFOut->outTempStart[key][pd] = x.start;
+
+        SW_NCOUT_set_block_size(
+            netCDFOut, key, pd, x.nrow, nFiles, timeSizes, timeChunks
+        );
+
+        EXPECT_EQ(netCDFOut->nBlockRows[key][pd], x.expected)
+            << "nrow = " << x.nrow << ", chunk = " << x.chunk
+            << ", file = " << x.file << ", start = " << x.start;
+    }
+}
 } // namespace
 
 #endif // SWNETCDF

@@ -1828,14 +1828,6 @@ static void finalize_sites_day(
 #if defined(SWNETCDF)
     const Bool inSpinup = SW_Domain->SW_ConstInfo.ModelSim.inSpinup;
 
-    SW_OUT_DOM *OutDom = &SW_Domain->OutDom;
-    SW_OUT_RUN *OutRun = &SW_Domain->SW_ConstInfo.OutRun;
-    OutPeriod p;
-
-    int outKey;
-#endif
-
-#if defined(SWNETCDF)
     const TimeInt input_n_years = 1;
     const Bool displayNYears = swFALSE;
     const Bool startupPrint = swFALSE;
@@ -1877,6 +1869,7 @@ static void finalize_sites_day(
             SW_Domain->SW_ConstInfo.OutRun.writeit,
             SW_Domain->SW_ConstInfo.OutRun.irow_OUT,
             sw_template->SW_PathOutputs->outTimeSizes,
+            sw_template->SW_PathOutputs->outTimeChunks,
             main_LogInfo
         );
         SW_WT_TimeRun(tsr, ok_tsr, TIME_IO_OUT, SW_WallTime);
@@ -1894,24 +1887,6 @@ static void finalize_sites_day(
     }
 
     SW_Domain->SW_ConstInfo.ModelSim.doy++;
-
-#if defined(SWNETCDF)
-    /* Increment row counts of the nc output buffers
-       (other array-based output: rows are aligned to the calendar and set
-       by SW_OUT_new_day()) */
-    if (!inSpinup) {
-        ForEachOutKey(outKey) {
-            ForEachOutPeriod(p) {
-                if (OutDom->use_OutPeriod[p] && OutRun->writeit[p] &&
-                    OutDom->netCDFOutput.outPdHasActVar[outKey][p]) {
-                    OutRun->irow_OUT[outKey][p] =
-                        (OutRun->irow_OUT[outKey][p] + 1) %
-                        OutDom->nrow_OUT[outKey][p];
-                }
-            }
-        }
-    }
-#endif
 
 #if defined(SWNETCDF)
     if (*doy == lastDoy + 1) {

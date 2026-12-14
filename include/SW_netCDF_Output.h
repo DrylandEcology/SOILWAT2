@@ -37,6 +37,16 @@ void SW_NCOUT_handle_packed_arrs(
 
 TimeInt SW_NCOUT_calc_weeks(TimeInt rangeStart, TimeInt rangeEnd);
 
+void SW_NCOUT_set_block_size(
+    SW_NETCDF_OUT *netCDFOutput,
+    int key,
+    OutPeriod pd,
+    size_t nrow_OUT,
+    unsigned int numFiles,
+    const size_t timeSizes[],
+    const size_t timeChunks[]
+);
+
 void SW_NCOUT_init_write_positions(SW_DOMAIN *SW_Domain);
 
 void SW_NCOUT_calc_numTimeDays(
@@ -158,6 +168,7 @@ void SW_NCOUT_write_output(
     const Bool writeit[],
     size_t irow_OUT[][SW_OUTNPERIODS],
     size_t *timeSizes[],
+    size_t *timeChunks[][SW_OUTNPERIODS],
     LOG_INFO *LogInfo
 );
 

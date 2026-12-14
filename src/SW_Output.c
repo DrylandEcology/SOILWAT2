@@ -1479,6 +1479,7 @@ void SW_OUT_init_ptrs(SW_OUT_RUN *OutRun, SW_PATH_OUTPUTS *SW_PathOutputs) {
                 SW_PathOutputs->ncOutFiles[key][pd] = NULL;
                 SW_PathOutputs->ncOutVarIDs[key] = NULL;
                 SW_PathOutputs->outTimeSizes[pd] = NULL;
+                SW_PathOutputs->outTimeChunks[key][pd] = NULL;
             }
 #endif
 
@@ -2217,6 +2218,11 @@ void SW_OUT_deconstruct(Bool full_reset, const IntUS nOutVars[], SW_RUN *sw) {
                 if (!isnull(sw->SW_PathOutputs->outTimeSizes[pd])) {
                     free((void *) sw->SW_PathOutputs->outTimeSizes[pd]);
                     sw->SW_PathOutputs->outTimeSizes[pd] = NULL;
+                }
+
+                if (!isnull(sw->SW_PathOutputs->outTimeChunks[k][pd])) {
+                    free((void *) sw->SW_PathOutputs->outTimeChunks[k][pd]);
+                    sw->SW_PathOutputs->outTimeChunks[k][pd] = NULL;
                 }
             }
 

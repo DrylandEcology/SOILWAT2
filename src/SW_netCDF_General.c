@@ -999,10 +999,8 @@ chunking for outputs. The main steps of this function are as follows:
 
     2) Make sure all processes are in agreement on the temporal size (MPI only)
 
-Future development idea(s):
-    1) Use a dynamic "nrow_OUT" such that after each write, it updates
-       to write a full chunk every time rather than possibly having
-       chunk overlap when writing values
+Blocks of time steps that are written at once end at the boundaries of these
+chunks (or those of already existing files), see SW_NCOUT_set_block_size().
 
 @param[in] worldSize Total number of processes that the MPI run has created
 (only relevant with SWMPI enabled)

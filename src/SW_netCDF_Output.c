@@ -1437,6 +1437,57 @@ closeFile:
 }
 
 /**
+@brief Get the length of the time chunks of an existing output file
+
+All variables of an output file are created with the same time chunks;
+this uses the first requested variable. "time" is the first dimension of
+output variables.
+
+@param[in] fileID Identifier of the open output netCDF file
+@param[in] OutDom Struct of type SW_OUT_DOM that holds output
+    information that do not change throughout simulation runs
+@param[in] key Output key
+@param[in] pd Output period
+
+@return Length of the time chunks; 0 if the file is not chunked or the
+variable is missing (missing variables are an error, see
+check_output_file_vars())
+*/
+static size_t get_file_time_chunk(
+    int fileID, const SW_OUT_DOM *OutDom, int key, OutPeriod pd
+) {
+    size_t chunkSizes[MAX_NUM_DIMS] = {0};
+    char **varInfo;
+    int varID = -1;
+    int nDims = 0;
+    int storage = NC_CONTIGUOUS;
+    int var;
+
+    for (var = 0; var < OutDom->nvar_OUT[key]; var++) {
+        if (OutDom->netCDFOutput.reqOutputVars[key][var] &&
+            OutDom->netCDFOutput.activeOutPeriod[key][var][pd]) {
+
+            varInfo = OutDom->netCDFOutput.outputVarInfo[key][var];
+
+            if (nc_inq_varid(fileID, varInfo[VARNAME_INDEX], &varID) ==
+                    NC_NOERR &&
+                nc_inq_varndims(fileID, varID, &nDims) == NC_NOERR &&
+                nDims > 0 && nDims <= MAX_NUM_DIMS &&
+                nc_inq_var_chunking(fileID, varID, &storage, chunkSizes) ==
+                    NC_NOERR &&
+                storage == NC_CHUNKED) {
+
+                return chunkSizes[0];
+            }
+
+            return 0;
+        }
+    }
+
+    return 0;
+}
+
+/**
 @brief Create and fill a new output netCDF file
 
 \p hasConsistentSoilLayerDepths determines if vertical dimension (soil depth)
@@ -2372,6 +2423,71 @@ static void check_missing_output_file(
 }
 
 /**
+@brief Set the number of time steps of the next output block
+
+Output is collected in a buffer and written in blocks of time steps. A write
+that covers only a part of a chunk of an output file is slow because the
+chunk is read, decompressed, changed, compressed, and written again. Therefore,
+a block ends at
+
+    - the end of the output file, if the buffer can hold all remaining time
+      steps of the file; otherwise,
+    - the last chunk boundary that the buffer can reach; otherwise,
+    - the end of the buffer (the buffer is shorter than a chunk, or the length
+      of the chunks is unknown).
+
+Consequently, only the first block after a restart may start within a chunk
+(unless the buffer is shorter than a chunk) and a block does not continue in
+the next file.
+
+Uses the position of the next write, i.e., `runOutFileIndex` and
+`outTempStart`.
+
+@param[in,out] netCDFOutput Constant netCDF output file information;
+    returns with updated `nBlockRows`
+@param[in] key Output key
+@param[in] pd Output period
+@param[in] nrow_OUT Number of time steps that the output buffer can hold
+@param[in] numFiles Number of output files
+@param[in] timeSizes Number of time steps of each output file
+@param[in] timeChunks Length of the time chunks of each output file;
+    0 if unknown
+*/
+void SW_NCOUT_set_block_size(
+    SW_NETCDF_OUT *netCDFOutput,
+    int key,
+    OutPeriod pd,
+    size_t nrow_OUT,
+    unsigned int numFiles,
+    const size_t timeSizes[],
+    const size_t timeChunks[]
+) {
+    const IntU file = netCDFOutput->runOutFileIndex[key][pd];
+    const size_t start = netCDFOutput->outTempStart[key][pd];
+
+    size_t nRows = nrow_OUT;
+    size_t chunk;
+    size_t lastBoundary;
+
+    // Nothing is left to write if past the last file or at the end of a file
+    if (file < numFiles && start < timeSizes[file]) {
+        chunk = timeChunks[file];
+
+        if (timeSizes[file] - start <= nrow_OUT) {
+            nRows = timeSizes[file] - start;
+
+        } else if (chunk > 0) {
+            lastBoundary = ((start + nrow_OUT) / chunk) * chunk;
+            if (lastBoundary > start) {
+                nRows = lastBoundary - start;
+            }
+        }
+    }
+
+    netCDFOutput->nBlockRows[key][pd] = nRows;
+}
+
+/**
 @brief Set the time step and file of the first write of each output key
 and period, for a fresh or a continued (resumed) simulation
 
@@ -2379,6 +2495,8 @@ Uses the current simulation day (\ref SW_MODEL_SIM.year, \ref
 SW_MODEL_SIM.doy). Only complete periods are output; on a resume within a
 period, the accumulators of that period are restored from the cache, i.e.,
 the current period is written if it started on or after the first output day.
+
+Also sets the length of the first output block, see SW_NCOUT_set_block_size().
 
 @param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
     temporal/spatial information for a set of simulation runs
@@ -2433,6 +2551,16 @@ void SW_NCOUT_init_write_positions(SW_DOMAIN *SW_Domain) {
                 netCDFOutput->outTempStart[key][pd] =
                     currTSize - (timeSize - targetTimeSize);
             }
+
+            SW_NCOUT_set_block_size(
+                netCDFOutput,
+                key,
+                pd,
+                SW_Domain->OutDom.nrow_OUT[key][pd],
+                nOutFiles,
+                outTimeSizes[pd],
+                SW_Domain->SW_ConstInfo.SW_PathOutputs.outTimeChunks[key][pd]
+            );
         }
     }
 }
@@ -3989,6 +4117,13 @@ void SW_NCOUT_create_output_files(
                 );
                 checkJumpToLabel(LogInfo->stopRun, freeMem);
 
+                SW_NCOUT_alloc_timeSizes(
+                    *numOutFiles,
+                    &SW_PathOutputs->outTimeChunks[key][pd],
+                    LogInfo
+                );
+                checkJumpToLabel(LogInfo->stopRun, freeMem);
+
                 for (fileNum = 0; fileNum < *numOutFiles; fileNum++) {
                     rangeEnd = rangeStart + yearOffset;
                     rangeEnd = (rangeEnd > endYr && trimOutTime) ? endYr + 1 :
@@ -4092,6 +4227,12 @@ void SW_NCOUT_create_output_files(
                             LogInfo
                         );
 
+                        // Existing files keep their chunks
+                        SW_PathOutputs->outTimeChunks[key][pd][fileNum] =
+                            get_file_time_chunk(
+                                fileID, &SW_Domain->OutDom, key, pd
+                            );
+
                         if (strideOutYears == -1 && !LogInfo->stopRun) {
                             add_new_temp_to_unlimited(
                                 fileID,
@@ -4117,6 +4258,10 @@ void SW_NCOUT_create_output_files(
                             );
                             checkJumpToLabel(LogInfo->stopRun, freeMem);
                         }
+
+                        SW_PathOutputs->outTimeChunks[key][pd][fileNum] =
+                            SW_Domain->OutDom.netCDFOutput
+                                .fileTimeChunk[key][pd];
 
                         /* Create the file under a temporary name and rename
                            it when complete (before the barrier): a kill, a
@@ -4346,14 +4491,17 @@ void SW_NCOUT_create_units_converters(SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
 @brief Write values to output variables in previously-created
 output netCDF files
 
-Output of a key and period is written to the output files if its buffer is
-full. On the last day that a run simulates, a forced write (`forceWriteOut`)
-additionally writes partly filled buffers, but only the time steps that are
-filled; later time steps keep the values of the file, i.e., the fill value if
-they were not yet simulated.
+Output of a key and period is written to the output files if the current block
+of time steps is complete (see SW_NCOUT_set_block_size()). On the last day that
+a run simulates, a forced write (`forceWriteOut`) additionally writes incomplete
+blocks, but only the time steps that are filled; later time steps keep the
+values of the file, i.e., the fill value if they were not yet simulated.
 
-@param[in] OutDom Struct of type SW_OUT_DOM that holds output
-    information that do not change throughout simulation runs
+This function must be called once for each day with output, also if nothing is
+written, because it advances the output buffer to the next time step.
+
+@param[in,out] OutDom Struct of type SW_OUT_DOM that holds output
+    information; returns with updated position and length of the next block
 @param[in,out] p_OUT Array of accumulated output values throughout
     simulation years; written values are converted to the output units
     and then reset to the fill value
@@ -4379,17 +4527,20 @@ variables of type int
     output variable IDs per output period
 @param[in] isSimDomDiscrete Is simulation domain discrete (site-based)?
     Otherwise, the simulation domain is gridded.
-@param[in] forceWriteOut Specifies if buffers are written even if they are only
-    partly filled; this is true on the last day that a run simulates, i.e., at
+@param[in] forceWriteOut Specifies if blocks are written even if they are
+    incomplete; this is true on the last day that a run simulates, i.e., at
     the end of the simulation or of the requested number of days (option `-s`),
     after a stop request (signal), or after a program-level error
 @param[in] writeit Array of size SW_OUTNPERIODS specifying if output of a
 period is written today (the period ended and it is output, see
 SW_OUT_new_day())
-@param[in] irow_OUT Current time step of the output buffer for each output key
-    and period, i.e., the number of time steps that were filled before today
+@param[in,out] irow_OUT Current time step of the output buffer for each output
+    key and period, i.e., the number of time steps that were filled before
+    today; returns with the time step that is filled next
 @param[in] timeSizes An array of size two to hold the time sizes for every
     output file for a specific output period
+@param[in] timeChunks Length of the time chunks of every output file for each
+    output key and period
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_NCOUT_write_output(
@@ -4410,6 +4561,7 @@ void SW_NCOUT_write_output(
     const Bool writeit[],
     size_t irow_OUT[][SW_OUTNPERIODS],
     size_t *timeSizes[],
+    size_t *timeChunks[][SW_OUTNPERIODS],
     LOG_INFO *LogInfo
 ) {
     const size_t startSiteIndex = 0;
@@ -4472,10 +4624,14 @@ void SW_NCOUT_write_output(
 
             /* Nothing to write, or still in the process of storing */
             if (nFilledRows == 0 ||
-                (nFilledRows < OutDom->nrow_OUT[key][pd] && !forceWriteOut)) {
+                (nFilledRows < OutDom->netCDFOutput.nBlockRows[key][pd] &&
+                 !forceWriteOut)) {
 
+                irow_OUT[key][pd] = nFilledRows;
                 continue; // Skip key iteration
             }
+
+            irow_OUT[key][pd] = 0; // Start a new block
 
             writtenOutAlready = get_num_out_files(
                 numFilesPerKey,
@@ -4707,22 +4863,30 @@ void SW_NCOUT_write_output(
                 }
             }
 
-            if (nFilledRows == OutDom->nrow_OUT[key][pd]) {
-                OutDom->netCDFOutput.runOutFileIndex[key][pd] = finalFile;
+            OutDom->netCDFOutput.runOutFileIndex[key][pd] = finalFile;
 
-                // If the write goes to the very last time step of a file,
-                // increment the index to the next file to start next write
+            // If the write goes to the very last time step of a file,
+            // increment the index to the next file to start next write
 
-                // If it's the last file of the simulation, we will skip any
-                // more writes because <start file index> == <number of
-                // output files in key/pd>
-                if (newStartIndices[key][pd] == 0) {
-                    OutDom->netCDFOutput.runOutFileIndex[key][pd]++;
-                }
+            // If it's the last file of the simulation, we will skip any
+            // more writes because <start file index> == <number of
+            // output files in key/pd>
+            if (newStartIndices[key][pd] == 0) {
+                OutDom->netCDFOutput.runOutFileIndex[key][pd]++;
             }
 
             OutDom->netCDFOutput.outTempStart[key][pd] =
                 newStartIndices[key][pd];
+
+            SW_NCOUT_set_block_size(
+                &OutDom->netCDFOutput,
+                key,
+                pd,
+                OutDom->nrow_OUT[key][pd],
+                numFilesPerKey,
+                timeSizes[pd],
+                timeChunks[key][pd]
+            );
         }
     }
 

@@ -300,6 +300,9 @@ typedef struct {
     int **ncOutVarIDs[SW_OUTNKEYS];
     size_t *outTimeSizes[SW_OUTNPERIODS]; /**< Holds x output file time sizes
                                                for each output period */
+    size_t *outTimeChunks[SW_OUTNKEYS][SW_OUTNPERIODS]; /**< Length of the time
+                                  chunks of each output file for each output
+                                  key and period; 0 if unknown */
     unsigned int numOutFiles;
     int openOutFileIDs[SW_OUTNKEYS][SW_OUTNPERIODS];
 #endif
@@ -1899,8 +1902,13 @@ typedef struct {
     IntU runOutFileIndex[SW_OUTNKEYS][SW_OUTNPERIODS]; /**< Running index to
                                 know which output file to start outputting
                                 values for each output key and period */
+    size_t nBlockRows[SW_OUTNKEYS][SW_OUTNPERIODS];    /**< Number of time steps
+                                   that are collected in the output buffer before
+                                   they are written, at most `nrow_OUT`
+                                   (see SW_NCOUT_set_block_size()) */
     size_t fileTimeChunk[SW_OUTNKEYS][SW_OUTNPERIODS]; /**< Time chunk size
-                                for each output key/period */
+                                of new output files for each output
+                                key/period */
 
     double *scaleFactors[SW_OUTNKEYS],
         *addOffsets[SW_OUTNKEYS]; /**< Scale factor and offset
