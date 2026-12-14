@@ -3,7 +3,7 @@
 /* --------------------------------------------------- */
 #include "include/SW_datastructs.h"
 #include "include/filefuncs.h"  // for LogError
-#include "include/generic.h"    // for Bool, swTRUE, swFALSE, isnull, LOGERROR
+#include "include/generic.h"    // for Bool, swTRUE, EQ_w_tol, isnull, LOGERROR
 #include "include/myMemory.h"   // for Mem_Malloc
 #include "include/SW_Defines.h" // for deg_to_rad, sw_converter_t
 #include <float.h>              // for DBL_MAX
@@ -135,6 +135,11 @@ three-way partition (cf. Bentley & McIlroy 1993), i.e.,
 linear time on average, also for presorted coordinates and duplicates
 (e.g., regular grids), and constant stack depth.
 
+Coordinates are compared exactly, i.e., not with `LT()` and `GT()`, because
+equality within a tolerance is not transitive. Thus, these macros would not
+sort values close to the pivot, but `searchNearest()` requires that
+each split correctly separates the coordinates of its two sides.
+
 @param[in,out] nodes Array of nodes
 @param[in] begin First node of the range to partition
 @param[in] end One past the last node of the range to partition
@@ -231,6 +236,11 @@ The search descends first into the side of a split that contains the
 query point, and into the other side only if that side can contain a
 point nearer than the nearest one so far (Friedman et al. 1977); the bound
 is exact also for longitude splits (longitude wraps).
+
+Distances are compared exactly, i.e., not with `LT()`: they are squared; thus,
+the absolute tolerance `D_DELTA` (about 2e-15) would correspond to a distance
+of about 5e-8 coordinate units, and a node with a slightly smaller distance
+could be missed.
 
 @param[in] node Current node
 @param[in] queryCoords Latitude/y and longitude/x of the query point
@@ -532,8 +542,8 @@ static const SW_KD_NODE *findNodeWithinTol(
     xDiff = (isGeo) ? wrapLon(node->coords[1] - coords[1]) :
                       node->coords[1] - coords[1];
 
-    if (node != self && fabs(node->coords[0] - coords[0]) <= tol &&
-        fabs(xDiff) <= tol) {
+    if (node != self && EQ_w_tol(node->coords[0], coords[0], tol) &&
+        EQ_w_tol(xDiff, 0., tol)) {
         return node;
     }
 
@@ -870,8 +880,8 @@ Bool SW_DATA_isMatch(
         getCoords(tree, indices[0], indices[1], coords);
         xDiff = (isGeo) ? wrapLon(coords[1] - query[1]) : coords[1] - query[1];
 
-        return (Bool) (fabs(coords[0] - query[0]) <= tree->spatialTol &&
-                       fabs(xDiff) <= tree->spatialTol);
+        return (Bool) (EQ_w_tol(coords[0], query[0], tree->spatialTol) &&
+                       EQ_w_tol(xDiff, 0., tree->spatialTol));
     }
 
     return isInGridCell(tree, indices[0], indices[1], query, cosLat);
