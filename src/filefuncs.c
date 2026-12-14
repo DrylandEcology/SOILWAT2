@@ -1044,6 +1044,7 @@ Bool CopyFile(const char *from, const char *to, LOG_INFO *LogInfo) {
             "CopyFile: error opening destination file %s.\n",
             to
         );
+        (void) fclose(ffrom);
         return swFALSE; // Exit function prematurely due to error
     }
 
@@ -1072,6 +1073,7 @@ Bool CopyFile(const char *from, const char *to, LOG_INFO *LogInfo) {
         LogError(
             LogInfo, LOGERROR, "CopyFile: error closing source file %s.\n", from
         );
+        (void) fclose(fto);
         return swFALSE; // Exit function prematurely due to error
     }
 

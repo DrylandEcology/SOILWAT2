@@ -466,6 +466,34 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureInitDeathTest) {
         HasSubstr("Maximum depth for soil temperature must be greater")
     );
 
+    /// test when there are no soil layers - function should fail (without
+    /// accessing the depth of a deepest soil layer that does not exist)
+    LOG_INFO LogInfoNoLayers;
+    sw_init_logs(NULL, &LogInfoNoLayers);
+    ptr_stError = swFALSE;
+
+    soil_temperature_setup(
+        &SW_StRegSimVals,
+        progRestart,
+        bDensity2,
+        SW_SoilRunIn.width,
+        sTempInit2,
+        sTconst,
+        0,
+        fc2,
+        wp2,
+        deltaX,
+        990.,
+        nRgr,
+        SW_SoilRunIn.depths,
+        &ptr_stError,
+        &SW_StRegSimVals.soil_temp_init,
+        &LogInfoNoLayers
+    );
+
+    EXPECT_TRUE(ptr_stError);
+    EXPECT_THAT(LogInfoNoLayers.errorMsg, HasSubstr("layer =  0.00 cm"));
+
     /// test when there are too many soil temperature layers - function should
     /// fail, including for a value that would wrap if incremented
     unsigned int const nRgrTooMany[] = {MAX_ST_RGR - 1, UINT_MAX};

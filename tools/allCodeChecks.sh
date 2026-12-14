@@ -39,7 +39,7 @@ echo $'\n'\
 ==================================================$'\n'\
 "Tidy code ..."$'\n'\
 --------------------------------------------------
-if command -v clang-tidy > /dev/null 2>&1 ; then
+if tools/findClangTidy.sh > /dev/null 2>&1 ; then
     tools/run_tidy.sh
 else
     echo "Skip checks with clang-tidy."

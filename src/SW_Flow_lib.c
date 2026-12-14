@@ -2196,7 +2196,7 @@ void soil_temperature_setup(
                 "(max = %5.2f cm vs. layer = %5.2f cm) ... "
                 "soil temperature will NOT be calculated.",
                 theMaxDepth,
-                depths[nlyrs - 1]
+                (nlyrs > 0) ? depths[nlyrs - 1] : 0.
             );
             return; // Exit function prematurely due to error
         }

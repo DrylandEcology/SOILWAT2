@@ -163,6 +163,12 @@ the code and on the test code respectively.
 We also have a script `"tools/run_tidy.sh"` that runs all appropriate checks.
 The script exits with a failure code if any check reports code issues.
 
+Versions of [clang-tidy][] differ in the issues that they report.
+We use version 18; script and `make` targets search for it
+(see `"tools/findClangTidy.sh"`) and otherwise use the closest newer version.
+Set the environment variable `CLANG_TIDY` to use a specific version, e.g.,
+`CLANG_TIDY=clang-tidy-22 tools/run_tidy.sh`.
+
 A github action workflow `".github/workflows/clang-tidy-check.yml"`
 checks code for pull requests into the main branch and release branches.
 

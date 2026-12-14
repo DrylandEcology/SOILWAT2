@@ -62,6 +62,13 @@
 #                  consider cleaning previous build artifacts beforehand,
 #                  e.g., `make clean_test`
 #
+# --- Code checks ------
+# make tidy-bin    check code with clang-tidy; version 18 is used if available,
+#                  set `CLANG_TIDY` to use a specific one, e.g.,
+#                  `CLANG_TIDY=clang-tidy-22 make tidy-bin`
+# make tidy-mpi    same as `make tidy-bin` for mpi-based SOILWAT2
+# make tidy-test   check code of unit tests with clang-tidy
+#
 # --- Code coverage ------
 # make cov         same as 'make test_run' with code coverage support and
 #                  running `gcov` on each source file
@@ -578,14 +585,18 @@ cov :
 
 
 #--- Targets for clang-tidy
+# `CLANG_TIDY`: name or path of clang-tidy; by default, a suitable version is
+# searched for (only if one of these targets is run)
+CLANG_TIDY ?= $(shell ./tools/findClangTidy.sh)
+
 tidy-bin: $(sources_lib) $(sources_bin)
-		clang-tidy --config-file=.clang-tidy $(sources_lib) $(sources_bin) -- $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std)
+		"$(CLANG_TIDY)" --config-file=.clang-tidy $(sources_lib) $(sources_bin) -- $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std)
 
 tidy-mpi: $(sources_lib) $(sources_bin)
-		clang-tidy --config-file=.clang-tidy_mpi $(sources_lib) $(sources_bin) -- $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std)
+		"$(CLANG_TIDY)" --config-file=.clang-tidy_mpi $(sources_lib) $(sources_bin) -- $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std)
 
 tidy-test: $(sources_test)
-		clang-tidy --config-file=.clang-tidy_swtest $(sources_test) -- $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -isystem ${dir_gmock}/include -isystem ${dir_gtest}/include
+		"$(CLANG_TIDY)" --config-file=.clang-tidy_swtest $(sources_test) -- $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -isystem ${dir_gmock}/include -isystem ${dir_gtest}/include
 
 
 #--- Convenience targets for documentation
