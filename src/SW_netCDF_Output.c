@@ -884,7 +884,7 @@ to know which files to write out to
 to know which output file to write to for a set time size
 @param[in] periodIndices Array of size SW_OUTNPERIODS holding the starting
 indices for each output period
-@param[in] nrow_OUT Number of output rows for each output period
+@param[in] nrow_OUT Number of output rows (time steps) to write
 @param[out] numFiles Number of output files to write to in order to write
 all outputs for this output call for every output period
 @param[out] newStartIndices A list of size SW_OUTNPERIODS specifying the
@@ -4346,6 +4346,12 @@ void SW_NCOUT_create_units_converters(SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
 @brief Write values to output variables in previously-created
 output netCDF files
 
+Output of a key and period is written to the output files if its buffer is
+full. On the last day that a run simulates, a forced write (`forceWriteOut`)
+additionally writes partly filled buffers, but only the time steps that are
+filled; later time steps keep the values of the file, i.e., the fill value if
+they were not yet simulated.
+
 @param[in] OutDom Struct of type SW_OUT_DOM that holds output
     information that do not change throughout simulation runs
 @param[in,out] p_OUT Array of accumulated output values throughout
@@ -4373,15 +4379,15 @@ variables of type int
     output variable IDs per output period
 @param[in] isSimDomDiscrete Is simulation domain discrete (site-based)?
     Otherwise, the simulation domain is gridded.
-@param[in] forceWriteOut Specifies if this function call will be writing
-    out all information no matter if we have stored enough information
-    to write out for any active key/output period; this is true if
-    a fatal error occurred or a signal was received by the process to stop,
-    i.e., anytime the program stops prematurely
+@param[in] forceWriteOut Specifies if buffers are written even if they are only
+    partly filled; this is true on the last day that a run simulates, i.e., at
+    the end of the simulation or of the requested number of days (option `-s`),
+    after a stop request (signal), or after a program-level error
 @param[in] writeit Array of size SW_OUTNPERIODS specifying if output of a
 period is written today (the period ended and it is output, see
 SW_OUT_new_day())
-@param[in] irow_OUT Current time step
+@param[in] irow_OUT Current time step of the output buffer for each output key
+    and period, i.e., the number of time steps that were filled before today
 @param[in] timeSizes An array of size two to hold the time sizes for every
     output file for a specific output period
 @param[out] LogInfo Holds information on warnings and errors
@@ -4432,6 +4438,7 @@ void SW_NCOUT_write_output(
     size_t startFile;
     size_t finalFile;
     size_t totTimeSize;
+    size_t nFilledRows;
     Bool writtenOutAlready;
     size_t startTimeIndex;
     size_t timeLeft;
@@ -4452,13 +4459,20 @@ void SW_NCOUT_write_output(
         }
 
         ForEachOutKey(key) {
-            /* If nrow_OUT[key] = 0, that means we have stored
-                enough output to write out, otherwise, we are still in
-                the process of storing */
             if (!OutDom->netCDFOutput.outPdHasActVar[key][pd] ||
-                OutDom->nvar_OUT[key] == 0 || !OutDom->use[key] ||
-                (OutDom->nrow_OUT[key][pd] > irow_OUT[key][pd] + 1 &&
-                 !forceWriteOut)) {
+                OutDom->nvar_OUT[key] == 0 || !OutDom->use[key]) {
+
+                continue; // Skip key iteration
+            }
+
+            /* Number of filled time steps in the buffer: the current one is
+               filled only if the period is output today */
+            nFilledRows =
+                irow_OUT[key][pd] + ((writeit[pd] != swFALSE) ? 1 : 0);
+
+            /* Nothing to write, or still in the process of storing */
+            if (nFilledRows == 0 ||
+                (nFilledRows < OutDom->nrow_OUT[key][pd] && !forceWriteOut)) {
 
                 continue; // Skip key iteration
             }
@@ -4468,7 +4482,7 @@ void SW_NCOUT_write_output(
                 OutDom->netCDFOutput.runOutFileIndex[key][pd],
                 timeSizes[pd],
                 OutDom->netCDFOutput.outTempStart[key][pd],
-                OutDom->nrow_OUT[key][pd],
+                nFilledRows,
                 &numFilesToWrite[key][pd],
                 &newStartIndices[key][pd]
             );
@@ -4483,7 +4497,7 @@ void SW_NCOUT_write_output(
             // Keep track of time across time-sliced files per outkey
             startFile = OutDom->netCDFOutput.runOutFileIndex[key][pd];
             finalFile = startFile + numFilesToWrite[key][pd] - 1;
-            totTimeSize = OutDom->nrow_OUT[key][pd];
+            totTimeSize = nFilledRows;
             for (fileNum = startFile; fileNum <= finalFile; fileNum++) {
                 fileName = fileNames[key][pd][fileNum];
 
@@ -4523,11 +4537,11 @@ void SW_NCOUT_write_output(
                     timeLeft = timeSizes[pd][fileNum] - startTime;
 
                     if (fileNum == numFilesPerKey - 1 &&
-                        timeLeft <= OutDom->nrow_OUT[key][pd]) {
+                        timeLeft <= nFilledRows) {
 
                         timeSize = timeLeft;
                     } else {
-                        timeSize = OutDom->nrow_OUT[key][pd];
+                        timeSize = nFilledRows;
                     }
                 } else {
                     if (fileNum != startFile && fileNum != finalFile) {
@@ -4668,10 +4682,8 @@ void SW_NCOUT_write_output(
                     nc_sync(*currFileID);
                     checkReturn(LogInfo->stopRun);
 
-                    /* Reset written values: a later time chunk that is only
-                       partly filled at the end of a run is written entirely
-                       (forced write), i.e., it must not hold values of this
-                       chunk */
+                    /* Reset written values: a later time chunk must not
+                       hold values of this chunk */
                     if (nActiveSites > 0) {
                         for (valNum = 0; valNum < numElem; valNum++) {
                             p_OUTValPtr[valNum] = NC_FILL_DOUBLE;
@@ -4695,7 +4707,7 @@ void SW_NCOUT_write_output(
                 }
             }
 
-            if (irow_OUT[key][pd] + 1 == OutDom->nrow_OUT[key][pd]) {
+            if (nFilledRows == OutDom->nrow_OUT[key][pd]) {
                 OutDom->netCDFOutput.runOutFileIndex[key][pd] = finalFile;
 
                 // If the write goes to the very last time step of a file,

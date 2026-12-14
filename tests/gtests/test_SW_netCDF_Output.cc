@@ -482,6 +482,7 @@ The value of time step `i` is `100 + i`.
 @param[in] nSimSteps Number of simulated time steps
 @param[in] endsWithPeriod Does the simulation end with the last time step?
     Otherwise, it ends later, within a period that is not output.
+@param[in] initValue Value of all time steps of the files before the simulation
 @param[out] values Values of all time steps of all files
 */
 void writeOutputInTimeChunks(
@@ -490,6 +491,7 @@ void writeOutputInTimeChunks(
     size_t nRows,
     size_t nSimSteps,
     Bool endsWithPeriod,
+    double initValue,
     std::vector<double> &values
 ) {
     const int key = eSW_Temp;
@@ -517,6 +519,7 @@ void writeOutputInTimeChunks(
     std::vector<std::string> names(nFiles);
     std::vector<char *> namePtrs(nFiles);
     std::vector<size_t> fileSizes(nFiles, nFileSteps);
+    const std::vector<double> initValues(nFileSteps, initValue);
     char **fileNames[SW_OUTNKEYS][SW_OUTNPERIODS] = {{NULL}};
     size_t *timeSizes[SW_OUTNPERIODS] = {NULL};
     int openOutFileIDs[SW_OUTNKEYS][SW_OUTNPERIODS];
@@ -555,6 +558,9 @@ void writeOutputInTimeChunks(
         ASSERT_EQ(nc_def_dim(ncFileID, "site", 1, &dimIDs[1]), 0);
         ASSERT_EQ(
             nc_def_var(ncFileID, "x", NC_DOUBLE, 2, dimIDs, &varIDs[pd]), 0
+        );
+        ASSERT_EQ(
+            nc_put_var_double(ncFileID, varIDs[pd], initValues.data()), 0
         );
         ASSERT_EQ(nc_close(ncFileID), NC_NOERR);
     }
@@ -630,11 +636,13 @@ void writeOutputInTimeChunks(
     }
 }
 
-// Test that a partly filled last time chunk writes no values of earlier chunks
+// Test that a partly filled last time chunk writes only its filled time steps,
+// i.e., no values of earlier chunks and no fill values
 TEST(NCOutTest, NCOutWritePartlyFilledTimeChunk) {
     const size_t nRows = 3;
     const size_t nTotalSteps = 12; // more than simulated (untrimmed output)
     const unsigned int testNFiles[] = {1, 3};
+    const double initValue = -1.; // differs from simulated and fill values
     std::vector<double> values;
     size_t nSimSteps;
     size_t step;
@@ -653,6 +661,7 @@ TEST(NCOutTest, NCOutWritePartlyFilledTimeChunk) {
                 nRows,
                 nSimSteps,
                 (endsWithPeriod != 0) ? swTRUE : swFALSE,
+                initValue,
                 values
             );
             ASSERT_FALSE(HasFatalFailure());
@@ -661,7 +670,7 @@ TEST(NCOutTest, NCOutWritePartlyFilledTimeChunk) {
             for (step = 0; step < nTotalSteps; step++) {
                 EXPECT_DOUBLE_EQ(
                     values[step],
-                    (step < nSimSteps) ? 100. + (double) step : NC_FILL_DOUBLE
+                    (step < nSimSteps) ? 100. + (double) step : initValue
                 ) << "step = "
                   << step << ", files = " << testNFiles[k]
                   << ", ends with period = " << endsWithPeriod;
