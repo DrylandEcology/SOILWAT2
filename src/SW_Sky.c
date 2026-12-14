@@ -401,7 +401,6 @@ void checkSky(
 
         if (use_shortWaveRadMonthly &&
             (missing(SkyRunIn->shortWaveRad[mon]) ||
-             !isfinite(SkyRunIn->shortWaveRad[mon]) ||
              SkyRunIn->shortWaveRad[mon] < 0.)) {
             LogError(
                 LogInfo,

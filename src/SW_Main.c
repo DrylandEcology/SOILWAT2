@@ -21,6 +21,7 @@
    e.g., glibc declares only from that level (or with XSI) on;
    this must precede the first include */
 #if !defined(_POSIX_C_SOURCE)
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _POSIX_C_SOURCE 200809L
 #endif
 

@@ -4443,7 +4443,7 @@ void SW_NCOUT_write_output(
     int accVar;
 #endif
 
-    size_t numElem;
+    size_t numElem = 0;
     size_t valNum;
 
     ForEachOutPeriod(pd) {
