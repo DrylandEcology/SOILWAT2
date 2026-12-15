@@ -3253,6 +3253,13 @@ void SW_NC_calc_read_write_sizes(
     totDomSiteSizes = perSiteSize;
 #endif
 
+    // Multiply "outputMem" by set fraction to estimate the rest of memory
+    // used
+    // NOTE: This constant may be modified given an insufficient amount
+    // or surplus of memory; making it dynamic could be a useful update in
+    // the future
+    availMem -= (size_t) ((double) availMem / OUT_MEM_DIV);
+
     if (totalDomSize + totDomSiteSizes > availMem) {
         LogError(
             LogInfo,
@@ -3264,13 +3271,6 @@ void SW_NC_calc_read_write_sizes(
         );
         return;
     }
-
-    // Multiply "outputMem" by set fraction to estimate the rest of memory
-    // used
-    // NOTE: This constant may be modified given an insufficient amount
-    // or surplus of memory; making it dynamic could be a useful update in
-    // the future
-    availMem -= (size_t) ((double) availMem / OUT_MEM_DIV);
 
 #if defined(SWMPI)
     availMem /= worldSize;
