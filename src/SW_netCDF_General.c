@@ -3274,6 +3274,8 @@ void SW_NC_calc_read_write_sizes(
 
 #if defined(SWMPI)
     availMem /= worldSize;
+    totalDomSize /= worldSize;
+    totDomSiteSizes /= worldSize;
 #endif
 
     // Allocate half of the remaining memory to outputs
