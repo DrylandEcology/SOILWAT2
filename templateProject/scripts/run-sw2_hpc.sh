@@ -5,6 +5,13 @@
 #SBATCH --account=<account>
 #SBATCH --partition=<partition>
 #SBATCH --time=<DD-HH:MM:00>
+# The grace period G in --signal=15@G must cover the time from the signal to
+# the end of the run (current day, output, cache file), which depends on the
+# size of the project (mainly grid cells or sites, output variables) and on
+# the file system: measure it (see doc/additional_pages/SOILWAT2_Restarts.md).
+# For instance, 60 s is enough for small projects; we used 240 s for a grid
+# of 1386 x 585 cells (about 476,000 active sites) on 128 processes
+# (measured up to 107 s, estimated worst case 165 s)
 #SBATCH --signal=15@60
 #SBATCH --mem=<mem>
 #SBATCH --nodes=1

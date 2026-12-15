@@ -112,24 +112,34 @@ The signal must reach the SOILWAT2 processes:
     30 seconds), which may be too short to complete the day and to write
     output and cache file.
 
-    The grace period `<seconds>` must be longer than the time that a run
-    needs from the signal to its end. This time is longest for a signal
-    during the simulation: the run completes the current day (which may
-    include the reading of the weather inputs of a new year), writes the
-    output held in memory, and then writes the cache file, which takes most
-    of the time. A signal during setup takes effect after the current setup
-    step; a run that stops before its first simulated day (during setup,
-    spin-up, or the reading of the cache file) does not write the cache file
-    (see below). The time therefore **depends on the size of the project**
-    (size of the domain, number of simulation units, output variables) and
-    on the file system. Measure it for your project instead of assuming a
-    value, e.g., with a short test job that is signalled during the
-    simulation, and add a margin. For example, for a domain with about
-    476,000 active sites run with 128 MPI processes on one node, the stop
-    during the simulation took 360 s to 550 s with an uncompressed cache
-    file of more than 200 GB (a grace period of 60 s would have been far too
-    short). Small projects need only a few seconds. Slurm may send the signal
-    up to 60 s earlier than requested, never later.
+    The grace period `<seconds>` must be longer than the time that a run needs
+    from the signal to its end. This time is longest for a signal during the
+    simulation: the run completes the current day (which may include the reading
+    of the weather inputs of a new year), writes the output held in memory, and
+    then writes the cache file; the two writes take most of the time. A signal
+    during setup takes effect after the current setup step; a run that stops
+    before its first simulated day (during setup, spin-up, or the reading of the
+    cache file) does not write the cache file (see below). The time therefore
+    **depends on the size of the project** and on the file system. The writes
+    cover the whole simulation domain, including the inactive cells of a gridded
+    domain (fill values): the time grows mainly with the number of grid cells
+    (or sites), the number of output variables, and the number of time steps
+    held in memory, and less with the number of active sites. Measure it for
+    your project instead of assuming a value, e.g., with a short test job that
+    is signalled during the simulation, and add a margin. For example, for a
+    grid of 1386 x 585 cells (about 476,000 active sites) run with 128 MPI
+    processes on one node, the stop during the simulation took 73 s to 107 s (3
+    measurements): writing the output that is buffered in memory took most of
+    the 45 s to 70 s from the signal to the start of caching, and writing the
+    cache file (3.1 GB) took 26 s to 41 s. The worst case, a signal at the start
+    of a regular write of buffered output, was estimated at about 165 s; output
+    writes took up to twice as long in some jobs as in others because of the
+    node or the load of the file system. A grace period of 60 s was too short; a
+    grace period of 240 s (`--signal=15@240`) covers the worst case with a
+    margin of about 75 s. A stop during the restart setup (e.g., while the cache
+    file is read, which takes 30 s to 45 s) took a few seconds. Small projects
+    need only a few seconds. Slurm may send the signal up to 60 s earlier than
+    requested, never later.
 
 A signal during setup (before the simulation) takes effect after the current
 setup step, e.g., after the output file that is being created; the run then
