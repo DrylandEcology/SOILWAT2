@@ -4751,8 +4751,7 @@ void SW_NCOUT_write_output(
 
             /* Number of filled time steps in the buffer: the current one is
                filled only if the period is output today */
-            nFilledRows =
-                irow_OUT[key][pd] + ((writeit[pd] != swFALSE) ? 1 : 0);
+            nFilledRows = irow_OUT[key][pd] + (writeit[pd] ? 1 : 0);
 
             /* Nothing to write, or still in the process of storing */
             if (nFilledRows == 0 ||
