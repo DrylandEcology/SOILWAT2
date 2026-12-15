@@ -214,7 +214,7 @@ calls to surface_temperature_under_snow to account for the new parameters
 #include "include/SW_datastructs.h" // for LOG_INFO, SW_SITE_*, SW_ST_SIM
 #include "include/SW_Defines.h"     // for MAX_LAYERS, MAX_ST_RGR, TimeInt
 #include "include/SW_SoilWater.h"   // for SW_SWRC_SWCtoSWP
-#include <math.h>                   // for fabs, exp, log10, copysign
+#include <math.h>                   // for fabs, exp, log10, copysign, isfinite
 
 /* =================================================== */
 /*                  Local Variables                    */
@@ -312,7 +312,58 @@ void veg_intercepted_water(
 }
 
 /**
+@brief Calculate the capacity and cover of the litter pool
+
+Litter is one water pool across vegetation types. Only vegetation types with
+both cover and litter contribute to the pool.
+
+The storage capacity of litter of a vegetation type
+(cm per unit area of litter) is `m * kSmax * log10(1 + litter) / 10`.
+
+@param[out] capacity Storage capacity of the litter pool
+    (cm per unit area of the simulation unit); the cover-weighted sum of the
+    storage capacities across vegetation types.
+@param[out] cover Fraction of the simulation unit that is covered by
+    litter (0-1).
+@param[in] m Number of rain events per day.
+@param[in] vegRunIn Cover of vegetation types.
+@param[in] vegIn Litter interception parameter of vegetation types.
+@param[in] vegSim Daily litter amount of vegetation types.
+@param[in] doy Day of year (base1).
+*/
+void litter_pool_capacity(
+    double *capacity,
+    double *cover,
+    double m,
+    const VegTypeRunIn *vegRunIn,
+    const VegTypeIn *vegIn,
+    const VegTypeSim *vegSim,
+    TimeInt doy
+) {
+    unsigned int k;
+
+    *capacity = 0.;
+    *cover = 0.;
+
+    ForEachVegType(k) {
+        double const fCover = vegRunIn->cov[k].fCover;
+        double const blitter = vegSim->litter_daily[k][doy];
+
+        if (GT(fCover, 0.) && GT(blitter, 0.)) {
+            double const capacityVeg =
+                m * vegIn->lit_kSmax[k] * log10(1 + blitter) / 10.;
+
+            *capacity += fCover * capacityVeg;
+            *cover += fCover;
+        }
+    }
+}
+
+/**
 @brief Calculate rain interception by litter layer.
+
+Litter is one water pool across vegetation types,
+see litter_pool_capacity().
 
 Interception equations as of v4.3.0 (21 Nov 2018) are based on results by
 Vegas Galdos et al. 2012 \cite VegasGaldos2012 and
@@ -324,37 +375,26 @@ implemented on 15 Oct 2003. The original formulation by
 Parton 1978 \cite Parton1978 was also based on
 Corbet and Crouse (1968) \cite Corbett1968.
 
-@param[in,out] *ppt_through Amount of rain (cm) arriving at litter layer.
-@param[out] *int_lit Amount of rain intercepted by litter;
+@param[in,out] *ppt_through Amount of rain (cm) arriving at litter layer, i.e.,
+    throughfall.
+@param[in,out] *int_lit Amount of rain intercepted by litter;
     added to previous value (cm).
-@param[in,out] *s_lit Current litter storage of intercepted water (cm).
-@param m Number of rain events per day.
-@param kSmax Parameter (mm) to determine storage capacity based on litter
-    biomass.
-@param blitter Litter biomass density (g / m2).
-@param scale The compound fraction of vegetation type coverage and litter
-above snow pack.
-
-\sideeffect
-- ppt_through Amount of rain not intercepted, i.e., throughfall (cm).
-- s_lit Updated litter storage (cm).
+@param[in,out] *s_lit Current litter storage of intercepted water
+    (cm per unit area of the simulation unit).
+@param capacity Storage capacity of the litter pool
+    (cm per unit area of the simulation unit).
+@param scale Fraction of the simulated area that is covered by litter (0-1).
 */
 void litter_intercepted_water(
     double *ppt_through,
     double *int_lit,
     double *s_lit,
-    double m,
-    double kSmax,
-    double blitter,
+    double capacity,
     double scale
 ) {
-    if (GT(blitter, 0.) && GT(*ppt_through, 0.)) {
-        double intercepted = 0.0;
-        double Dthreshold_cm = m * kSmax * log10(1 + blitter) / 10.;
-
-        intercepted =
-            scale *
-            fmin(*ppt_through, fmax(0., Dthreshold_cm - *s_lit / scale));
+    if (GT(capacity, 0.) && GT(*ppt_through, 0.)) {
+        double intercepted =
+            fmin(scale * *ppt_through, fmax(0., capacity - *s_lit));
 
         *int_lit += intercepted;
         *s_lit += intercepted;
@@ -553,7 +593,7 @@ void transp_weighted_avg(
         if (GT(sumco, 0.)) {
             swp /= sumco;
             /* use smallest (i.e., wettest) weighted average across regions */
-            (*swp_avg) = (r == 1) ? swp : fmin(swp, (*swp_avg));
+            (*swp_avg) = fmin(swp, (*swp_avg));
         }
     }
 }
@@ -686,8 +726,6 @@ void pot_soil_evap(
         }
     }
 
-    // Note: avswp = 0 if swc = 0 because that is the return value of
-    // SW_SWRC_SWCtoSWP
     avswp /= (ZRO(sumwidth)) ? 1 : sumwidth;
 
     /*  8/27/92 (SLC) if totagb > Es_param_limit, assume soil surface is
@@ -695,7 +733,7 @@ void pot_soil_evap(
      * evaporation is inhibited.
      */
 
-    if (GE(totagb, Es_param_limit) || ZRO(avswp)) {
+    if (GE(totagb, Es_param_limit)) {
         *bserate = 0.;
     } else {
         *bserate = petday *
@@ -1224,6 +1262,10 @@ void percolate_unsaturated(
 
 Based on equations from Ryel 2002. @cite Ryel2002
 
+@note This function accepts the input "maxCondroot" which is negative.
+      The value is negative because it's unit is [-bar] in which SOILWAT2's
+      soil water potential operates.
+
 @param[in,out] swc Soil water content in each layer
     (m<SUP>3</SUP>H<SUB>2</SUB>O).
 @param[out] hydred Hydraulic redistribtion for each soil layer
@@ -1341,7 +1383,7 @@ void hydraulic_redistribution(
             */
             if ((GT(swc[i], SW_SiteSim->swcBulk_wiltpt[i]) ||
                  GT(swc[j], SW_SiteSim->swcBulk_wiltpt[j])) &&
-                (lyrFrozen[i] == swFALSE) && (lyrFrozen[j] == swFALSE)) {
+                (EQ(lyrFrozen[i], 0.0)) && (EQ(lyrFrozen[j], 0.0))) {
 
                 /* Identify source layer: from which water is removed */
                 idso = LT(swp[i], swp[j]) ? i : j;
@@ -1365,9 +1407,14 @@ void hydraulic_redistribution(
                 /* Ryel et al. 2002: eq. 6 */
                 /* Convert hourly to daily: assume a fixed day with a 10-hour
                  * night */
-                tmp = 10. / 24. * maxCondroot * (swp[j] - swp[i]) *
-                      fmax(relCondroot[i], relCondroot[j]) * mlyrRootCo[0] *
-                      mlyrRootCo[1] / (1. - mlyrRootCo[0]);
+                tmp = 0.;
+                if (GT(1. - mlyrRootCo[0], 0.) && !EQ(mlyrRootCo[0], 0.) &&
+                    !EQ(mlyrRootCo[1], 0.)) {
+
+                    tmp = 10. / 24. * maxCondroot * (swp[j] - swp[i]) *
+                          fmax(relCondroot[i], relCondroot[j]) * mlyrRootCo[0] *
+                          mlyrRootCo[1] / (1. - mlyrRootCo[0]);
+                }
 
                 /* limit hydred to moisture above swc_min */
                 tmp = copysign(fmin(fabs(tmp), swa[idso]), tmp);
@@ -1552,10 +1599,15 @@ void lyrTemp_to_lyrSoil_temperature(
         temperatureRange[j] = 0.0;
         acc = 0.0;
         n = 0;
-        while (LT(acc, width_Soil[j]) && i <= nlyrTemp + 1) {
+        while (LT(acc, width_Soil[j]) && i <= nlyrTemp) {
             if (EQ(cor[i][j], 0.0)) {
                 // zero cor values indicate next soil temperature layer
                 i++;
+
+                if (i > nlyrTemp) {
+                    // no soil temperature layer left to interpolate with
+                    break;
+                }
             }
 
             if (GT(cor[i][j], 0.0)) {
@@ -1839,6 +1891,37 @@ void SW_ST_init_run(SW_ST_SIM *StRegSimVals) {
 }
 
 /**
+@brief Check the soil temperature time step of a restarted run
+
+`delta_time` (last successful sub-daily time step of the soil temperature
+solver) is read from the cache file of a restarted run. soil_temperature_today()
+starts at `SEC_PER_DAY`, only halves the time step, and gives up (turns off
+soil temperature) at 16 sub-daily steps, i.e., after halving to
+`SEC_PER_DAY` / 32.
+A value outside [`SEC_PER_DAY` / 32, `SEC_PER_DAY`] (e.g., a fill value)
+indicates a corrupt cache file and would run no sub-daily steps,
+an excessive number of steps, or convert an out-of-range
+quotient to unsigned int (undefined behavior).
+
+@param[in] dTime Soil temperature time step read from the cache file [s]
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_ST_check_restart_dtime(double dTime, LOG_INFO *LogInfo) {
+    if (!(isfinite(dTime) && GE(dTime, SEC_PER_DAY / 32.) &&
+          LE(dTime, SEC_PER_DAY))) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cache file: soil temperature time step 'delta_time' = %g s "
+            "is outside of [%g, %g] s; the cache file is corrupt.",
+            dTime,
+            SEC_PER_DAY / 32.,
+            SEC_PER_DAY
+        );
+    }
+}
+
+/**
 @brief Initialize soil temperature for a simulation run.
 
 Calculate soil temperature layer profile and
@@ -1904,6 +1987,17 @@ void SW_ST_setup_run(
             sw_printf("\nCalling soil_temperature_setup\n");
         }
 #endif
+
+        /*
+        A restarted run continues with the time step that was read from the
+        cache file (see SW_ST_check_restart_dtime()).
+        */
+        if (progRestarted) {
+            SW_ST_check_restart_dtime(SW_StRegSimVals->delta_time, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
 
         /*
         Calculate soil temperature layer profile and
@@ -2041,7 +2135,8 @@ void soil_temperature_setup(
 #endif
 
     // if we have too many regression layers then quit
-    if (nRgr + 1 >= MAX_ST_RGR) {
+    // (written to avoid unsigned wrap of `nRgr + 1`)
+    if (nRgr >= MAX_ST_RGR - 1) {
         if (!(*ptr_stError)) {
             (*ptr_stError) = swTRUE;
 
@@ -2050,7 +2145,7 @@ void soil_temperature_setup(
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Too many (n = %d) soil temperature regression layers ... "
+                "Too many (n = %u) soil temperature regression layers ... "
                 "soil temperature will NOT be calculated.",
                 nRgr
             );
@@ -2101,7 +2196,7 @@ void soil_temperature_setup(
                 "(max = %5.2f cm vs. layer = %5.2f cm) ... "
                 "soil temperature will NOT be calculated.",
                 theMaxDepth,
-                depths[nlyrs - 1]
+                (nlyrs > 0) ? depths[nlyrs - 1] : 0.
             );
             return; // Exit function prematurely due to error
         }
@@ -2705,7 +2800,7 @@ void soil_temperature_today(
 
                 otherwise, return with error (and abandon soil temperature)
         */
-    } while (*ptr_stError && Tsoil_not_exploded && Nsteps_per_day <= 16);
+    } while (*ptr_stError && Tsoil_not_exploded && Nsteps_per_day < 16);
 
 
     //------ Range of soil temperature
@@ -2870,11 +2965,18 @@ void surface_temperature(
                default parameter values:
                    t1Param1 = 15; bmLimiter = 300;
                    t1Param2 = -4; t1Param3 = 600
+
+                Original "true" branch formula was
+                    t1Param1 * pet * (1. - aet / pet) *
+                             (1. - biomassCapped / bmLimiter)
+
+                but was modified to what it is now to avoid NaN. It is
+                the same formula
             */
-            offset = LE(biomassCapped, bmLimiter) ?
-                         t1Param1 * pet * (1. - aet / pet) *
-                             (1. - biomassCapped / bmLimiter) :
-                         t1Param2 * (biomassCapped - bmLimiter) / t1Param3;
+            offset =
+                LE(biomassCapped, bmLimiter) ?
+                    t1Param1 * (pet - aet) * (1. - biomassCapped / bmLimiter) :
+                    t1Param2 * (biomassCapped - bmLimiter) / t1Param3;
 
             *meanTempSurface = meanTempAir + offset;
 
@@ -3158,8 +3260,8 @@ void soil_temperature(
     double oldavgLyrTemp[MAX_LAYERS];
     double vwc[MAX_LAYERS] = {0};
     double vwcR[MAX_ST_RGR];
-    double avgLyrTempR[MAX_ST_RGR];
-    double temperatureRangeR[MAX_ST_RGR];
+    double avgLyrTempR[MAX_ST_RGR] = {0.};
+    double temperatureRangeR[MAX_ST_RGR] = {0.};
     double temperatureRange[MAX_LAYERS];
     double surface_range;
 

@@ -37,14 +37,17 @@ fi
 
 #------ MAIN -------------------------------------------------------------------
 declare -a noflags=()
+failedModes="" # modes whose simulation run failed
 
 echo "Run text-based SOILWAT2 on example simulation ..."
 rm -r tests/example/Output_comps-txt > /dev/null 2>&1
 res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "CC=" noflags[@] "txt" "bin_run" 2>&1)
 if [[ "${res}" == *"make failed"* ]]; then
     echo "${res}"
-else
-    cp -R tests/example/Output tests/example/Output_comps-txt > /dev/null 2>&1
+    failedModes="${failedModes} txt"
+elif ! cp -R tests/example/Output tests/example/Output_comps-txt > /dev/null 2>&1; then
+    echo "No output produced."
+    failedModes="${failedModes} txt"
 fi
 
 echo "Run nc-based SOILWAT2 on example simulation ..."
@@ -52,8 +55,10 @@ rm -r tests/example/Output_comps-nc > /dev/null 2>&1
 res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "CC=" noflags[@] "nc" "bin_run" 2>&1)
 if [[ "${res}" == *"make failed"* ]]; then
     echo "${res}"
-else
-    cp -R tests/example/Output tests/example/Output_comps-nc > /dev/null 2>&1
+    failedModes="${failedModes} nc"
+elif ! cp -R tests/example/Output tests/example/Output_comps-nc > /dev/null 2>&1; then
+    echo "No output produced."
+    failedModes="${failedModes} nc"
 fi
 res=$(make clean_example)
 
@@ -65,8 +70,10 @@ if $doParallelSOILWAT2 ; then
     res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "CC=${pCC}" noflags[@] "mpi" "bin_run" 2>&1)
     if [[ "${res}" == *"make failed"* ]]; then
         echo "${res}"
-    else
-        cp -R tests/example/Output tests/example/Output_comps-mpi > /dev/null 2>&1
+        failedModes="${failedModes} mpi"
+    elif ! cp -R tests/example/Output tests/example/Output_comps-mpi > /dev/null 2>&1; then
+        echo "No output produced."
+        failedModes="${failedModes} mpi"
     fi
     res=$(make clean_example)
 
@@ -81,7 +88,11 @@ res=$(Rscript tools/rscripts/Rscript__SW2_output_txt_vs_r_vs_nc.R 2>&1)
 
 echo "${res}"
 
-# Fail if not success
-if [[ "${res}" != *"Success"* ]]; then
+if [ -n "${failedModes}" ]; then
+  echo "* Failure: SOILWAT2 run(s) failed for mode(s):${failedModes}"
+fi
+
+# Fail if not success or if any run failed (comparisons ignore missing modes)
+if [[ "${res}" != *"Success"* ]] || [ -n "${failedModes}" ]; then
   exit 1
 fi

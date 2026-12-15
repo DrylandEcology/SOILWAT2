@@ -77,13 +77,21 @@ void veg_intercepted_water(
     double scale
 );
 
+void litter_pool_capacity(
+    double *capacity,
+    double *cover,
+    double m,
+    const VegTypeRunIn *vegRunIn,
+    const VegTypeIn *vegIn,
+    const VegTypeSim *vegSim,
+    TimeInt doy
+);
+
 void litter_intercepted_water(
     double *ppt_through,
     double *int_lit,
     double *s_lit,
-    double m,
-    double kSmax,
-    double blitter,
+    double capacity,
     double scale
 );
 
@@ -326,6 +334,8 @@ void lyrSoil_to_lyrTemp(
 double surface_temperature_under_snow(double airTempAvg, double snow);
 
 void SW_ST_init_run(SW_ST_SIM *StRegSimVals);
+
+void SW_ST_check_restart_dtime(double dTime, LOG_INFO *LogInfo);
 
 void SW_ST_setup_run(
     SW_ST_SIM *SW_StRegSimVals,

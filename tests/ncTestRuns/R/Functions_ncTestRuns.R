@@ -38,7 +38,8 @@ getRunIDs <- function(nRuns, kcrs, es, grids) {
     es[[kcrs]]
   } else if (identical(nRuns, 2L)) {
     c(2L, es[[kcrs]])
-  } else if (identical(nRuns, 6L)) {
+  } else if (identical(nRuns, length(grids[[kcrs]]))) {
+    # All sites/grid cells of the grid layout
     seq_along(grids[[kcrs]])
   } else {
     stop("Not implemented number of runs: ", nRuns)
@@ -83,22 +84,151 @@ copyInputTemplateNC <- function(filename, template, crsType, list_xyvars) {
   }
 }
 
+#' Copy a netCDF with a contiguous subset of time steps
+#'
+#' @param filename Path to the new netCDF (overwritten if it exists).
+#' @param template Path to the netCDF that is subset.
+#' @param idsTime Contiguous indices (base1) of the time steps to copy.
+#' @param timeName Name of the time dimension.
+#'
+#' @return A logical value: `TRUE` if the netCDF was created.
+#' @noRd
+copyTimeSubsetNC <- function(filename, template, idsTime, timeName = "time") {
+  stopifnot(
+    length(idsTime) > 0L,
+    all(diff(idsTime) == 1L)
+  )
+
+  res <- system2(
+    command = "ncks",
+    # -O = overwrite output file
+    # -h = do not write to the history global attribute
+    # -d = hyperslab of a dimension (indices are base0)
+    args = paste(
+      "-O -h",
+      "-d",
+      paste0(
+        timeName,
+        ",",
+        idsTime[[1L]] - 1L,
+        ",",
+        idsTime[[length(idsTime)]] - 1L
+      ),
+      template,
+      filename
+    )
+  )
+
+  identical(res, 0L) && file.exists(filename)
+}
+
+#' Rewrite a netCDF so that a variable has the requested storage layout
+#'
+#' @param filename Path to the netCDF; the file is replaced.
+#' @param variable Name of the variable that is checked for the requested
+#' layout (all variables of the file are rewritten).
+#' @param storage Either "contiguous" or chunk sizes separated by ";"
+#' in the order of the dimensions of the variable as written by `ncdump`,
+#' e.g., "2;1" for `domain(y, x)` and "4" for `domain(site)`.
+#' @noRd
+setStorageNC <- function(filename, variable, storage) {
+  stopifnot(requireNamespace("RNetCDF"))
+
+  getInfo <- function() {
+    nc <- RNetCDF::open.nc(filename)
+    on.exit(RNetCDF::close.nc(nc), add = TRUE)
+    info <- RNetCDF::var.inq.nc(nc, variable)
+    # RNetCDF reports dimensions and chunk sizes in reverse order of `ncdump`
+    list(
+      dims = rev(
+        vapply(
+          info[["dimids"]],
+          function(id) RNetCDF::dim.inq.nc(nc, id)[["name"]],
+          FUN.VALUE = NA_character_
+        )
+      ),
+      chunksizes = rev(info[["chunksizes"]])
+    )
+  }
+
+  isContiguous <- identical(storage, "contiguous")
+  dims <- getInfo()[["dims"]]
+
+  chunks <- if (!isContiguous) {
+    as.integer(strsplit(storage, split = ";", fixed = TRUE)[[1L]])
+  }
+  stopifnot(isContiguous || length(chunks) == length(dims))
+
+  fname_tmp <- paste0(filename, ".tmp")
+
+  res <- if (isContiguous) {
+    # -d0 = no compression (nccopy then stores variables contiguously);
+    # `ncks --cnk_plc=uck` leaves variables chunked
+    system2(
+      command = "nccopy",
+      args = paste("-d0", shQuote(filename), shQuote(fname_tmp))
+    )
+  } else {
+    # -O = overwrite output
+    # -h = do not write to the history global attribute
+    # --cnk_min = chunk also small variables (default leaves them contiguous)
+    # `nccopy -c` keeps existing chunks
+    system2(
+      command = "ncks",
+      args = paste(
+        "-O -h --cnk_plc=all --cnk_map=dmn --cnk_min=1",
+        paste("--cnk_dmn", paste(dims, chunks, sep = ","), collapse = " "),
+        shQuote(filename),
+        shQuote(fname_tmp)
+      )
+    )
+  }
+  stopifnot(res == 0L, file.rename(from = fname_tmp, to = filename))
+
+  # A wrong storage layout would silently invalidate the test
+  hasChunks <- getInfo()[["chunksizes"]]
+  stopifnot(
+    if (isContiguous) {
+      is.null(hasChunks)
+    } else {
+      isTRUE(all.equal(as.integer(hasChunks), chunks))
+    }
+  )
+
+  invisible(TRUE)
+}
+
+#' Copy a directory
+#'
+#' The directory `from` is copied into a temporary directory inside
+#' `dirname(to)` (i.e., on the same file system, which `file.rename()`
+#' requires) and then renamed to `to`; thus, a directory in `dirname(to)`
+#' with the same basename as `from` is neither used nor modified.
+#'
+#' @param from Path to an existing directory.
+#' @param to Path of the copy; it must not exist, but its parent must exist.
+#'
+#' @return A logical value: `TRUE` if `to` exists after copying.
 copyDir <- function(from, to) {
+  stopifnot(dir.exists(from), dir.exists(dirname(to)), !file.exists(to))
+
+  tmp <- tempfile(pattern = "copyDir_", tmpdir = dirname(to))
+  dir.create(tmp)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+
   file.copy(
     from = from,
-    to = dirname(to),
+    to = tmp,
     overwrite = FALSE,
     recursive = TRUE,
     copy.mode = TRUE,
     copy.date = TRUE
   )
 
-  if (!dir.exists(to)) {
-    file.rename(
-      from = file.path(dirname(to), basename(from)),
-      to = to
-    )
-  }
+  file.rename(
+    from = file.path(tmp, basename(from)),
+    to = to
+  )
 
   dir.exists(to)
 }
@@ -133,6 +263,208 @@ convertUnits <- function(x, hasUnits = "1", newUnits = "1") {
 }
 
 
+#' Convert variables of type `NC_FLOAT` of a netCDF to type `NC_DOUBLE`
+#'
+#' The conversion is exact (every single-precision value is a
+#' double-precision value) and values are copied without any conversion of
+#' missing values. Attributes of type `NC_FLOAT` that describe values of a
+#' converted variable (e.g., `_FillValue`) are converted as well.
+#' Dimensions, other variables and attributes, chunking, and compression
+#' are copied. Groups and user-defined types are not supported.
+#'
+#' @param filename File name of a netCDF; the file is replaced
+#'   if it contains at least one variable of type `NC_FLOAT`.
+#'
+#' @return A logical value: `TRUE` if the file was converted.
+convertFloatToDoubleNC <- function(filename) {
+  stopifnot(requireNamespace("RNetCDF"))
+
+  valueAtts <- c(
+    "_FillValue",
+    "missing_value",
+    "valid_min",
+    "valid_max",
+    "valid_range",
+    "actual_range"
+  )
+
+  fnameTmp <- paste0(filename, ".tmp")
+
+  doConvert <- function() {
+    ncin <- RNetCDF::open.nc(filename)
+    on.exit(RNetCDF::close.nc(ncin), add = TRUE)
+
+    inq <- RNetCDF::file.inq.nc(ncin)
+
+    varInfo <- lapply(
+      seq_len(inq[["nvars"]]) - 1L,
+      function(i) {
+        RNetCDF::var.inq.nc(ncin, i)
+      }
+    )
+
+    isFloat <- vapply(
+      varInfo,
+      function(v) identical(v[["type"]], "NC_FLOAT"),
+      FUN.VALUE = NA
+    )
+
+    if (!any(isFloat)) {
+      return(FALSE)
+    }
+
+    isNC4 <- identical(inq[["format"]], "netcdf4")
+
+    ncout <- RNetCDF::create.nc(
+      fnameTmp,
+      clobber = TRUE,
+      format = inq[["format"]]
+    )
+    on.exit(RNetCDF::close.nc(ncout), add = TRUE)
+
+    copyAttributes <- function(variable, natts, convertFloat = FALSE) {
+      for (ka in seq_len(natts) - 1L) {
+        att <- RNetCDF::att.inq.nc(ncin, variable, ka)
+        RNetCDF::att.put.nc(
+          ncout,
+          variable = variable,
+          name = att[["name"]],
+          type = if (
+            convertFloat &&
+              identical(att[["type"]], "NC_FLOAT") &&
+              att[["name"]] %in% valueAtts
+          ) {
+            "NC_DOUBLE"
+          } else {
+            att[["type"]]
+          },
+          value = RNetCDF::att.get.nc(ncin, variable, ka)
+        )
+      }
+    }
+
+    #--- Global attributes
+    copyAttributes("NC_GLOBAL", inq[["ngatts"]])
+
+    #--- Dimensions
+    dimInfo <- lapply(
+      seq_len(inq[["ndims"]]) - 1L,
+      function(i) {
+        RNetCDF::dim.inq.nc(ncin, i)
+      }
+    )
+    dimNames <- vapply(dimInfo, `[[`, "name", FUN.VALUE = NA_character_)
+    dimLengths <- vapply(dimInfo, `[[`, "length", FUN.VALUE = NA_real_)
+    dimIDs <- vapply(dimInfo, `[[`, "id", FUN.VALUE = NA_integer_)
+
+    for (di in dimInfo) {
+      RNetCDF::dim.def.nc(
+        ncout,
+        dimname = di[["name"]],
+        dimlength = di[["length"]],
+        unlim = di[["unlim"]]
+      )
+    }
+
+    #--- Variables: definitions and attributes
+    for (k in seq_along(varInfo)) {
+      varInf <- varInfo[[k]]
+      ids <- match(varInf[["dimids"]], dimIDs)
+      hasChunks <- isNC4 &&
+        varInf[["ndims"]] > 0L &&
+        !is.null(varInf[["chunksizes"]])
+
+      RNetCDF::var.def.nc(
+        ncout,
+        varname = varInf[["name"]],
+        vartype = if (isFloat[[k]]) "NC_DOUBLE" else varInf[["type"]],
+        dimensions = if (varInf[["ndims"]] > 0L) dimNames[ids] else NA,
+        chunking = if (isNC4 && varInf[["ndims"]] > 0L) hasChunks else NA,
+        chunksizes = if (hasChunks) varInf[["chunksizes"]],
+        deflate = if (hasChunks) varInf[["deflate"]] else NA,
+        shuffle = hasChunks && isTRUE(varInf[["shuffle"]])
+      )
+
+      copyAttributes(
+        varInf[["name"]],
+        varInf[["natts"]],
+        convertFloat = isFloat[[k]]
+      )
+    }
+
+    #--- Variables: values (without conversion of missing values)
+    for (k in seq_along(varInfo)) {
+      varInf <- varInfo[[k]]
+      isChar <- identical(varInf[["type"]], "NC_CHAR")
+
+      if (varInf[["ndims"]] == 0L) {
+        RNetCDF::var.put.nc(
+          ncout,
+          variable = varInf[["name"]],
+          data = RNetCDF::var.get.nc(
+            ncin,
+            varInf[["name"]],
+            rawchar = isChar,
+            na.mode = 3L
+          ),
+          na.mode = 3L
+        )
+      } else {
+        counts <- dimLengths[match(varInf[["dimids"]], dimIDs)]
+
+        if (all(counts > 0L)) {
+          RNetCDF::var.put.nc(
+            ncout,
+            variable = varInf[["name"]],
+            data = RNetCDF::var.get.nc(
+              ncin,
+              varInf[["name"]],
+              collapse = FALSE,
+              rawchar = isChar,
+              na.mode = 3L
+            ),
+            start = rep(1L, length(counts)),
+            count = counts,
+            na.mode = 3L
+          )
+        }
+      }
+    }
+
+    TRUE
+  }
+
+  isConverted <- doConvert()
+
+  if (isConverted) {
+    stopifnot(file.rename(from = fnameTmp, to = filename))
+  }
+
+  isConverted
+}
+
+
+#' Convert netCDF inputs of type `NC_FLOAT` of a simulation run to `NC_DOUBLE`
+#'
+#' @param path Path to a simulation run (with netCDF inputs in `"Input_nc/"`).
+#'
+#' @return A logical value: `TRUE` if at least one netCDF was converted.
+#'
+#' @seealso [convertFloatToDoubleNC()]
+convertFloatInputsToDouble <- function(path) {
+  fnames <- list.files(
+    path = file.path(path, "Input_nc"),
+    pattern = "\\.nc$",
+    recursive = TRUE,
+    full.names = TRUE
+  )
+
+  res <- vapply(fnames, convertFloatToDoubleNC, FUN.VALUE = NA)
+
+  any(res)
+}
+
+
 replaceOldNames <- function(x, newNames, oldNames) {
   ids <- match(x, oldNames, nomatch = 0L)
   x[ids > 0L] <- newNames[ids]
@@ -153,6 +485,181 @@ appendToMessage <- function(hasMsg, newMsg) {
 
 #' Arbitrarily chosen value to test feature to end simulation on any day of year
 valueEarlyEndDate <- function() c(year = 2010L, doy = 25L)
+
+#' Spin-up parameters of reference runs and testRuns with spin-up
+#'
+#' Used by the scripts that create reference runs (script 00) and testRuns
+#' (script 01) so that their spin-up settings agree.
+#' A scope of several years samples spin-up years from several weather files
+#' of testRuns with weather in files of several years; with seed 11 (default of
+#' `SpinupSeed`), a duration of 3 years includes a year after the first file
+#' of 3-year files that start in 1979 (a duration of 2 years does not).
+#'
+#' @return A named list of values by tag of `domain.in`.
+getSpinupParam <- function() {
+  list(SpinupScope = 5L, SpinupDuration = 3L)
+}
+
+
+#--- * Modified test weather ------
+
+#' Days with missing air temperature of test weather
+#'
+#' Used by the scripts that create reference runs (script 00) and testRuns
+#' (script 01) so that their weather agrees.
+#' Each day lies after the first year of the example weather (1980) and the
+#' same day of the previous year has valid air temperature; thus, a stale
+#' mean air temperature from the previous year would go undetected.
+#'
+#' @return A data frame with columns "Year", "DOY", and "variable"
+#'   (column name of the missing variable).
+getMissingTempDays <- function() {
+  data.frame(
+    Year = c(1981L, 1985L, 1985L, 1985L, 1990L),
+    DOY = c(196L, 100L, 101L, 102L, 200L),
+    variable = c("Tmax_C", "Tmax_C", "Tmax_C", "Tmin_C", "Tmin_C")
+  )
+}
+
+#' Create test weather from the example weather
+#'
+#' Used by the scripts that create reference runs (script 00) and testRuns
+#' (script 01) so that their weather agrees.
+#'
+#' @param x A data frame of daily weather with columns "Year", "DOY",
+#'   "Tmax_C", "Tmin_C", "PPT_cm", and "rHavg_pct" in a standard calendar
+#'   (see `rSOILWAT2::dbW_weatherData_to_dataframe()`).
+#' @param dailyHumidity A character string: "no" (no daily humidity),
+#'   "hurs" (daily relative humidity [%]), or "huss" (daily specific
+#'   humidity [g kg-1]).
+#' @param missingTemp A character string: "yes" sets air temperature on the
+#'   days of `getMissingTempDays()` to missing (`NA`), "no" does not.
+#' @param elevation A numeric value. Site elevation [m a.s.l.];
+#'   required if `dailyHumidity` is "huss".
+#' @param nDigits An integer value. Number of digits of humidity values.
+#'
+#' @return `x` with a column "hurs" or "huss" if requested by
+#'   `dailyHumidity`, and with missing air temperature if requested by
+#'   `missingTemp`.
+#'
+#' @section Details:
+#'   * Relative humidity is the daily relative humidity of the example
+#'     weather (`x[["rHavg_pct"]]`).
+#'   * Specific humidity is calculated from that relative humidity and from
+#'     mean daily air temperature (before air temperature is set to missing)
+#'     with saturation vapor pressure of Tetens (1930), atmospheric pressure
+#'     from elevation (Allen et al. 1998, eq. 7), and
+#'     `q = 0.622 e / (p - 0.378 e)`; values are plausible but need not
+#'     agree with those of SOILWAT2.
+createTestWeather <- function(
+  x,
+  dailyHumidity = c("no", "hurs", "huss"),
+  missingTemp = c("no", "yes"),
+  elevation = NULL,
+  nDigits = 4L
+) {
+  dailyHumidity <- match.arg(dailyHumidity)
+  missingTemp <- match.arg(missingTemp)
+
+  vars <- c("Year", "DOY", "Tmax_C", "Tmin_C", "PPT_cm", "rHavg_pct")
+  stopifnot(
+    vars %in% colnames(x),
+    !anyNA(x[, vars, drop = FALSE])
+  )
+
+  if (identical(dailyHumidity, "hurs")) {
+    x[["hurs"]] <- round(x[["rHavg_pct"]], digits = nDigits)
+  }
+
+  if (identical(dailyHumidity, "huss")) {
+    stopifnot(is.finite(elevation))
+    tavg <- (x[["Tmax_C"]] + x[["Tmin_C"]]) / 2.0
+    # Saturation vapor pressure [kPa]
+    svp <- 0.6108 * exp(17.27 * tavg / (tavg + 237.3))
+    # Actual vapor pressure [kPa]
+    vp <- x[["rHavg_pct"]] / 100.0 * svp
+    # Atmospheric pressure [kPa]
+    pressure <- 101.3 * ((293.0 - 0.0065 * elevation) / 293.0)^5.26
+    # Specific humidity [g kg-1]
+    x[["huss"]] <- round(
+      1000.0 * 0.622 * vp / (pressure - 0.378 * vp),
+      digits = nDigits
+    )
+  }
+
+  if (identical(missingTemp, "yes")) {
+    mdays <- getMissingTempDays()
+    for (k in seq_len(nrow(mdays))) {
+      ids <- which(
+        x[["Year"]] == mdays[k, "Year"] & x[["DOY"]] == mdays[k, "DOY"]
+      )
+      stopifnot(length(ids) == 1L)
+      x[ids, mdays[k, "variable"]] <- NA
+    }
+  }
+
+  x
+}
+
+#' Write test weather as SOILWAT2 daily weather text files
+#'
+#' @param x A data frame as returned by `createTestWeather()`.
+#' @param path A character string. Path to the folder of the weather files.
+#' @param prefix A character string. Prefix of the weather file names
+#'   (followed by the year).
+#'
+#' @return Invisibly, the names of the written files.
+#'
+#' @section Details:
+#'   Columns are day of year, maximum and minimum air temperature [C],
+#'   precipitation [cm], and, if present, daily relative humidity [%]
+#'   ("hurs") or specific humidity [g kg-1] ("huss"), i.e., the order of the
+#'   corresponding flags in `weathsetup.in`. Missing values are written as
+#'   999 (`SW_MISSING`).
+writeTestWeatherTxt <- function(x, path, prefix = "weath") {
+  varsHumidity <- intersect(c("hurs", "huss"), colnames(x))
+  stopifnot(length(varsHumidity) <= 1L)
+  vars <- c("DOY", "Tmax_C", "Tmin_C", "PPT_cm", varsHumidity)
+
+  years <- unique(x[["Year"]])
+  fnames <- file.path(path, paste0(prefix, ".", years))
+
+  for (k in seq_along(years)) {
+    xy <- x[x[["Year"]] == years[[k]], vars, drop = FALSE]
+    xy[] <- lapply(
+      xy,
+      function(v) {
+        res <- as.character(v)
+        res[is.na(v)] <- "999"
+        res
+      }
+    )
+    writeLines(
+      c(
+        paste0("#", paste(vars, collapse = "\t")),
+        apply(xy, MARGIN = 1L, FUN = paste, collapse = "\t")
+      ),
+      con = fnames[[k]]
+    )
+  }
+
+  invisible(fnames)
+}
+
+#' Replace mean monthly values of a variable in `climate.in`
+#'
+#' @param filename A character string. Path to `climate.in`.
+#' @param tag A character string. Regular expression that matches the comment
+#'   line above the values.
+#' @param values A numeric vector of twelve monthly values.
+setTxtClimate <- function(filename, tag, values) {
+  stopifnot(length(values) == 12L)
+  fin <- readLines(filename)
+  idLine <- grep(pattern = tag, x = fin)
+  stopifnot(length(idLine) == 1L, idLine < length(fin))
+  fin[[idLine + 1L]] <- paste(values, collapse = "\t")
+  writeLines(fin, con = filename)
+}
 
 
 #--- * SOILWAT2-related functions ------
@@ -652,6 +1159,68 @@ invokeSW2 <- function(
   list(res, msg = msg)
 }
 
+#' Read regular expressions of expected log messages
+#'
+#' @param filename File name with one regular expression per line.
+#'
+#' @return A character vector (without empty lines);
+#' of length zero if the file does not exist.
+readLogExclusionPatterns <- function(filename) {
+  res <- if (file.exists(filename)) readLines(filename) else character(0L)
+  res[nzchar(trimws(res))] # an empty pattern would match every message
+}
+
+#' Read messages from the log files of a SOILWAT2 run
+#'
+#' Log files are "logfile.log" and, in mpi mode, "rank_*_logfile.log".
+#'
+#' @param path_run Path to the simulation run, i.e., the parent of "logs".
+#' @param exclusionPatterns Regular expressions (character vector);
+#' lines that match any of them are removed.
+#'
+#' @return A character vector with the remaining lines of all log files;
+#' of length zero if there are none.
+readLogMessages <- function(path_run, exclusionPatterns = NULL) {
+  res <- list.files(
+    path = file.path(path_run, "logs"),
+    pattern = "logfile.log",
+    full.names = TRUE
+  ) |>
+    lapply(readLines) |>
+    unlist() |>
+    as.character()
+
+  for (pattern in exclusionPatterns) {
+    res <- grep(pattern, x = res, value = TRUE, invert = TRUE)
+  }
+
+  res
+}
+
+#' Check if a reference run is complete
+#'
+#' @param path_run Path to the reference run.
+#' @param expectFailure A logical value. Is SOILWAT2 expected to fail?
+#'
+#' @return A logical value: `TRUE` if the run produced output netCDFs and did
+#' not log any error or, if `expectFailure`, if the run logged an error.
+isReferenceComplete <- function(path_run, expectFailure = FALSE) {
+  hasError <- any(
+    grepl("ERROR:", x = readLogMessages(path_run), fixed = TRUE)
+  )
+
+  if (expectFailure) {
+    return(hasError)
+  }
+
+  fnames <- list.files(
+    path = file.path(path_run, "Output"),
+    pattern = "\\.nc$"
+  )
+
+  length(fnames) > 0L && !hasError
+}
+
 #' Start the simulation but stop before the simulation end date;
 #' then, restart simulation from cache file until the end date.
 #' @noRd
@@ -735,10 +1304,99 @@ runSW2WithRestart <- function(
   }
 }
 
+#' Length of the time dimension of a netCDF
+#' @noRd
+getNCTimeLength <- function(filename) {
+  stopifnot(requireNamespace("RNetCDF"))
+
+  xnc <- RNetCDF::open.nc(filename)
+  on.exit(RNetCDF::close.nc(xnc))
+
+  RNetCDF::dim.inq.nc(xnc, "time")[["length"]]
+}
+
+#' Create output files that are only partly extended
+#'
+#' Reproduces a time extension that was stopped during setup: extend all output
+#' files and then put back the previous files of all output keys except
+#' `"TEMP"`, the first output key that SOILWAT2 extends. This gives the same
+#' state each time; stopping SOILWAT2 with a signal would depend on timing.
+#'
+#' @param extendFun A function without arguments that extends all output files
+#' without simulating any day.
+#' @return The value returned by `extendFun()`.
+#' @noRd
+extendOutputPartly <- function(path_inputs, extendFun) {
+  dir_output <- file.path(path_inputs, "Output")
+  dir_previous <- file.path(path_inputs, "Output-previous")
+
+  fnames <- list.files(dir_output, pattern = "\\.nc$")
+  isExtended <- startsWith(fnames, "TEMP_")
+  stopifnot(any(isExtended), !all(isExtended))
+  fnamesPrevious <- fnames[!isExtended]
+
+  getTimeLengths <- function() {
+    vapply(
+      file.path(dir_output, fnames),
+      getNCTimeLength,
+      FUN.VALUE = NA_real_
+    )
+  }
+
+  timeLengths1 <- getTimeLengths()
+
+  dir.create(dir_previous)
+  on.exit(unlink(dir_previous, recursive = TRUE))
+  stopifnot(
+    file.copy(
+      from = file.path(dir_output, fnamesPrevious),
+      to = dir_previous
+    )
+  )
+
+  res <- extendFun()
+
+  stopifnot(
+    file.copy(
+      from = file.path(dir_previous, fnamesPrevious),
+      to = dir_output,
+      overwrite = TRUE
+    )
+  )
+
+  # Check that only the files of the first output key are extended
+  timeLengths2 <- getTimeLengths()
+  if (!identical(unname(timeLengths2 > timeLengths1), isExtended)) {
+    res[["msg"]] <- appendToMessage(
+      res[["msg"]],
+      "Error: failed to create partly extended output files."
+    )
+  }
+
+  res
+}
+
 #' Set the simulation end date to a date before the final end date;
 #' then, run the simulation to the temporary end date;
 #' update the end date to the final date and
 #' restart simulation from cache file until the end date.
+#'
+#' @param extensionType A character string. All types have a final end date of
+#' 2010-365; they differ in the temporary end date:
+#'   * `"extend0"`: 2010-365, i.e., no extension
+#'   * `"extend1"`: 1990-365
+#'   * `"extend2"`: 2009-100
+#'   * `"extend1interrupted"`: as `"extend1"`, but the extension is stopped
+#'     during setup when only some of the output files are extended; then, the
+#'     extension is resumed (requires output with unlimited time)
+#'   * `"raiseEndTrimmed"`: 1999-045, i.e., the last year of the first 20-year
+#'     stride; the end date is raised before the simulation is complete.
+#'     SOILWAT2 is expected to fail because output files are trimmed to the
+#'     temporary end date.
+#'   * `"raiseEndRenamed"`: 1990-365, i.e., an earlier year of the first
+#'     20-year stride; the end date is raised before the simulation is complete.
+#'     SOILWAT2 is expected to fail because names of trimmed output files
+#'     change with the end year and the files with earlier output are not found.
 #' @noRd
 runSW2WithTimeExtension <- function(
   sw2,
@@ -749,7 +1407,14 @@ runSW2WithTimeExtension <- function(
   renameDomainTemplate = FALSE,
   extensionType = NULL
 ) {
-  implementedExtensionTypes <- paste0("extend", 0L:2L)
+  implementedExtensionTypes <- c(
+    "extend0",
+    "extend1",
+    "extend2",
+    "extend1interrupted",
+    "raiseEndTrimmed",
+    "raiseEndRenamed"
+  )
   if (is.null(extensionType) || !extensionType %in% implementedExtensionTypes) {
     stop(
       "StopExtend type = ",
@@ -759,6 +1424,9 @@ runSW2WithTimeExtension <- function(
     )
   }
 
+  # The end date is raised before the simulation is complete
+  isRaisedEarly <- extensionType %in% c("raiseEndTrimmed", "raiseEndRenamed")
+
   # Specify temporary simulation end date
   fname <- file.path(path_inputs, "Input", "domain.in")
   setTxtInput(
@@ -767,15 +1435,26 @@ runSW2WithTimeExtension <- function(
     value = switch(
       EXPR = extensionType,
       extend0 = 2010L, # temporary = final end date (no extension)
-      extend1 = 1990L, # temporary end date during first 20-year stride
-      extend2 = 2009L # temporary end date during second 20-year stride
+      extend1 = ,
+      extend1interrupted = ,
+      raiseEndRenamed = 1990L, # during first 20-year stride
+      extend2 = 2009L, # during second 20-year stride
+      # last year of first 20-year stride: otherwise, names of trimmed output
+      # files would change with the end date
+      raiseEndTrimmed = 1999L
     )
   )
-  if (identical(extensionType, "extend2")) {
+  # Temporary end date is mid-year
+  tmpEndDoy <- switch(
+    EXPR = extensionType,
+    extend2 = 100L,
+    raiseEndTrimmed = 45L
+  )
+  if (!is.null(tmpEndDoy)) {
     setTxtInput(
       filename = fname,
       tag = "EndDoy",
-      value = 100L # temporary end date is mid-year
+      value = tmpEndDoy
     )
   }
 
@@ -795,12 +1474,14 @@ runSW2WithTimeExtension <- function(
   )
 
   # Second step: simulate until temporary end date
+  # (or stop earlier if the end date is raised for an incomplete simulation)
   res2 <- invokeSW2(
     sw2 = sw2,
     path_inputs = path_inputs,
     mode = mode,
     nTasks = nTasks,
-    mpiExecutor = mpiExecutor
+    mpiExecutor = mpiExecutor,
+    simulateCountDays = if (isRaisedEarly) 400L
   )
 
   progressMade2 <- getSW2StartDay(
@@ -818,11 +1499,32 @@ runSW2WithTimeExtension <- function(
       tag = "EndYear",
       value = 2010L
     )
-    if (identical(extensionType, "extend2")) {
+    if (!is.null(tmpEndDoy)) {
       setTxtInput(
         filename = fname,
         tag = "EndDoy",
         value = 365L
+      )
+    }
+
+    # Interrupted extension: only some of the output files are extended
+    if (identical(extensionType, "extend1interrupted")) {
+      resInterrupted <- extendOutputPartly(
+        path_inputs = path_inputs,
+        extendFun = function() {
+          invokeSW2(
+            sw2 = sw2,
+            path_inputs = path_inputs,
+            mode = mode,
+            nTasks = nTasks,
+            mpiExecutor = mpiExecutor,
+            prepare = TRUE
+          )
+        }
+      )
+      res2 <- list(
+        c(res2[[1L]], resInterrupted[[1L]]),
+        msg = appendToMessage(res2[["msg"]], resInterrupted[["msg"]])
       )
     }
 
@@ -881,7 +1583,7 @@ runSW2WithTimeExtension <- function(
 #' If not `NULL`: set the simulation end date to a date before the final
 #' end date; then, run the simulation to the temporary end date; update the
 #' end date to the final date and restart simulation from cache file until
-#' the end date.
+#' the end date. See `extensionType` of `runSW2WithTimeExtension()`.
 #' @noRd
 runSW2 <- function(
   sw2,
@@ -1227,14 +1929,335 @@ printColoredDF <- function(x, vars) {
   }
 }
 
+#' Parse the command-line argument that selects test runs
+#'
+#' @param x A character string with comma-separated test run numbers,
+#'   e.g., "1,2,51".
+#' @param available Integer vector. Numbers of the existing test runs.
+#'
+#' @return Integer vector with the selected test runs;
+#'   all `available` test runs if `x` is a negative number.
+#' @noRd
+parseTestRuns <- function(x, available) {
+  ids <- suppressWarnings(
+    as.integer(
+      strsplit(x, split = ",", fixed = TRUE)[[1L]]
+    )
+  )
+
+  if (length(ids) == 1L && isTRUE(ids < 0L)) {
+    return(available)
+  }
+
+  if (length(ids) == 0L || !all(ids %in% available)) {
+    stop(
+      "Requested test runs ",
+      shQuote(x),
+      " are not a comma-separated list of existing test runs.",
+      call. = FALSE
+    )
+  }
+
+  ids
+}
+
+
+#' Limit the number of parallel jobs so that cores are not oversubscribed
+#'
+#' Each job runs SOILWAT2 with `nTasks` processes in mpi mode.
+#'
+#' @return Number of parallel jobs (integer).
+#' @noRd
+limitJobs <- function(jobs, swMode, nTasks = NULL, mpiExecutor = NULL) {
+  if (jobs <= 1L || !identical(swMode, "mpi")) {
+    return(jobs)
+  }
+
+  if (is.null(nTasks)) {
+    message("Option '--jobs' requires '--ntasks' in mpi mode: use 1 job.")
+    return(1L)
+  }
+
+  if (identical(mpiExecutor, "srun")) {
+    message("Option '--jobs' is not implemented for 'srun': use 1 job.")
+    return(1L)
+  }
+
+  maxJobs <- max(1L, parallel::detectCores() %/% nTasks, na.rm = TRUE)
+  if (jobs > maxJobs) {
+    message(
+      "Reduce the number of jobs from ",
+      jobs,
+      " to ",
+      maxJobs,
+      " (",
+      nTasks,
+      " MPI tasks per job)."
+    )
+  }
+
+  min(jobs, maxJobs)
+}
+
+
+#' Initialize the netCDF libraries of the R packages before forking
+#'
+#' The first use of `ncdf4` or `RNetCDF` within a forked process crashes on
+#' macOS; it works if the parent process has opened a file before.
+#'
+#' @param fn File name of any netCDF.
+#' @noRd
+initializeNCLibraries <- function(fn) {
+  ncdf4::nc_close(ncdf4::nc_open(fn))
+  RNetCDF::close.nc(RNetCDF::open.nc(fn))
+}
+
+
+#' Call a function for `1, ..., n` in parallel and report results in order
+#'
+#' @param n Number of function calls.
+#' @param fun A function with one argument (the number of the call).
+#' @param jobs Number of calls that are executed at the same time,
+#'   each by a forked process (if larger than 1).
+#' @param onResult A function with two arguments (the number of the call and
+#'   its result) that is called by the parent process in order of the numbers
+#'   and as early as possible. The result is `NULL` if the forked process
+#'   died.
+#' @noRd
+runJobs <- function(n, fun, jobs = 1L, onResult) {
+  if (jobs <= 1L) {
+    for (k in seq_len(n)) {
+      onResult(k, fun(k))
+    }
+    return(invisible(NULL))
+  }
+
+  res <- vector(mode = "list", length = n)
+  isDone <- logical(n)
+  running <- list()
+  kStart <- 1L # next call to start
+  kReport <- 1L # next call to report
+
+  while (kReport <= n) {
+    while (length(running) < jobs && kStart <= n) {
+      running[[as.character(kStart)]] <- parallel::mcparallel(
+        fun(kStart),
+        name = kStart
+      )
+      kStart <- kStart + 1L
+    }
+
+    # Returns NULL if no job finished within the timeout [seconds];
+    # warns if a process died without returning a result
+    finished <- suppressWarnings(
+      parallel::mccollect(running, wait = FALSE, timeout = 1)
+    )
+
+    for (id in names(finished)) {
+      k <- as.integer(id)
+      res[k] <- finished[id]
+      isDone[[k]] <- TRUE
+      running[[id]] <- NULL
+    }
+
+    while (kReport <= n && isDone[[kReport]]) {
+      onResult(kReport, res[[kReport]])
+      res[kReport] <- list(NULL)
+      kReport <- kReport + 1L
+    }
+  }
+
+  invisible(NULL)
+}
+
+
 printReportRow <- function(x, colored = FALSE) {
-  x <- do.call(sprintf, args = c(fmt = "%13s%12s%9s%23s%14s", as.list(x)))
+  x <- do.call(sprintf, args = c(fmt = "%13s%12s%9s%27s%14s", as.list(x)))
   cat(msg = if (isTRUE(colored)) colorTestReport(x) else x, fill = TRUE)
 }
 
 
 findExampleSiteIndex <- function(id, domain) {
   which(domain == id, arr.ind = length(dim(domain)) == 2L)
+}
+
+
+#' Read values of a variable from a netCDF opened with `ncdf4`
+#'
+#' Equivalent to
+#' `RNetCDF::var.get.nc(nc, var, collapse = FALSE, unpack = unpack)`
+#' (unpacked values may differ by rounding): numeric values are of type double,
+#' degenerate dimensions are kept, and values outside the valid range are `NA`.
+#' The valid range is defined by attributes `valid_range`, `valid_min`, and
+#' `valid_max`; if absent, then it ends before the fill value, i.e., before
+#' `_FillValue` or the default fill value of the netCDF type (except bytes).
+#'
+#' @param nc An open netCDF (class `"ncdf4"`).
+#' @param var Name of a variable (including coordinate variables) in `nc`.
+#' @param unpack Logical. Apply attributes `scale_factor` and `add_offset`.
+#' @noRd
+getVarNC <- function(nc, var, unpack = TRUE) {
+  x <- ncdf4::ncvar_get(
+    nc,
+    varid = var,
+    collapse_degen = FALSE,
+    raw_datavals = TRUE
+  )
+  if (is.character(x)) {
+    return(x)
+  }
+  storage.mode(x) <- "double"
+
+  getAtt <- function(att) {
+    tmp <- ncdf4::ncatt_get(nc, varid = var, attname = att)
+    if (isTRUE(tmp[["hasatt"]])) as.double(tmp[["value"]])
+  }
+
+  validRange <- getAtt("valid_range")
+  validMin <- if (is.null(validRange)) getAtt("valid_min") else validRange[[1L]]
+  validMax <- if (is.null(validRange)) getAtt("valid_max") else validRange[[2L]]
+
+  if (is.null(validMin) && is.null(validMax)) {
+    fill <- getAtt("_FillValue")
+
+    if (is.null(fill) && var %in% names(nc[["var"]])) {
+      fill <- switch(
+        EXPR = nc[["var"]][[var]][["prec"]],
+        double = ,
+        float = 9.969209968386869e36, # NC_FILL_DOUBLE, NC_FILL_FLOAT
+        int = -2147483647.0, # NC_FILL_INT
+        short = -32767.0, # NC_FILL_SHORT
+        `unsigned int` = 4294967295.0, # NC_FILL_UINT
+        `unsigned short` = 65535.0, # NC_FILL_USHORT
+        NULL
+      )
+    }
+
+    # -2147483648 is `NA_integer_` in R, i.e., values are already NA
+    if (isTRUE(is.finite(fill))) {
+      x[if (fill > 0.0) x >= fill else x <= fill] <- NA
+    }
+  } else {
+    x[x < max(validMin, -Inf) | x > min(validMax, Inf)] <- NA
+  }
+
+  if (isTRUE(unpack)) {
+    scaleFactor <- getAtt("scale_factor")
+    addOffset <- getAtt("add_offset")
+    if (!is.null(scaleFactor)) {
+      x <- x * scaleFactor
+    }
+    if (!is.null(addOffset)) {
+      x <- x + addOffset
+    }
+  }
+
+  x
+}
+
+#' Read all variables of a netCDF
+#'
+#' `RNetCDF::open.nc()` runs a garbage collection for each opened file which
+#' dominates run time if many files are read; therefore, use `ncdf4` here.
+#'
+#' @param fn File name of a netCDF.
+#' @param cache An environment or `NULL`. If an environment, then
+#'   the content of `fn` is read from file only once and kept in `cache`.
+#'
+#' @return A list with elements
+#'   * `vals`: named list with the (unpacked) values of each variable; equal to
+#'     `RNetCDF::read.nc(nc, collapse = FALSE, unpack = TRUE)`
+#'   * `varDims`: named list with the dimension names of each variable
+#'     in order of the R array
+#'   * `dimSizes`: named vector with the size of each dimension
+#'   * `timeAtts`: named list with `units` and `calendar` of each
+#'     coordinate variable
+#'   * `globalAtts`: named list of the global attributes
+readAllNC <- function(fn, cache = NULL) {
+  stopifnot(requireNamespace("ncdf4"))
+
+  if (!is.null(cache) && exists(fn, envir = cache, inherits = FALSE)) {
+    return(get(fn, envir = cache, inherits = FALSE))
+  }
+
+  nc <- ncdf4::nc_open(fn)
+  on.exit(ncdf4::nc_close(nc), add = TRUE)
+
+  # `ncdf4` lists coordinate variables as dimensions;
+  # combine them with the other variables in order of the file
+  coords <- Filter(
+    function(d) isTRUE(d[["dimvarid"]][["id"]] >= 0L),
+    nc[["dim"]]
+  )
+  ids <- c(
+    vapply(nc[["var"]], function(v) v[["id"]][["id"]], FUN.VALUE = NA_real_),
+    vapply(coords, function(d) d[["dimvarid"]][["id"]], FUN.VALUE = NA_real_)
+  )
+  varDims <- c(
+    lapply(
+      nc[["var"]],
+      function(v) {
+        vapply(v[["dim"]], function(d) d[["name"]], FUN.VALUE = NA_character_)
+      }
+    ),
+    lapply(coords, function(d) d[["name"]])
+  )[order(ids)]
+
+  vars <- names(varDims)
+
+  res <- list(
+    vals = lapply(
+      stats::setNames(nm = vars),
+      function(var) getVarNC(nc, var)
+    ),
+    varDims = varDims,
+    dimSizes = vapply(
+      nc[["dim"]],
+      function(d) as.integer(d[["len"]]),
+      FUN.VALUE = NA_integer_
+    ),
+    timeAtts = lapply(coords, function(d) d[c("units", "calendar")]),
+    globalAtts = ncdf4::ncatt_get(nc, varid = 0L)
+  )
+
+  if (!is.null(cache)) {
+    assign(fn, res, envir = cache)
+  }
+
+  res
+}
+
+#' Read a netCDF variable with its dimension names and units
+#'
+#' @param fn File name of a netCDF.
+#' @param var Name of a variable in `fn`.
+#'
+#' @return A list with elements `x` (values as array; a 1-D variable is
+#'   returned as 1-D array; packed values are not unpacked), `dims`
+#'   (dimension names in order of the R array), and `units` (value of the units
+#'   attribute, or "1" if absent).
+readVarNC <- function(fn, var) {
+  stopifnot(requireNamespace("ncdf4"))
+
+  nc <- ncdf4::nc_open(fn)
+  on.exit(ncdf4::nc_close(nc), add = TRUE)
+
+  units <- ncdf4::ncatt_get(nc, varid = var, attname = "units")
+
+  list(
+    x = getVarNC(nc, var, unpack = FALSE),
+    # Dimension names in order of the R array
+    dims = if (var %in% names(nc[["var"]])) {
+      vapply(
+        nc[["var"]][[var]][["dim"]],
+        function(d) d[["name"]],
+        FUN.VALUE = NA_character_
+      )
+    } else {
+      var # coordinate variable
+    },
+    units = if (isTRUE(units[["hasatt"]])) units[["value"]] else "1"
+  )
 }
 
 
@@ -1248,9 +2271,9 @@ readUnitsAttributeNC <- function(fname, var) {
 }
 
 
-getGlobalAtt <- function(xnc, att) {
-  tmp <- try(RNetCDF::att.get.nc(xnc, "NC_GLOBAL", att), silent = TRUE)
-  if (inherits(tmp, "try-error")) NA_character_ else tmp
+getGlobalAtt <- function(x, att) {
+  tmp <- x[["globalAtts"]][[att]]
+  if (is.null(tmp)) NA_character_ else tmp
 }
 
 #' Length of a week of a netCDF with weekly output
@@ -1258,7 +2281,7 @@ getGlobalAtt <- function(xnc, att) {
 #' Exampines the global attribute `"time_coverage_resolution"`
 #' (ISO 8601 duration, e.g., "P7D") or time bounds.
 #'
-#' @param xnc An open netCDF.
+#' @param x Content of a netCDF, see [readAllNC()].
 #' @param useTimeBounds A logical value. If the netCDF lacks the global
 #' attribute `"time_coverage_resolution"`, then use the most common width
 #' of the time bounds instead.
@@ -1266,14 +2289,12 @@ getGlobalAtt <- function(xnc, att) {
 #' @return Number of days per week (integer);
 #' `NA` if the global attribute "frequency" is not "week" or
 #' if the length of weeks cannot be determined.
-getWeekLengthNC <- function(xnc, useTimeBounds = FALSE) {
-  stopifnot(requireNamespace("RNetCDF"))
-
-  if (!identical(getGlobalAtt(xnc, "frequency"), "week")) {
+getWeekLengthNC <- function(x, useTimeBounds = FALSE) {
+  if (!identical(getGlobalAtt(x, "frequency"), "week")) {
     return(NA_integer_)
   }
 
-  tcr <- getGlobalAtt(xnc, "time_coverage_resolution")
+  tcr <- getGlobalAtt(x, "time_coverage_resolution")
 
   if (!is.na(tcr)) {
     if (grepl("^P[0-9]+D$", tcr)) {
@@ -1283,9 +2304,9 @@ getWeekLengthNC <- function(xnc, useTimeBounds = FALSE) {
     }
   } else if (isTRUE(useTimeBounds)) {
     stopifnot(
-      startsWith(RNetCDF::att.get.nc(xnc, "time", "units"), "days since")
+      startsWith(x[["timeAtts"]][["time"]][["units"]], "days since")
     )
-    tbnds <- matrix(RNetCDF::var.get.nc(xnc, "time_bnds"), nrow = 2L)
+    tbnds <- matrix(x[["vals"]][["time_bnds"]], nrow = 2L)
     tmp <- table(round(tbnds[2L, ] - tbnds[1L, ])) |>
       sort(decreasing = TRUE)
     as.integer(names(tmp)[[1L]])
@@ -1989,7 +3010,14 @@ listOutputWeather <- function(var, varTag, path) {
     var = var
   )
 
-  c(res, list(units = readUnitsAttributeNC(res[["fname"]], var)))
+  c(
+    res,
+    list(
+      units = if (length(fname) > 0L) {
+        readUnitsAttributeNC(res[["fname"]], var)
+      }
+    )
+  )
 }
 
 
@@ -1999,51 +3027,156 @@ zeroOutNestedList <- function(x) {
   relist(tmp)
 }
 
-getDimInfoNC <- function(nc, vars, dimName) {
-  stopifnot(requireNamespace("RNetCDF"))
-
+#' Position and size of a dimension of variables
+#'
+#' @param x Content of a netCDF, see [readAllNC()].
+#' @noRd
+getDimInfoNC <- function(x, vars, dimName) {
   res <- vector(mode = "list", length = length(vars))
   names(res) <- vars
 
-  nDims <- RNetCDF::file.inq.nc(nc)[["ndims"]]
-  dimInfo <- lapply(
-    seq_len(nDims) - 1L,
-    function(id) RNetCDF::dim.inq.nc(nc, id)
-  )
-
-  idDim <- NULL
-  nDim <- NULL
-
-  for (k in seq_len(nDims)) {
-    if (isTRUE(identical(dimInfo[[k]][["name"]], dimName))) {
-      idDim <- dimInfo[[k]][["id"]]
-      nDim <- dimInfo[[k]][["length"]]
-      break
-    }
-  }
-
-  if (is.null(idDim) && is.null(nDim)) {
+  if (!dimName %in% names(x[["dimSizes"]])) {
     return(res)
   }
 
   for (k in seq_along(vars)) {
-    tmp <- RNetCDF::var.inq.nc(nc, variable = vars[[k]])[["dimids"]]
-
-    idDimRequested <- which(tmp == idDim)
-    hasDim <- length(idDimRequested) > 0L
+    idDim <- which(x[["varDims"]][[vars[[k]]]] == dimName)
+    hasDim <- length(idDim) > 0L
 
     res[[k]] <- list(
-      idDim = if (hasDim) idDimRequested,
-      nDim = if (hasDim) nDim
+      idDim = if (hasDim) idDim,
+      nDim = if (hasDim) x[["dimSizes"]][[dimName]]
     )
   }
 
   res
 }
 
-compareNC <- function(
-  fn,
+#' Check that exactly the non-masked sites/grid cells were simulated
+#'
+#' A completed simulation has `progress_status` equal to one at every
+#' non-masked site/grid cell and fill values elsewhere; independently of that,
+#' output has values only at non-masked sites/grid cells.
+#'
+#' @param path Path to a completed testRun.
+#' @return A message describing mismatches; an empty string if there are none.
+#' @noRd
+compareDomainMask <- function(path) {
+  formatRuns <- function(x) toString(which(as.vector(x)))
+
+  dom <- readVarNC(file.path(path, "Input_nc", "domain.nc"), "domain")
+  isActive <- !is.na(dom[["x"]])
+
+  resMsg <- NULL
+
+  #--- Compare progress status against domain
+  prog <- readVarNC(
+    file.path(path, "Input_nc", "progress.nc"),
+    "progress_status"
+  )
+  isDone <- !is.na(prog[["x"]]) & prog[["x"]] == 1L
+
+  if (!identical(as.vector(isDone), as.vector(isActive))) {
+    resMsg <- paste0(
+      "Completed runs in progress_status (",
+      formatRuns(isDone),
+      ") differ from non-masked domain (",
+      formatRuns(isActive),
+      ")."
+    )
+  }
+
+  #--- Compare output against domain
+  fname_out <- list.files(
+    file.path(path, "Output"),
+    pattern = "^TEMP_.*[.]nc$",
+    full.names = TRUE
+  )
+
+  if (length(fname_out) > 0L) {
+    out <- readVarNC(fname_out[[1L]], "tasmax")
+    ids <- match(dom[["dims"]], out[["dims"]])
+    stopifnot(!anyNA(ids))
+    hasOutput <- apply(!is.na(out[["x"]]), ids, any)
+
+    if (!identical(as.vector(hasOutput), as.vector(isActive))) {
+      resMsg <- c(
+        resMsg,
+        paste0(
+          "Runs with values in ",
+          basename(fname_out[[1L]]),
+          " (",
+          formatRuns(hasOutput),
+          ") differ from non-masked domain (",
+          formatRuns(isActive),
+          ")."
+        )
+      )
+    }
+  } else {
+    resMsg <- c(resMsg, "No TEMP output to compare against domain.")
+  }
+
+  paste(resMsg, collapse = " ")
+}
+
+
+#' Locate the output netCDFs that correspond to reference netCDFs
+#'
+#' Names of output netCDFs are `<outkey>_<startYear>-<endYear>_<period>.nc`
+#' where the years are the start and end of an output stride.
+#'
+#' @param fnamesRef File names of reference netCDFs.
+#' @param path Path to the output of a test run.
+#' @param simEndYear End year of the test run: output is not expected for
+#'   reference netCDFs that start later.
+#' @param ignoreEndYear Logical. Ignore the end year of output strides to
+#'   locate files. The last stride of a test run may end earlier than the one of
+#'   the reference (if the simulation ends earlier) or later (if the output
+#'   stride is not trimmed to the simulated time).
+#'
+#' @return A data.frame with the columns `ref` (expected elements of
+#'   `fnamesRef`) and `out` (corresponding file name; `NA` if missing).
+#' @noRd
+locateOutputNCs <- function(
+  fnamesRef,
   path,
+  simEndYear,
+  ignoreEndYear = FALSE
+) {
+  getStartYear <- function(x) {
+    as.integer(sub("^.+_([0-9]{4})-(?:[0-9]{4}|Inf)_.+$", "\\1", basename(x)))
+  }
+
+  makeKey <- function(x) {
+    x <- basename(x)
+    if (isTRUE(ignoreEndYear)) {
+      sub("(_[0-9]{4})-(?:[0-9]{4}|Inf)_", "\\1_", x)
+    } else {
+      x
+    }
+  }
+
+  fnamesRef <- fnamesRef[getStartYear(fnamesRef) <= simEndYear]
+  fnamesOut <- list.files(path = path, pattern = ".nc$", full.names = TRUE)
+
+  data.frame(
+    ref = fnamesRef,
+    out = fnamesOut[match(makeKey(fnamesRef), makeKey(fnamesOut))],
+    stringsAsFactors = FALSE
+  )
+}
+
+#' Compare an output netCDF against the corresponding reference netCDF
+#'
+#' @param fnRef File name of the reference netCDF.
+#' @param fn File name of the output netCDF, see [locateOutputNCs()].
+#' @param cacheRef,cache Environments or `NULL`, see [readAllNC()].
+#' @return A message describing differences; an empty string if there are none.
+#' @noRd
+compareNC <- function(
+  fnRef,
+  fn,
   vars_required,
   vars_other,
   checkMethod = c("values", "valuesFirst365", "structure"),
@@ -2054,23 +3187,21 @@ compareNC <- function(
   earlyEndDate = NULL,
   trimOutputToSimulationTime = TRUE,
   wkdays = 7L,
-  tolerance = sqrt(.Machine[["double.eps"]])
+  tolerance = sqrt(.Machine[["double.eps"]]),
+  cacheRef = NULL,
+  cache = NULL
 ) {
-  stopifnot(requireNamespace("RNetCDF"))
   checkMethod <- match.arg(checkMethod)
 
   resMsg <- NULL
 
-  ncref <- RNetCDF::open.nc(fn)
-  on.exit(RNetCDF::close.nc(ncref), add = TRUE)
-  # collapse = T: 1x1 -> 1
-  xref <- RNetCDF::read.nc(ncref, collapse = FALSE, unpack = TRUE)
+  ncref <- readAllNC(fnRef, cache = cacheRef)
+  xref <- ncref[["vals"]]
 
-  nc2 <- RNetCDF::open.nc(file.path(path, basename(fn)))
-  on.exit(RNetCDF::close.nc(nc2), add = TRUE)
-  x2 <- RNetCDF::read.nc(nc2, collapse = FALSE, unpack = TRUE)
-  x2TimeUnits <- RNetCDF::att.get.nc(nc2, "time", attribute = "units")
-  x2Calendar <- RNetCDF::att.get.nc(nc2, "time", attribute = "calendar")
+  nc2 <- readAllNC(fn, cache = cache)
+  x2 <- nc2[["vals"]]
+  x2TimeUnits <- nc2[["timeAtts"]][["time"]][["units"]]
+  x2Calendar <- nc2[["timeAtts"]][["time"]][["calendar"]]
 
   vars_shared <- intersect(names(xref), names(x2))
   vars_test <- setdiff(vars_shared, vars_other)
@@ -2120,7 +3251,14 @@ compareNC <- function(
         timeUnits = x2TimeUnits,
         timeCalendar = x2Calendar,
         startYear = max(simStartYear, yrs[[1L]]),
-        endYear = min(simEndYear, yrs[[2L]]),
+        # Files of fixed-length strides cover the entire stride if not trimmed
+        endYear = if (
+          isTRUE(trimOutputToSimulationTime) || !is.finite(yrs[[2L]])
+        ) {
+          min(simEndYear, yrs[[2L]])
+        } else {
+          yrs[[2L]]
+        },
         simEndYear = simEndYear,
         earlyEndDate = earlyEndDate,
         trimOutputToSimulationTime = trimOutputToSimulationTime,
@@ -2138,8 +3276,8 @@ compareNC <- function(
       # Identify shared time and subset
       tmpTime <- sharedDates(
         timeValues1 = xref[["time"]],
-        timeUnits1 = RNetCDF::att.get.nc(ncref, "time", attribute = "units"),
-        calendar1 = RNetCDF::att.get.nc(ncref, "time", attribute = "calendar"),
+        timeUnits1 = ncref[["timeAtts"]][["time"]][["units"]],
+        calendar1 = ncref[["timeAtts"]][["time"]][["calendar"]],
         timeValues2 = x2[["time"]],
         timeUnits2 = x2TimeUnits,
         calendar2 = x2Calendar,
@@ -2240,12 +3378,10 @@ compareNCWeather <- function(
   input,
   output,
   idExampleSite,
+  simStartDoy = 1L,
   tolerance = sqrt(.Machine[["double.eps"]])
 ) {
-  stopifnot(
-    requireNamespace("RNetCDF"),
-    requireNamespace("units")
-  )
+  stopifnot(requireNamespace("units"))
 
   resMsg <- NULL
 
@@ -2259,21 +3395,17 @@ compareNCWeather <- function(
     return(resMsg)
   }
 
-  ncin <- RNetCDF::open.nc(input[["fname"]])
-  on.exit(RNetCDF::close.nc(ncin), add = TRUE)
-  xin <- RNetCDF::read.nc(ncin, collapse = FALSE, unpack = TRUE)
+  ncin <- readAllNC(input[["fname"]])
+  xin <- ncin[["vals"]]
 
   xlk <- if (
     length(input[["lookup"]]) == 1L && file.exists(input[["lookup"]])
   ) {
-    nclk <- RNetCDF::open.nc(input[["lookup"]])
-    on.exit(RNetCDF::close.nc(nclk), add = TRUE)
-    RNetCDF::read.nc(nclk, collapse = FALSE, unpack = TRUE)
+    readAllNC(input[["lookup"]])[["vals"]]
   }
 
-  ncout <- RNetCDF::open.nc(output[["fname"]])
-  on.exit(RNetCDF::close.nc(ncout), add = TRUE)
-  xout <- RNetCDF::read.nc(ncout, collapse = FALSE, unpack = TRUE)
+  ncout <- readAllNC(output[["fname"]])
+  xout <- ncout[["vals"]]
 
   if (isTRUE(!input[["var"]] %in% names(xin))) {
     resMsg <- paste(
@@ -2330,19 +3462,11 @@ compareNCWeather <- function(
 
     tmpTime <- sharedDates(
       timeValues1 = xin[[inTimeName]],
-      timeUnits1 = RNetCDF::att.get.nc(ncin, inTimeName, attribute = "units"),
-      calendar1 = RNetCDF::att.get.nc(
-        ncin,
-        inTimeName,
-        attribute = "calendar"
-      ),
+      timeUnits1 = ncin[["timeAtts"]][[inTimeName]][["units"]],
+      calendar1 = ncin[["timeAtts"]][[inTimeName]][["calendar"]],
       timeValues2 = xout[[outTimeName]],
-      timeUnits2 = RNetCDF::att.get.nc(ncout, outTimeName, attribute = "units"),
-      calendar2 = RNetCDF::att.get.nc(
-        ncout,
-        outTimeName,
-        attribute = "calendar"
-      ),
+      timeUnits2 = ncout[["timeAtts"]][[outTimeName]][["units"]],
+      calendar2 = ncout[["timeAtts"]][[outTimeName]][["calendar"]],
       methodLeapDay = "SW2"
     )
 
@@ -2386,6 +3510,18 @@ compareNCWeather <- function(
       units::set_units(value = output[["units"]], mode = "standard") |>
       units::drop_units()
 
+    # Days with missing input: output is imputed, i.e., compare only days
+    # with input values
+    currentVals[is.na(targetVals)] <- NA
+
+    # Output starts on StartDoy: days before StartDoy must lack output
+    # (assumes that shared time starts on January 1 of the first year)
+    if (simStartDoy > 1L) {
+      targetVals <- as.vector(targetVals)
+      currentVals <- as.vector(currentVals)
+      targetVals[seq_len(simStartDoy - 1L)] <- NA
+    }
+
     msg <- all.equal(
       target = targetVals,
       current = currentVals,
@@ -2425,13 +3561,318 @@ compareNCWeather <- function(
   resMsg
 }
 
+#' Check index lookup values independently of SOILWAT2
+#'
+#' For each input group that uses an index file created by SOILWAT2,
+#' compute the expected input site or cell of every domain site or cell
+#' from coordinates alone and compare it with the written index values.
+#'
+#' Expected matches:
+#'   * site-based input: an input site with the same coordinates as the
+#'     domain point (within `spatialTol`)
+#'   * gridded input with 1-D coordinates: on each axis, the nearest cell
+#'     center (ties accepted); the domain point must lie within the grid,
+#'     i.e., within half a cell spacing of the nearest center (or within
+#'     `spatialTol` for a 1x1 grid)
+#'   * gridded input with 2-D coordinates: the nearest cell center
+#'     (no check of the grid extent)
+#'
+#' @param path Path to a test run.
+#' @param spatialTol Tolerance for matching coordinates, i.e., the value of
+#'   `SpatialTolerance` in `Input/domain.in` of the test run.
+#' @param geoVars Names of the geographic coordinate variables
+#'   (longitude, latitude) in the domain file.
+#' @param maxReport Maximal number of mismatches reported per input group.
+#'
+#' @return A character string: empty if all index values are as expected,
+#'   otherwise a description of the mismatches.
+checkIndexLookups <- function(
+  path,
+  spatialTol,
+  geoVars = c("lon", "lat"),
+  maxReport = 3L
+) {
+  #--- Helpers
+  normLon <- function(x) ((x + 180) %% 360) - 180
+
+  # Values of `v` for every element of the domain array (column-major)
+  expandToDomain <- function(v, ddims, dsizes) {
+    stopifnot(all(v[["dims"]] %in% ddims))
+    idx <- as.matrix(expand.grid(lapply(dsizes, seq_len)))
+    colnames(idx) <- ddims
+    v[["x"]][idx[, v[["dims"]], drop = FALSE]]
+  }
+
+  fmt <- function(y, x) sprintf("(%.6g, %.6g)", y, x)
+
+  #--- Inputs and domain
+  tsv <- utils::read.delim(
+    file.path(path, "Input_nc", "SW2_netCDF_input_variables.tsv"),
+    check.names = FALSE
+  )
+  doNC <- as.character(tsv[["Do nc-input?"]]) == "1"
+
+  stopifnot(is.numeric(spatialTol), length(spatialTol) == 1L, spatialTol >= 0)
+  tiny <- max(spatialTol, 1e-9)
+
+  idDom <- which(
+    tsv[["SW2 input group"]] == "inDomain" & tsv[["SW2 variable"]] == "domain"
+  )
+  fnDom <- file.path(path, tsv[idDom, "ncFileName"])
+  dom <- readVarNC(fnDom, tsv[idDom, "ncVarName"])
+  ddims <- dom[["dims"]]
+  dsizes <- dim(dom[["x"]])
+  # Masked (inactive) sites or grid cells have no index values
+  # (`_FillValue` of the domain variable is read as NA)
+  activePoints <- which(!is.na(as.vector(dom[["x"]])))
+  domXYNames <- c(tsv[idDom, "ncXAxisName"], tsv[idDom, "ncYAxisName"])
+
+  resMsg <- NULL
+
+  for (grp in setdiff(unique(tsv[["SW2 input group"]]), "inDomain")) {
+    ids <- which(tsv[["SW2 input group"]] == grp & doNC)
+    idIdx <- ids[tsv[ids, "SW2 variable"] == "indexSpatial"]
+    if (length(idIdx) != 1L || length(ids) < 2L) {
+      next
+    }
+
+    fnIdx <- file.path(path, tsv[idIdx, "ncFileName"])
+    if (!file.exists(fnIdx)) {
+      next
+    }
+
+    #--- Input file and its coordinates
+    idIn <- setdiff(ids, idIdx)[[1L]]
+    fnIn <- tsv[idIn, "ncFileName"]
+    fnIn <- if (grepl("%", fnIn, fixed = TRUE)) {
+      list.files(
+        path = file.path(path, dirname(fnIn)),
+        pattern = paste0(
+          "^",
+          strsplit(basename(fnIn), split = "%", fixed = TRUE)[[1L]][[1L]]
+        ),
+        full.names = TRUE
+      )[[1L]]
+    } else {
+      file.path(path, fnIn)
+    }
+
+    isInSite <- identical(tsv[idIn, "ncDomainType"], "s")
+    isInGeo <- identical(
+      tsv[idIn, "ncCRSGridMappingName"],
+      "latitude_longitude"
+    )
+
+    inX <- readVarNC(fnIn, tsv[idIn, "ncXAxisName"])
+    inY <- readVarNC(fnIn, tsv[idIn, "ncYAxisName"])
+
+    #--- Domain coordinates in the CRS (and units) of the input
+    dvX <- readVarNC(fnDom, if (isInGeo) geoVars[[1L]] else domXYNames[[1L]])
+    dvY <- readVarNC(fnDom, if (isInGeo) geoVars[[2L]] else domXYNames[[2L]])
+    qx <- expandToDomain(dvX, ddims, dsizes)
+    qy <- expandToDomain(dvY, ddims, dsizes)
+
+    if (isInGeo) {
+      qx <- normLon(qx)
+      inX[["x"]][] <- normLon(inX[["x"]])
+    } else {
+      inX[["x"]][] <- convertUnits(
+        as.vector(inX[["x"]]),
+        inX[["units"]],
+        dvX[["units"]]
+      )
+      inY[["x"]][] <- convertUnits(
+        as.vector(inY[["x"]]),
+        inY[["units"]],
+        dvY[["units"]]
+      )
+    }
+
+    # Signed difference in x (longitude wrapped for geographic inputs)
+    dX <- function(a, b) if (isInGeo) normLon(a - b) else a - b
+
+    #--- Compare written with expected index values
+    bad <- NULL
+
+    if (isInSite) {
+      wS <- expandToDomain(
+        readVarNC(fnIdx, "site_index"),
+        ddims,
+        dsizes
+      )
+      nIn <- length(inX[["x"]])
+
+      for (i in activePoints) {
+        isMatch <- abs(dX(inX[["x"]], qx[[i]])) <= tiny &
+          abs(inY[["x"]] - qy[[i]]) <= tiny
+        w <- wS[[i]]
+        okW <- !is.na(w) && w >= 0 && w < nIn && isMatch[[w + 1L]]
+
+        if (!okW) {
+          bad <- c(
+            bad,
+            paste0(
+              "simulation site/gridcell ",
+              fmt(qy[[i]], qx[[i]]),
+              " has site_index ",
+              w,
+              if (!is.na(w) && w >= 0 && w < nIn) {
+                paste0(
+                  " at ",
+                  fmt(inY[["x"]][[w + 1L]], inX[["x"]][[w + 1L]])
+                )
+              },
+              if (any(isMatch)) {
+                paste0("; expected ", toString(which(isMatch) - 1L))
+              } else {
+                "; no input site matches (run should have failed)"
+              }
+            )
+          )
+        }
+      }
+    } else {
+      wY <- expandToDomain(readVarNC(fnIdx, "y_index"), ddims, dsizes)
+      wX <- expandToDomain(readVarNC(fnIdx, "x_index"), ddims, dsizes)
+
+      if (length(inX[["dims"]]) == 1L) {
+        #--- Gridded input with 1-D coordinates
+        cy <- as.vector(inY[["x"]])
+        cx <- as.vector(inX[["x"]])
+        ny <- length(cy)
+        nx <- length(cx)
+
+        # Half cell spacing (1x1: spatialTol; one-row/column: other axis)
+        hy <- if (ny > 1L) min(abs(diff(cy))) / 2 else NA_real_
+        hx <- if (nx > 1L) min(abs(dX(cx[-1L], cx[-nx]))) / 2 else NA_real_
+        if (is.na(hy) && is.na(hx)) {
+          hy <- hx <- spatialTol
+        } else if (is.na(hy)) {
+          hy <- hx
+        } else if (is.na(hx)) {
+          hx <- hy
+        }
+
+        for (i in activePoints) {
+          dy <- abs(cy - qy[[i]])
+          dx <- abs(dX(cx, qx[[i]]))
+          isInside <- min(dy) <= hy + tiny && min(dx) <= hx + tiny
+          wy <- wY[[i]]
+          wx <- wX[[i]]
+          hasW <- !is.na(wy) &&
+            !is.na(wx) &&
+            wy >= 0 &&
+            wy < ny &&
+            wx >= 0 &&
+            wx < nx
+          okW <- isInside &&
+            hasW &&
+            dy[[wy + 1L]] <= min(dy) + tiny &&
+            dx[[wx + 1L]] <= min(dx) + tiny
+
+          if (!okW) {
+            bad <- c(
+              bad,
+              paste0(
+                "simulation site/gridcell ",
+                fmt(qy[[i]], qx[[i]]),
+                " has [y_index, x_index] [",
+                wy,
+                ", ",
+                wx,
+                "]",
+                if (hasW) paste0(" at ", fmt(cy[[wy + 1L]], cx[[wx + 1L]])),
+                if (isInside) {
+                  paste0(
+                    "; expected [",
+                    toString(which(dy <= min(dy) + tiny) - 1L),
+                    ", ",
+                    toString(which(dx <= min(dx) + tiny) - 1L),
+                    "]"
+                  )
+                } else {
+                  "; point lies outside the input grid (run should have failed)"
+                }
+              )
+            )
+          }
+        }
+      } else {
+        #--- Gridded input with 2-D coordinates: nearest cell center
+        yDim <- tsv[idIn, "ncYDimName"]
+        xDim <- tsv[idIn, "ncXDimName"]
+        stopifnot(c(yDim, xDim) %in% inX[["dims"]])
+        cy <- as.vector(inY[["x"]])
+        cx <- as.vector(inX[["x"]])
+        posInX <- as.matrix(expand.grid(lapply(dim(inX[["x"]]), seq_len)))
+        colnames(posInX) <- inX[["dims"]]
+
+        for (i in activePoints) {
+          dxs <- dX(cx, qx[[i]]) * if (isInGeo) cos(qy[[i]] * pi / 180) else 1
+          dist <- sqrt((cy - qy[[i]])^2 + dxs^2)
+          wy <- wY[[i]]
+          wx <- wX[[i]]
+          k <- which(posInX[, yDim] == wy + 1L & posInX[, xDim] == wx + 1L)
+          okW <- length(k) == 1L && dist[[k]] <= min(dist) + tiny
+
+          if (!okW) {
+            kb <- which(dist <= min(dist) + tiny)
+            bad <- c(
+              bad,
+              paste0(
+                "simulation site/gridcell ",
+                fmt(qy[[i]], qx[[i]]),
+                " has [y_index, x_index] [",
+                wy,
+                ", ",
+                wx,
+                "]",
+                "; expected [",
+                toString(posInX[kb, yDim] - 1L),
+                ", ",
+                toString(posInX[kb, xDim] - 1L),
+                "]"
+              )
+            )
+          }
+        }
+      }
+    }
+
+    if (length(bad) > 0L) {
+      resMsg <- c(
+        resMsg,
+        paste0(
+          basename(fnIdx),
+          " (",
+          grp,
+          "): ",
+          length(bad),
+          " of ",
+          length(qx),
+          " simulation sites/gridcells with unexpected index: ",
+          paste(utils::head(bad, maxReport), collapse = " | "),
+          if (length(bad) > maxReport) " | ..."
+        )
+      )
+    }
+  }
+
+  paste(resMsg, collapse = " ")
+}
+
+
+#' Check that two directories contain equal netCDFs
+#'
+#' @param cache1,cache2 Environments or `NULL`, see [readAllNC()].
+#' @noRd
 compareEqualityNCs <- function(
   dir1,
   dir2,
-  tolerance = sqrt(.Machine[["double.eps"]])
+  tolerance = sqrt(.Machine[["double.eps"]]),
+  cache1 = NULL,
+  cache2 = NULL
 ) {
-  stopifnot(requireNamespace("RNetCDF"))
-
   tag1 <- shQuote(file.path(basename(dirname(dir1)), basename(dir1)))
   tag2 <- shQuote(file.path(basename(dirname(dir2)), basename(dir2)))
 
@@ -2464,15 +3905,11 @@ compareEqualityNCs <- function(
   }
 
   for (k in seq_along(testFileNames)) {
-    nc1 <- RNetCDF::open.nc(file.path(dir1, testFileNames[[k]]))
-    nc2 <- RNetCDF::open.nc(file.path(dir2, testFileNames[[k]]))
     tmp <- all.equal(
-      RNetCDF::read.nc(nc1, unpack = TRUE),
-      RNetCDF::read.nc(nc2, unpack = TRUE),
+      readAllNC(file.path(dir1, testFileNames[[k]]), cache = cache1)[["vals"]],
+      readAllNC(file.path(dir2, testFileNames[[k]]), cache = cache2)[["vals"]],
       tolerance = tolerance
     )
-    RNetCDF::close.nc(nc1)
-    RNetCDF::close.nc(nc2)
     if (!isTRUE(tmp)) {
       im <- im + 1L
       resMsg[[im]] <- paste(

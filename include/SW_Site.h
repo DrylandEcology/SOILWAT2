@@ -346,11 +346,11 @@ void SW_SIT_new_year(
 
 void SW_SIT_init_run(
     SW_VEGPROD_INPUTS *SW_VegProdIn,
+    SW_VEGPROD_SIM *SW_VegProdSim,
     SW_SITE_INPUTS *SW_SiteIn,
     SW_SITE_RUN_INPUTS *SW_SiteRunIn,
     SW_SITE_SIM *SW_SiteSim,
     SW_SOIL_RUN_INPUTS *SW_SoilRunIn,
-    VegTypeIn *vegIn,
     LyrIndex n_layers,
     LOG_INFO *LogInfo
 );
@@ -383,20 +383,19 @@ void SW_SWRC_read(
     LOG_INFO *LogInfo
 );
 
-void add_deepdrain_layer(
-    SW_SITE_SIM *SW_SiteSim, LyrIndex n_layers, Bool deepdrain
-);
+void add_deepdrain_layer(SW_SITE_SIM *SW_SiteSim, LyrIndex n_layers);
 
 void set_soillayers(
     SW_VEGPROD_INPUTS *SW_VegProdIn,
+    SW_VEGPROD_SIM *SW_VegProdSim,
     SW_SITE_INPUTS *SW_SiteIn,
     SW_SITE_RUN_INPUTS *SW_SiteRunIn,
     SW_SITE_SIM *SW_SiteSim,
     SW_SOIL_RUN_INPUTS *SW_SoilRunIn,
-    VegTypeIn veg[],
     LyrIndex nlyrs,
     const double *dmax,
-    const double *bd,
+    const double *soilDensity,
+    unsigned int type_soilDensityInput,
     const double *f_gravel,
     const double *evco,
     const double *trco_treeNL,
@@ -423,9 +422,17 @@ void derive_TranspRgnBounds(
     const double TranspRgnDepths[],
     const LyrIndex n_layers,
     const double width[],
-    double transp_coeff[][MAX_LAYERS],
     LOG_INFO *LogInfo
 );
+
+
+#ifdef SWDEBUG
+// Test hooks: function pointers to static functions, defined in the source
+// file (declared here so that the compiler checks the signatures)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+extern double (*test_soilLayerWeightRange)(double, double, double, double);
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
 
 
 #ifdef __cplusplus

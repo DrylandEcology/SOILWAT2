@@ -520,6 +520,83 @@ void timeStringISO8601(char *timeString, unsigned int stringLength) {
     }
 }
 
+/**
+@brief First and last simulated day of a calendar year
+
+The first year of a simulation starts on `startstart`,
+the last year ends on `endend` (both apply to a single-year simulation),
+and all other years are complete calendar years.
+
+@param[in] year Calendar year
+@param[in] startYr Start year of the simulation
+@param[in] endYr End year of the simulation
+@param[in] startstart First day in first calendar year of the simulation runs
+@param[in] endend Last day in last calendar year of the simulation runs
+@param[out] firstdoy First simulated day of `year` (base1)
+@param[out] lastdoy Last simulated day of `year` (base1)
+*/
+void Time_get_sim_doys(
+    TimeInt year,
+    TimeInt startYr,
+    TimeInt endYr,
+    TimeInt startstart,
+    TimeInt endend,
+    TimeInt *firstdoy,
+    TimeInt *lastdoy
+) {
+    *firstdoy = (year == startYr) ? startstart : 1;
+    *lastdoy = (year == endYr) ? endend : Time_get_lastdoy_y(year);
+}
+
+/**
+@brief Complete calendar years of a simulation
+
+A year is complete if all of its days are within
+`[startYr-startstart, endYr-endend]`.
+
+@param[in] startYr Start year of the simulation
+@param[in] endYr End year of the simulation
+@param[in] startstart First day in first calendar year of the simulation
+@param[in] endend Last day in last calendar year of the simulation
+@param[out] firstYr First complete year (valid only if the return value > 0)
+@param[out] lastYr Last complete year (valid only if the return value > 0)
+
+@return Number of complete years
+*/
+TimeInt Time_get_complete_years(
+    TimeInt startYr,
+    TimeInt endYr,
+    TimeInt startstart,
+    TimeInt endend,
+    TimeInt *firstYr,
+    TimeInt *lastYr
+) {
+    *firstYr = (startstart > 1) ? startYr + 1 : startYr;
+    *lastYr = (endend < Time_get_lastdoy_y(endYr)) ? endYr - 1 : endYr;
+
+    return (*lastYr + 1 > *firstYr) ? *lastYr + 1 - *firstYr : 0;
+}
+
+/**
+@brief Convert a simulation day counter into a calendar date
+
+@param[in] startYr Start year of the simulation
+@param[in] firstSimDoy First simulated day of `startYr` (simulation day 1)
+@param[in] simDay Simulation day counter (base1)
+@param[out] year Calendar year of `simDay`
+@param[out] doy Day of year of `simDay` (base1)
+*/
+void Time_sim_day_to_date(
+    TimeInt startYr,
+    TimeInt firstSimDoy,
+    TimeInt simDay,
+    TimeInt *year,
+    TimeInt *doy
+) {
+    *doy = simDay + firstSimDoy - 1;
+    *year = Time_sim_day_to_year(startYr, doy);
+}
+
 /*
 @brief Calculate the number of days within a set of given years
 
@@ -534,20 +611,17 @@ TimeInt Time_years_to_days(
     TimeInt startYr, TimeInt endYr, TimeInt startstart, TimeInt endend
 ) {
     TimeInt year;
+    TimeInt firstdoy;
+    TimeInt lastdoy;
 
     TimeInt totalDays = 0;
-    TimeInt daysInYear;
 
     for (year = startYr; year <= endYr; year++) {
-        daysInYear = Time_get_lastdoy_y(year);
+        Time_get_sim_doys(
+            year, startYr, endYr, startstart, endend, &firstdoy, &lastdoy
+        );
 
-        if (year == startYr) {
-            daysInYear = daysInYear - startstart + 1;
-        } else if (year == endYr) {
-            daysInYear = endend;
-        }
-
-        totalDays += daysInYear;
+        totalDays += lastdoy - firstdoy + 1;
     }
 
     return totalDays;

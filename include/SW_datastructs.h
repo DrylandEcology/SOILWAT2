@@ -150,6 +150,21 @@ typedef struct {
 
     /** Whether spinup should be performed before a simulation is run */
     Bool spinup;
+
+    /** Last sampled spin-up year (0 if spin-up years have not been drawn);
+        source of weather that fills days outside the output period,
+        see fill_weather_blocks() of SW_Control.c */
+    TimeInt lastYear;
+
+    /** Sampled spin-up years (calendar years), array of size #nYears;
+        drawn by SW_CTL_prepare_simulation() and simulated by
+        SW_CTL_run_spinup() (NULL if not drawn).
+        Owned by \ref SW_DOMAIN.SW_SpinUp; the copy in
+        \ref SW_MODEL_INPUTS.SW_SpinUp is NULL. */
+    TimeInt *years;
+
+    /** Number of sampled spin-up years in #years */
+    TimeInt nYears;
 } SW_SPINUP;
 
 /* =================================================== */
@@ -211,6 +226,10 @@ typedef struct {
                            due exiting before simulations were complete
                            in a previous */
 
+    /** SW_CTL_prepare_simulation() has run since the last
+        SW_CTL_init_run(); required before the first simulated day */
+    Bool simPrepared;
+
 #ifdef STEPWAT
     /* Variables from GlobalType (STEPWAT2) used in SOILWAT2 */
     IntUS runModelIterations;
@@ -222,10 +241,12 @@ typedef struct {
     // Data for (optional) spinup (copied from SW_DOMAIN)
     SW_SPINUP SW_SpinUp;
 
-    TimeInt startyr;    /**< First calendar year of simulation run */
-    TimeInt endyr;      /**< Last calendar year of simulation run */
-    TimeInt startstart; /**< First day of year to simulate in first year */
-    TimeInt endend;     /**< Last day of year to simulate in last year */
+    TimeInt startyr;     /**< First calendar year of simulation run */
+    TimeInt endyr;       /**< Last calendar year of simulation run */
+    TimeInt startstart;  /**< First day of year to simulate in first year */
+    TimeInt endend;      /**< Last day of year to simulate in last year */
+    TimeInt firstSimDoy; /**< First simulated day of the first year
+                              (see \ref SW_DOMAIN.firstSimDoy) */
 
 #ifdef STEPWAT
     /* Variables from GlobalType (STEPWAT2) used in SOILWAT2 */
@@ -279,6 +300,9 @@ typedef struct {
     int **ncOutVarIDs[SW_OUTNKEYS];
     size_t *outTimeSizes[SW_OUTNPERIODS]; /**< Holds x output file time sizes
                                                for each output period */
+    size_t *outTimeChunks[SW_OUTNKEYS][SW_OUTNPERIODS]; /**< Length of the time
+                                  chunks of each output file for each output
+                                  key and period; 0 if unknown */
     unsigned int numOutFiles;
     int openOutFileIDs[SW_OUTNKEYS][SW_OUTNPERIODS];
 #endif
@@ -440,6 +464,23 @@ typedef struct {
     /** Soil layer weights for accumulation from 0 to 100 cm depth */
     /* Used only by metric_xxx() */
     double slWeight100[MAX_LAYERS];
+
+    /** Soil layer weights for accumulation from 0 to 20 cm depth */
+    double slWeight000to020[MAX_LAYERS];
+
+    /** Soil layer weights for accumulation from 20 to 60 cm depth */
+    double slWeight020to060[MAX_LAYERS];
+
+    /** Soil layer weights for accumulation from 60 cm to the soil bottom */
+    double slWeight060toMAX[MAX_LAYERS];
+
+    /** At least one soil layer contributes to the depth range from
+        20 to 60 cm, i.e., any `slWeight020to060` > 0 */
+    Bool hasLyrs020to060;
+
+    /** At least one soil layer contributes to the depth range from
+        60 cm to the soil bottom, i.e., any `slWeight060toMAX` > 0 */
+    Bool hasLyrs060toMAX;
 
     /** Soil water content per layer held at a tension of -3.0 MPa */
     /* Used only by metric_xxx() */
@@ -732,6 +773,17 @@ typedef struct {
           - column \ref WUE_INDEX holds water-use-efficiency multipliers
           - rows represent years */
         *co2_multipliers[NVEGTYPES][2];
+
+    double
+        /** Critical soil water potential below which vegetation cannot sustain
+          transpiration [-bar];
+          user input from file `Input/veg.in` */
+        SWPcrit[NVEGTYPES];
+
+    double
+        // storing values in same order as defined in STEPWAT2/rgroup.in
+        // (0=tree, 1=shrub, 2=grass, 3=forb)
+        critSoilWater[NVEGTYPES];
 } VegTypeSim;
 
 /** Data type that is static through every simulation run describing
@@ -790,12 +842,6 @@ typedef struct {
           conductance for water;
           user input from file `Input/veg.in` */
         shapeCond[NVEGTYPES];
-
-    double
-        /** Critical soil water potential below which vegetation cannot sustain
-          transpiration [-bar];
-          user input from file `Input/veg.in` */
-        SWPcrit[NVEGTYPES];
 
     double
         /** Parameter for vegetation interception;
@@ -907,6 +953,10 @@ typedef struct {
 
     /* Indices to keep track of the first/last values when taking averages */
     IntU shortIndex, longIndex;
+
+    // `rank_SWPcrits[k]` hold the vegetation type at rank `k` of
+    // decreasingly sorted critical SWP values
+    int rank_SWPcrits[NVEGTYPES];
 } SW_VEGPROD_SIM;
 
 /** Data type to describe the surface cover of a SOILWAT2 simulation run */
@@ -926,15 +976,6 @@ typedef struct {
       availability should be calculated;
       user input from file `Input/outsetup.in` */
     Bool use_SWA;
-
-    double
-        // storing values in same order as defined in STEPWAT2/rgroup.in
-        // (0=tree, 1=shrub, 2=grass, 3=forb)
-        critSoilWater[NVEGTYPES];
-
-    // `rank_SWPcrits[k]` hold the vegetation type at rank `k` of
-    // decreasingly sorted critical SWP values
-    int rank_SWPcrits[NVEGTYPES];
 
     /** Method to derive a representation of vegetation
 
@@ -1075,6 +1116,10 @@ typedef struct {
     double shortWaveRad[MAX_DAYS];
     /** Daily mean near-surface actual vapor pressure [kPa] */
     double actualVaporPressure[MAX_DAYS];
+
+    /** Values are imputed and scaled (swTRUE) or as read (swFALSE);
+        see SW_WTH_finalize_yearly_weather() */
+    Bool finalized;
 
     // double temp_month_avg[MAX_MONTHS], temp_year_avg; // currently not used
 } SW_WEATHER_HIST;
@@ -1217,12 +1262,35 @@ typedef struct {
 
     Bool use_cloudCoverMonthly, use_windSpeedMonthly, use_humidityMonthly;
 
+    /** Flag: use mean monthly downward surface shortwave radiation
+        (#SW_SKY_INPUTS.shortWaveRad) instead of daily inputs;
+        User input via `weathsetup.in`, see SW_WTH_setup(). */
+    Bool use_shortWaveRadMonthly;
+
+    /** Flag: daily relative humidity inputs (daily mean and daily max/min)
+        are relative to saturation over ice at air temperatures
+        at or below 0 C (if true) or relative to saturation over liquid water
+        at all temperatures (if false, WMO convention; default).
+        Daily relative humidity inputs are converted once with
+        this convention to actual vapor pressure (when read or, on days with
+        missing air temperature, after imputation of air temperature, see
+        generateMissingWeather()); internally (and for mean
+        monthly relative humidity inputs), relative humidity is relative to
+        liquid water, see svp().
+        User input via `weathsetup.in`, see SW_WTH_setup(). */
+    Bool isRelHumidInputOverIce;
+
     Bool dailyInputFlags[MAX_INPUT_COLUMNS];
 
-    unsigned int dailyInputIndices[MAX_INPUT_COLUMNS],
-        n_input_forcings, // Number of input columns found in weath.YYYY
-        desc_rsds; /**< Description of units and definition of daily inputs of
-                      observed shortwave radiation, see `solar_radiation()` */
+    unsigned int dailyInputIndices[MAX_INPUT_COLUMNS];
+
+    /** Number of input columns found in weath.YYYY */
+    unsigned int n_input_forcings;
+
+    /** Description of units and definition of daily and
+        mean monthly inputs of observed shortwave radiation
+        (values 0 to #N_DESC_RSDS - 1), see solar_radiation() */
+    unsigned int desc_rsds;
 
     unsigned int n_years;   /**< Length of `allHist`, i.e., number of years of
                                daily weather */
@@ -1274,8 +1342,15 @@ typedef struct {
 
     /* Derived output metrics */
     double cwd;
+    double ddd5C0SWE30bar000to100cm;
+    double wdd5C0SWE15bar000to100cm;
     double ddd5C30bar000to100cm;
     double wdd5C15bar000to100cm;
+    double wet15bar000to100cm;
+
+    double swa30bar000to020cm;
+    double swa30bar020to060cm;
+    double swa30bar060toMAXcm;
     double swa30bar000to100cm;
     double swa39bar000to100cm;
 } SW_SOILWAT_OUTPUTS;
@@ -1296,20 +1371,39 @@ typedef struct {
                               1; last value is equal to deep drainage */
         hydred[NVEGTYPES][MAX_LAYERS], /* hydraulic redistribution cm/layer */
         surfaceWater, surfaceWater_evap, pet, H_oh, H_ot, H_gh, H_gt, aet,
-        litter_evap, evap_veg[NVEGTYPES], litter_int,
-        int_veg[NVEGTYPES], // todays intercepted rain by litter and by
-                            // vegetation
         avgLyrTemp[MAX_LAYERS], lyrFrozen[MAX_LAYERS],
         minLyrTemperature[MAX_LAYERS], // Holds the minimum temperature
                                        // estimation of each layer
         maxLyrTemperature[MAX_LAYERS]; // Holds the maximum temperature
                                        // estimation of each layer
 
-    double veg_int_storage[NVEGTYPES], // storage of intercepted rain by the
-                                       // vegetation
-        litter_int_storage, // storage of intercepted rain by the litter layer
-        standingWater[TWO_DAYS]; /* water on soil surface if layer below is
-                                    saturated */
+    /** Storage of intercepted rain by the canopy of each vegetation type
+        [cm per unit area of the simulation unit] */
+    double veg_int_storage[NVEGTYPES];
+
+    /** Rain intercepted by the canopy of each vegetation type
+        [cm per unit area of the simulation unit] */
+    double int_veg[NVEGTYPES];
+
+    /** Evaporation of intercepted rain from the canopy of each
+        vegetation type [cm per unit area of the simulation unit] */
+    double evap_veg[NVEGTYPES];
+
+    /** Storage of intercepted rain by litter that is one pool across
+        vegetation types [cm per unit area of the simulation unit] */
+    double litter_int_storage;
+
+    /** Evaporation of intercepted rain from the litter pool
+        [cm per unit area of the simulation unit] */
+    double litter_evap;
+
+    /** Rain intercepted by litter [cm per unit area of the simulation unit] */
+    double litter_int;
+
+    /** Ponded water on the soil surface that has not infiltrated
+        [cm per unit area of the simulation unit],
+        for #Today and #Yesterday */
+    double standingWater[TWO_DAYS];
 
     double surfaceAlbedo;
 
@@ -1323,6 +1417,8 @@ typedef struct {
         (currently 8) 0, no error detected; > 0, number of errors detected */
     char *wbErrorNames[N_WBCHECKS];
     Bool is_wbError_init;
+    double surfaceWater_yesterday;
+    Bool debug;
 #endif
 } SW_SOILWAT_SIM;
 
@@ -1371,6 +1467,9 @@ typedef struct {
         numDomainErrors;      /**< Number of suids with an error */
     size_t numSimWarnings; /**< Number of warnings thrown across all simulation
                               units */
+
+    /** Number of processes that stopped due to a program-level (fatal) error */
+    size_t numProgLevelErrors;
 
     Bool stopRun; // Specifies if an error has occurred and
                   // the program needs to stop early (backtrack)
@@ -1510,10 +1609,37 @@ typedef struct {
     /** Across-year mean monthly count of precipitation events */
     /* currently used in interception functions */
     double n_rain_per_day[MAX_MONTHS];
+    /** Across-year mean monthly mean downward surface shortwave radiation
+        (units and definition as described by #SW_WEATHER_INPUTS.desc_rsds);
+        validated and used only if
+        #SW_WEATHER_INPUTS.use_shortWaveRadMonthly */
+    double shortWaveRad[MAX_MONTHS];
 
     /** Across-year mean daily snow density [kg m-3],
         interpolated from monthly values */
     double snow_density_daily[MAX_DAYS + 1];
+
+    /** Daily clearness index, i.e., ratio of global horizontal to
+        extraterrestrial horizontal irradiation [0-1],
+        interpolated from mean monthly values derived from
+        #SW_SKY_INPUTS.shortWaveRad
+        scaled by #SW_WEATHER_INPUTS.scale_shortWaveRad
+        (only if #SW_WEATHER_INPUTS.use_shortWaveRadMonthly) */
+    double clearnessIndex_daily[MAX_DAYS + 1];
+
+    /** Mean monthly clearness index [0-1] for the calendar of a non-leap
+        year (first index 0) and of a leap year (first index 1),
+        derived from #SW_SKY_INPUTS.shortWaveRad
+        scaled by #SW_WEATHER_INPUTS.scale_shortWaveRad;
+        calculated by SW_SKY_init_run()
+        (only if #SW_WEATHER_INPUTS.use_shortWaveRadMonthly) */
+    double clearnessIndexByCalendar[2][MAX_MONTHS];
+
+    /** Calendar of the current daily values
+        (#SW_SKY_INPUTS.snow_density_daily,
+        #SW_SKY_INPUTS.clearnessIndex_daily): 0, non-leap year;
+        1, leap year; -1, not yet interpolated (set by SW_SKY_init_run()) */
+    int calendarIsLeap;
 } SW_SKY_INPUTS;
 
 /* =================================================== */
@@ -1776,8 +1902,13 @@ typedef struct {
     IntU runOutFileIndex[SW_OUTNKEYS][SW_OUTNPERIODS]; /**< Running index to
                                 know which output file to start outputting
                                 values for each output key and period */
+    size_t nBlockRows[SW_OUTNKEYS][SW_OUTNPERIODS];    /**< Number of time steps
+                                   that are collected in the output buffer before
+                                   they are written, at most `nrow_OUT`
+                                   (see SW_NCOUT_set_block_size()) */
     size_t fileTimeChunk[SW_OUTNKEYS][SW_OUTNPERIODS]; /**< Time chunk size
-                                for each output key/period */
+                                of new output files for each output
+                                key/period */
 
     double *scaleFactors[SW_OUTNKEYS],
         *addOffsets[SW_OUTNKEYS]; /**< Scale factor and offset
@@ -2003,8 +2134,6 @@ typedef struct {
 #if defined(SW_OUTTEXT)
     char sw_outstr[MAX_LAYERS * OUTSTRLEN];
 #endif
-    /* Output first/last days of current year i.e., updated for each year */
-    TimeInt first[SW_OUTNKEYS], last[SW_OUTNKEYS];
 
     /* If it's the last day of an output period, so we write output */
     Bool writeit[SW_OUTNPERIODS];
@@ -2106,7 +2235,15 @@ typedef struct {
                      */
         endend; /**< Last day in last calendar year of the simulation runs */
 
-    // Starting/ending information for previous premature program exiting
+    /** First simulated day of the first calendar year:
+        1 if spin-up continues through the days before
+        \ref SW_DOMAIN.startstart (the "bridge"), otherwise
+        \ref SW_DOMAIN.startstart; output starts on
+        \ref SW_DOMAIN.startstart (see SW_DOM_calc_firstSimDoy()) */
+    TimeInt firstSimDoy;
+
+    /** Simulation day counter (base1; day 1 is \ref SW_DOMAIN.firstSimDoy
+        of \ref SW_DOMAIN.startyr): first and last day of this program run */
     TimeInt startSimDay, endSimDay;
 
     // Vertical domain information
@@ -2131,14 +2268,16 @@ typedef struct {
     double spatialTol; /**< Tolerence when comparing domain coordinates
                              between nc input files and the nc domain file */
 
-    double maxPercSimErrors; /**< Threshold for the ratio of failed sites to
-                               active sites controlled by a process before
-                               shutting the program down (active in netCDF-
-                               enabled modes); if the number of failed sites
-                               this allows is not an integer, the number of
-                               sites will be floored to determine the number
-                               of sites that are allowed to fail, e.g.,
-                               floor(151 * .5) = 75 */
+    /** Failed sites as percentage of all active sites (across all processes)
+     * at which the program shuts down [0-100 %]
+     * (active in netCDF-enabled modes).
+     *
+     * The program shuts down once the number of failed sites reaches
+     * #SW_DOMAIN.nErrBeforeFail, i.e., the percentage of active sites rounded
+     * up to a whole number but at least one. For example, 50% of 151 sites
+     * shuts down at 76 failed sites, 50% of 150 sites at 75 failed sites, and
+     * 0% at the first failed site. */
+    double maxPercSimErrors;
 
     // Information on input files
     SW_PATH_INPUTS SW_PathInputs;
@@ -2152,9 +2291,10 @@ typedef struct {
     // Information that is constant through simulation runs
     SW_OUT_DOM OutDom;
 
-    size_t nErrBeforeFail;  /**< Number of sites that have to fail before the
-                         program  shuts down (active in netCDF-enabled modes, see
-                         "maxPercSimErrors") */
+    /** Number of sites that have to fail before the program shuts down
+     * (at least one; active in netCDF-enabled modes, see "maxPercSimErrors") */
+    size_t nErrBeforeFail;
+
     size_t nActiveSuidsTot; /**< Number of active sites that will be simulated
                               (root process only) */
 
@@ -2277,46 +2417,88 @@ struct SW_RUN {
 /*                KD-tree Functionality                */
 /* --------------------------------------------------- */
 
+/**
+@brief Node of a KD-tree: one input site or grid cell center
+*/
+struct SW_KD_NODE {
+    /** Latitude and longitude [degree] (longitude in [-180, 180)), or
+        y and x (in the units of the simulation domain) */
+    double coords[KD_NDIMS];
+
+    /** Site index and 0 (site-based inputs), or
+        row (y) and column (x) index (gridded inputs) within the input */
+    unsigned int indices[KD_NINDICES];
+
+    SW_KD_NODE *left;  /**< Subtree with coordinates up to this node's */
+    SW_KD_NODE *right; /**< Subtree with coordinates from this node's on */
+};
+
+/**
+@brief KD-tree of the sites or grid cells of an input, and the input
+coordinates used to check a match
+
+Distances are Euclidean for projected inputs and, for geographic inputs,
+those of a local equirectangular projection at the latitude of the query
+point (longitude differences wrapped to [-180, 180) and scaled by the cosine
+of the query latitude). For gridded inputs with one-dimensional coordinates,
+the nearest cell center is therefore the cell that contains the query point.
+*/
+typedef struct {
+    SW_KD_NODE *nodes; /**< Block of all nodes (NULL if not built) */
+    SW_KD_NODE *root;  /**< Root node of the tree (NULL if not built) */
+    size_t nNodes;     /**< Number of nodes (sites or grid cells) */
+
+    /** Latitude/y coordinates (converted to the units of the simulation
+        domain) of input sites (size nSites), grid rows (size ySize),
+        or grid cells (2-D coordinates, size ySize * xSize) */
+    double *yCoords;
+    /** Longitude/x coordinates (normalized to [-180, 180) or converted to
+        the units of the simulation domain) of input sites (size nSites),
+        grid columns (size xSize), or grid cells (2-D coordinates, size
+        ySize * xSize) */
+    double *xCoords;
+
+    size_t ySize; /**< Number of sites, or number of grid rows */
+    size_t xSize; /**< Number of sites, or number of grid columns */
+
+    /** Tolerance for a match of a site or of the cell of a 1x1 grid
+        (coordinate units of the simulation domain) */
+    double spatialTol;
+
+    Bool isInDomDiscrete; /**< Input is site-based (otherwise, gridded) */
+    Bool has2DCoordVars;  /**< Coordinates are 2-D (curvilinear grid) */
+    Bool inPrimCRSIsGeo;  /**< Input coordinates are geographic */
+} SW_KD_TREE;
+
 void SW_DATA_create_tree(
-    SW_KD_NODE **treeRoot,
-    double *yCoords,
-    double *xCoords,
+    SW_KD_TREE *tree,
+    const double *yCoords,
+    const double *xCoords,
     size_t ySize,
     size_t xSize,
     Bool isInDomDiscrete,
     Bool has2DCoordVars,
     Bool inPrimCRSIsGeo,
+    double spatialTol,
     sw_converter_t *yxConvs[],
+    Bool buildNodes,
     LOG_INFO *LogInfo
 );
 
-SW_KD_NODE *SW_DATA_addNode(
-    SW_KD_NODE *currNode,
-    double coords[],
+void SW_DATA_destroyTree(SW_KD_TREE *tree);
+
+const SW_KD_NODE *SW_DATA_nearestNode(
+    const SW_KD_TREE *tree, const double queryCoords[]
+);
+
+const SW_KD_NODE *SW_DATA_queryTree(
+    const SW_KD_TREE *tree, const double queryCoords[]
+);
+
+Bool SW_DATA_isMatch(
+    const SW_KD_TREE *tree,
     const unsigned int indices[],
-    double maxDist,
-    int level,
-    LOG_INFO *LogInfo
+    const double queryCoords[]
 );
-
-SW_KD_NODE *SW_DATA_destroyTree(SW_KD_NODE *currNode);
-
-void SW_DATA_queryTree(
-    SW_KD_NODE *currNode,
-    double queryCoords[],
-    int level,
-    Bool primCRSIsGeo,
-    SW_KD_NODE **bestNode,
-    double *bestDist
-);
-
-struct SW_KD_NODE {
-    double coords[KD_NDIMS];
-    unsigned int indices[KD_NINDICES];
-
-    double maxDist;
-
-    SW_KD_NODE *left, *right;
-};
 
 #endif // DATATYPES_H

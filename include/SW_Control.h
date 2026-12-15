@@ -35,6 +35,10 @@ extern volatile sig_atomic_t runSims;
 /* =================================================== */
 /*             Global Function Declarations            */
 /* --------------------------------------------------- */
+void SW_CTL_handle_interrupt(int signal);
+
+Bool SW_CTL_stop_requested(void);
+
 void SW_CTL_init_ptrs(SW_DOMAIN *SW_Domain, SW_RUN *sw);
 
 void SW_CTL_run_single_site(
@@ -97,18 +101,30 @@ void SW_CTL_run_daily_timesteps(
     SW_RUN *SW_Runs,
     LOG_INFO *siteLogs,
     SW_WALLTIME *SW_WallTime,
+    Bool *stoppedEarly,
     LOG_INFO *main_LogInfo
 );
 
 void SW_CTL_RunSimSet(
     int worldSize,
+    Bool EchoInits,
     SW_RUN *sw_template,
     SW_DOMAIN *SW_Domain,
     SW_WALLTIME *SW_WallTime,
+    Bool *stoppedEarly,
     LOG_INFO *main_LogInfo
 );
 
 void SW_CTL_run_current_day(SW_RUN *sw, SW_OUT_DOM *OutDom, LOG_INFO *LogInfo);
+
+void SW_CTL_prepare_simulation(
+    SW_DOMAIN *SW_Domain,
+    const double *tempVals,
+    SW_RUN *sw_template,
+    SW_RUN *SW_Runs,
+    LOG_INFO *siteLogs,
+    LOG_INFO *main_LogInfo
+);
 
 void SW_CTL_run_spinup(
     SW_DOMAIN *SW_Domain,

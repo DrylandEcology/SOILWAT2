@@ -10,6 +10,10 @@
 #   --gtest_repeat=[COUNT]
 #   --gtest_random_seed=[NUMBER]
 
+# Optional environment variable `SW2_RUN_PREFIX`: command (with arguments)
+# that wraps the test process, e.g., `leaks ... --`; placed after
+# `srun`/`mpirun`
+
 # note: consider cleaning previous build artifacts, e.g., `make clean_build`
 # note: sw_test is not a parallel program even if compiled with SWMPI
 
@@ -61,13 +65,13 @@ if bin/sw_test -v 2>&1 | grep -qE 'Capabilities:.*MPI' ; then
         if $verbose ; then
             echo "Execute via srun"
         fi
-        srun -n 1 bin/sw_test "$shuffleTest" "$repeatTest" "$filterTest" "$seedTest"
+        srun -n 1 ${SW2_RUN_PREFIX} bin/sw_test "$shuffleTest" "$repeatTest" "$filterTest" "$seedTest"
 
     elif command -v mpirun > /dev/null 2>&1 ; then
         if $verbose ; then
             echo "Execute via mpirun"
         fi
-        mpirun -n 1 bin/sw_test "$shuffleTest" "$repeatTest" "$filterTest" "$seedTest"
+        mpirun -n 1 ${SW2_RUN_PREFIX} bin/sw_test "$shuffleTest" "$repeatTest" "$filterTest" "$seedTest"
 
     else
         echo "Cannot execute mpi-based SOILWAT2 test program: neither srun nor mpirun are available."
@@ -78,5 +82,5 @@ else
     if $verbose ; then
         echo "Not mpi-based SOILWAT2"
     fi
-    bin/sw_test "$shuffleTest" "$repeatTest" "$filterTest" "$seedTest"
+    ${SW2_RUN_PREFIX} bin/sw_test "$shuffleTest" "$repeatTest" "$filterTest" "$seedTest"
 fi

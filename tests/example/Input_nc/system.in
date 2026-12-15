@@ -1,8 +1,13 @@
 #------ Input file for system specifications
 
 # USER:
-#    1) The information within this file is meant to allow for the most efficient program run, meaning accurate information is important
-#    2) It is suggested you try increasing the filesystem stripe size for a directory or file to get as fast of a run as possible. This is only
+#    1) The input "AvailableMem" is the total amount of memory allocated across all HPC nodes, which follows the general formula: <mem allocated per node> * <number of nodes (minimum of 1, not necessarily full)>. Examples:
+#        a) 1/2 node + 50GB = 1 node * 50GB = 50
+#        b) 1 node + 256GB = 1 node * 256GB = 256
+#        c) 2 nodes + 100GB = 2 nodes * 100GB = 200
+#        d) 3 nodes + 256GB each = 3 nodes * 256GB = 768
+#    2) The information within this file is meant to allow for the most efficient program run, meaning accurate information is important
+#    3) It is suggested you try increasing the filesystem stripe size for a directory or file to get as fast of a run as possible. This is only
 #       relevant on HPC clusters.
 #
 #       It is highly recommended to research how to obtain your computers filesystem stripe size

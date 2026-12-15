@@ -37,6 +37,29 @@ void SW_NCOUT_handle_packed_arrs(
 
 TimeInt SW_NCOUT_calc_weeks(TimeInt rangeStart, TimeInt rangeEnd);
 
+void SW_NCOUT_check_chunks(
+    const char *fileName,
+    const size_t fileChunks[],
+    const size_t runSizes[],
+    Bool checkSpace,
+    Bool report,
+    Bool *timeMismatch,
+    Bool *spaceMismatch,
+    LOG_INFO *LogInfo
+);
+
+void SW_NCOUT_set_block_size(
+    SW_NETCDF_OUT *netCDFOutput,
+    int key,
+    OutPeriod pd,
+    size_t nrow_OUT,
+    unsigned int numFiles,
+    const size_t timeSizes[],
+    const size_t timeChunks[]
+);
+
+void SW_NCOUT_init_write_positions(SW_DOMAIN *SW_Domain);
+
 void SW_NCOUT_calc_numTimeDays(
     size_t timeSize,
     OutPeriod pd,
@@ -46,6 +69,10 @@ void SW_NCOUT_calc_numTimeDays(
     double *bndsVals,
     double *dimVarVals,
     double *startTime
+);
+
+double SW_NCOUT_calc_file_startTime(
+    OutPeriod pd, TimeInt baseCalendarYear, TimeInt rangeStart
 );
 
 unsigned int SW_NCOUT_calc_timeSize(
@@ -149,9 +176,10 @@ void SW_NCOUT_write_output(
     int **outVarIDs[],
     Bool isSimDomDiscrete,
     Bool forceWriteOut,
-    const Bool endperiod[],
+    const Bool writeit[],
     size_t irow_OUT[][SW_OUTNPERIODS],
     size_t *timeSizes[],
+    size_t *timeChunks[][SW_OUTNPERIODS],
     LOG_INFO *LogInfo
 );
 

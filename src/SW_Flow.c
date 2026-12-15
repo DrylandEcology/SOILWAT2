@@ -212,6 +212,11 @@
 #include "include/SW_SoilWater.h"    // for SW_SWC_snowloss, SW_SnowDepth
 #include "include/SW_Times.h"        // for Today, Yesterday
 #include "include/SW_VegProd.h"      // for WUE_INDEX
+#include "include/SW_Weather.h"      // for SW_WTH_cloudCover_with_dailyRSDS
+
+#ifdef SWDEBUG
+#include "include/filefuncs.h" // for LogError
+#endif
 
 /* =================================================== */
 /*             Global Function Definitions             */
@@ -299,6 +304,8 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
     double UpNeigh_lyrDrain[MAX_LAYERS] = {0.};
     double UpNeigh_drainout;
     double UpNeigh_standingWater;
+    double rsds;
+    unsigned int desc_rsds;
 
     doy = sw->ModelSim->doy;     /* base1 */
     month = sw->ModelSim->month; /* base0 */
@@ -347,6 +354,37 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
 
 
     /* Solar radiation and PET */
+    /* Shortwave radiation from mean monthly inputs is represented by
+       the daily clearness index; otherwise, by daily inputs (if any) */
+    if (sw->WeatherIn->use_shortWaveRadMonthly) {
+        rsds = sw->RunIn.SkyRunIn.clearnessIndex_daily[doy];
+        desc_rsds = DESC_RSDS_CLEARNESSINDEX;
+
+#ifdef SWDEBUG
+        // Guard against call-order errors: SW_SKY_new_year() fills all days
+        if (missing(rsds)) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Daily clearness index (from mean monthly shortwave "
+                "radiation) is missing on day %u.",
+                doy
+            );
+            return; // Exit function prematurely due to error
+        }
+#endif
+    } else {
+        rsds = sw->WeatherSim.shortWaveRad;
+        desc_rsds = sw->WeatherIn->desc_rsds;
+
+        /* Daily shortwave radiation overrides mean monthly cloud cover */
+        sw->WeatherSim.cloudCover = SW_WTH_cloudCover_with_dailyRSDS(
+            sw->WeatherSim.cloudCover,
+            rsds,
+            sw->WeatherIn->use_cloudCoverMonthly
+        );
+    }
+
     sw->SoilWatSim.surfaceAlbedo =
         surface_albedo(sw, doy, sw->SiteIn->methodAlbedo);
 
@@ -360,8 +398,8 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
         sw->SoilWatSim.surfaceAlbedo,
         &sw->WeatherSim.cloudCover,
         sw->WeatherSim.actualVaporPressure,
-        sw->WeatherSim.shortWaveRad,
-        sw->WeatherIn->desc_rsds,
+        rsds,
+        desc_rsds,
         sw->WeatherIn->fixWeatherData[idFixMAXRSDS],
         &sw->SoilWatSim.H_oh,
         &sw->SoilWatSim.H_ot,
@@ -378,7 +416,7 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
                                     sw->WeatherSim.temp_avg,
                                     sw->RunIn.ModelRunIn.elevation,
                                     sw->SoilWatSim.surfaceAlbedo,
-                                    sw->WeatherSim.relHumidity,
+                                    sw->WeatherSim.actualVaporPressure,
                                     sw->WeatherSim.windSpeed,
                                     sw->WeatherSim.cloudCover,
                                     LogInfo
@@ -432,24 +470,31 @@ void SW_Water_Flow(SW_RUN *sw, LOG_INFO *LogInfo) {
         }
     }
 
+    /* Litter is one pool across vegetation types.
+     Litter interception only when no snow and if rainfall reaches litter */
     sw->SoilWatSim.litter_int = 0.;
 
     if (GT(h2o_for_soil, 0.) && EQ(sw->SoilWatSim.snowpack[Today], 0.)) {
-        /* litter interception only when no snow and if rainfall reaches litter
-         */
-        ForEachVegType(k) {
-            if (GT(sw->RunIn.VegProdRunIn.veg.cov[k].fCover, 0.)) {
-                litter_intercepted_water(
-                    &h2o_for_soil,
-                    &sw->SoilWatSim.litter_int,
-                    &sw->SoilWatSim.litter_int_storage,
-                    sw->RunIn.SkyRunIn.n_rain_per_day[month],
-                    sw->VegProdIn->veg.lit_kSmax[k],
-                    sw->VegProdSim.veg.litter_daily[k][doy],
-                    sw->RunIn.VegProdRunIn.veg.cov[k].fCover
-                );
-            }
-        }
+        double litter_capacity;
+        double litter_cover;
+
+        litter_pool_capacity(
+            &litter_capacity,
+            &litter_cover,
+            sw->RunIn.SkyRunIn.n_rain_per_day[month],
+            &sw->RunIn.VegProdRunIn.veg,
+            &sw->VegProdIn->veg,
+            &sw->VegProdSim.veg,
+            doy
+        );
+
+        litter_intercepted_water(
+            &h2o_for_soil,
+            &sw->SoilWatSim.litter_int,
+            &sw->SoilWatSim.litter_int_storage,
+            litter_capacity,
+            litter_cover
+        );
     }
 
     /* End Interception */

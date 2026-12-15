@@ -6,7 +6,7 @@
 #
 # These functions are used by other scripts and they can be called directly.
 # For instance,
-#     bash tools/check_functionality.sh check_SOILWAT2 "CC=" "CXX=" "txt" "tests/example/Output_ref" "false"
+#     bash tools/check_functionality.sh check_SOILWAT2 "CC=" "CXX=" "txt" "" "tests/example/Output_ref" "false"
 #     bash tools/check_functionality.sh run_fresh_sw2 "CC=" noflags[@] "txt" "bin_run"
 #     bash tools/check_functionality.sh run_fresh_sw2_timed 600 "CC=" noflags[@] "txt" "bin_run"
 #------ . ------
@@ -18,6 +18,16 @@
 # Maximum wall-clock seconds allowed for a single run_fresh_sw2 call before it
 # is killed and reported as a failure. Override via the environment if needed.
 _SW2_TIMEOUT="${SW2_TIMEOUT:-600}"
+
+# Directory of this script
+_SW2_TOOLS="$(dirname "${BASH_SOURCE[0]}")"
+
+# Number of parallel jobs to compile SOILWAT2.
+# Override via the environment variable `SW2_BUILD_JOBS` if needed.
+source "${_SW2_TOOLS}/nBuildJobs.sh"
+_SW2_BUILD_JOBS=$(n_build_jobs)
+
+source "${_SW2_TOOLS}/hasSanitizer.sh"
 
 
 #------ FUNCTIONS --------------------------------------------------------------
@@ -75,13 +85,16 @@ run_fresh_sw2() {
 
   res=$(make clean_example)
 
-  res=$(make "${mflags[@]}" clean "${target}" 2>&1)
+  # Clean separately because targets of one parallel make call run concurrently
+  make "${mflags[@]}" clean > /dev/null 2>&1
+
+  res=$(make -j "${_SW2_BUILD_JOBS}" "${mflags[@]}" "${target}" 2>&1)
   status=$?
 
   if [[ "$res" == *"Domain netCDF template has been created"* ]]; then
     # Re-run after copying domain template as domain
     mv tests/example/Input_nc/domain_template.nc tests/example/Input_nc/domain.nc > /dev/null 2>&1
-    res=$(make "${mflags[@]}" "${target}" 2>&1)
+    res=$(make -j "${_SW2_BUILD_JOBS}" "${mflags[@]}" "${target}" 2>&1)
     status=$?
   fi
 
@@ -118,12 +131,10 @@ run_fresh_sw2_timed() {
   run_fresh_sw2 "$@" >"${tmpfile}" 2>&1 &
   local run_pid=$!
 
-  local elapsed=0
-  local poll_interval=10
+  local start=${SECONDS}
   while kill -0 "${run_pid}" 2>/dev/null; do
-    sleep "${poll_interval}"
-    elapsed=$((elapsed + poll_interval))
-    if [ "${elapsed}" -ge "${timeout_secs}" ]; then
+    sleep 1
+    if [ $((SECONDS - start)) -ge "${timeout_secs}" ]; then
       _kill_tree "${run_pid}"
       wait "${run_pid}" 2>/dev/null
       rm -f "${tmpfile}"
@@ -140,103 +151,87 @@ run_fresh_sw2_timed() {
 }
 
 
-#--- Function to compare output against reference
+#--- Function to compare output against reference with tolerance
+# $1 SOILWAT2 output mode, i.e., "txt", "nc", or "mpi"
+# $2 Path to the output
+# $3 Path to the reference output
+# $4 (optional) Exclude output files whose names contain this text
+# Prints names of files that differ beyond tolerance
+# Returns 0 if all values are identical; returns 2 if all values are equal
+# within tolerance; returns 1 if any differ or if the comparison failed
 compare_output_with_R () {
-  if exists Rscript ; then
-    local mode="$1"
-    local dirOut="$2" # "tests/example/Output"
-    local dirOutRef="$3"
-    local excl="$4" # exclude output files whose names contain this text
+  local mode="$1"
+  local dirOut="$2" # "tests/example/Output"
+  local dirOutRef="$3"
+  local excl="$4"
 
-    if [ "${mode}" = "txt" ]; then
-      Rscript \
-        -e 'dor <- as.character(commandArgs(TRUE)[[1L]])' \
-        -e 'dout <- as.character(commandArgs(TRUE)[[2L]])' \
-        -e 'excl <- as.character(commandArgs(TRUE)[[3L]])' \
-        -e 'fnames <- list.files(path = dor, pattern = ".csv$")' \
-        -e 'if (nzchar(excl)) fnames <- fnames[!grepl(excl, fnames, fixed = TRUE)]' \
-        -e 'fnames2 <- list.files(path = dout, pattern = ".csv$")' \
-        -e 'if (length(fnames) == 0L && length(fnames2) > 0L) cat("No output files located.\n")' \
-        -e 'compareOut <- function(filename, path1, path2) {' \
-        -e '    f1 <- file.path(path1, filename)' \
-        -e '    f2 <- file.path(path2, filename)' \
-        -e '    all.equal(utils::read.csv(f1), utils::read.csv(f2))' \
-        -e '}' \
-        -e 'res <- vapply(' \
-        -e '    fnames, ' \
-        -e '    function(fn) isTRUE(try(compareOut(fn, dor, dout), silent = TRUE)),' \
-        -e '    FUN.VALUE = NA' \
-        -e ')' \
-        -e 'if (!all(res)) for (k in which(!res)) cat(shQuote(fnames[[k]]), "and reference differ beyond tolerance.\n")' \
-        "${dirOutRef}" "${dirOut}" "${excl}"
-
-    else
-      Rscript \
-        -e 'dor <- as.character(commandArgs(TRUE)[[1L]])' \
-        -e 'dout <- as.character(commandArgs(TRUE)[[2L]])' \
-        -e 'excl <- as.character(commandArgs(TRUE)[[3L]])' \
-        -e 'fnames <- list.files(path = dor, pattern = ".nc$")' \
-        -e 'if (nzchar(excl)) fnames <- fnames[!grepl(excl, fnames, fixed = TRUE)]' \
-        -e 'fnames2 <- list.files(path = dout, pattern = ".nc$")' \
-        -e 'if (length(fnames) == 0L && length(fnames2) > 0L) cat("No output files located.\n")' \
-        -e 'compareOut <- function(filename, path1, path2) {' \
-        -e '    nc1 <- RNetCDF::open.nc(file.path(path1, filename))' \
-        -e '    on.exit(RNetCDF::close.nc(nc1), add = TRUE)' \
-        -e '    nc2 <- RNetCDF::open.nc(file.path(path2, filename))' \
-        -e '    on.exit(RNetCDF::close.nc(nc2), add = TRUE)' \
-        -e '    all.equal(RNetCDF::read.nc(nc1), RNetCDF::read.nc(nc2))' \
-        -e '}' \
-        -e 'res <- vapply(' \
-        -e '    fnames, ' \
-        -e '    function(fn) isTRUE(try(compareOut(fn, dor, dout), silent = TRUE)),' \
-        -e '    FUN.VALUE = NA' \
-        -e ')' \
-        -e 'if (!all(res)) for (k in which(!res)) cat(shQuote(fnames[[k]]), "and reference differ beyond tolerance.\n")' \
-        "${dirOutRef}" "${dirOut}" "${excl}"
-    fi
-
-  else
+  if ! exists Rscript ; then
     echo "R is not installed: cannot compare output against reference with tolerance."
+    return 1
   fi
+
+  if [ "${mode}" != "txt" ]; then
+    mode="nc" # nc-based and mpi-based SOILWAT2 both produce netCDF output
+  fi
+
+  Rscript "${_SW2_TOOLS}/rscripts/Rscript__SW2_checkOutputEquality.R" \
+    --mode="${mode}" \
+    --path1="${dirOutRef}" \
+    --path2="${dirOut}" \
+    --exclude="${excl}"
 }
 
+#--- Function to compare output of the example simulation against reference
+# $1 SOILWAT2 output mode, i.e., "txt", "nc", or "mpi"
+# $2 Path to the reference output
+# $3 Verbosity (true, false)
+# $4 (optional) Exclude output files whose names contain this text
 compare_output_against_reference () {
   local mode="$1"
   local dirOutRef="$2"
   local verbosity="$3"
-  local excl="$4" # (optional) exclude output files whose names contain this text
+  local excl="$4"
   local dirOut="tests/example/Output/"
+  local res="" status=""
 
   local -a dflags=(-x "\.DS_Store" -x "\.gitignore")
   if [ -n "${excl}" ]; then
     dflags+=(-x "*${excl}*")
   fi
 
+  # Note: netCDFs are never bit-wise identical (attribute "creation_date")
   if diff  -q "${dflags[@]}" "${dirOut}" "${dirOutRef}"/ > /dev/null 2>&1; then
     echo "Simulation: success: output reproduces reference exactly."
 
   else
-    local res=$(compare_output_with_R "${mode}" "${dirOut}" "${dirOutRef}" "${excl}")
-    if [ "${res}" ]; then
+    res=$(compare_output_with_R "${mode}" "${dirOut}" "${dirOutRef}" "${excl}")
+    status=$?
+    if [ "${status}" -eq 0 ]; then
+      echo "Simulation: success: output values reproduce reference exactly."
+    elif [ "${status}" -eq 2 ]; then
+      echo "Simulation: success: output reproduces reference within tolerance but not exactly"
+    else
       echo "Simulation: failure: output deviates beyond tolerance from reference:"
       echo "${res}"
-    else
-      echo "Simulation: success: output reproduces reference within tolerance but not exactly"
     fi
 
     if [ "${verbosity}" = true ]; then
-      local res=$(diff  -qs "${dflags[@]}" tests/example/Output/ "${dirOutRef}"/)
+      res=$(diff  -qs "${dflags[@]}" "${dirOut}" "${dirOutRef}"/)
       echo "${res}" | awk '{ if($NF == "differ") print }'
     fi
   fi
 }
 
+#--- Function to compare output between two sets of ncTestRuns
+# $1 Path to the first set of testRuns
+# $2 Path to the second set of testRuns
+# $3 Verbosity (true, false)
+# $4 (optional) Number of parallel processes (default is 1)
 compare_ncTestRunSets () {
     local pathSet1="$1"
     local pathSet2="$2"
     local verbosity="$3"
-
-    local mode="nc"
+    local nJobs="${4:-1}"
 
     local nameSet1="${pathSet1##*/}"
     local nameSet2="${pathSet2##*/}"
@@ -250,28 +245,38 @@ compare_ncTestRunSets () {
         return 0
     fi
 
-    local testRuns=("${pathSet1}/"*"/")   # Array with full paths to all subdirs
-    testRuns=("${testRuns[@]%/}")         # Remove trailing slash on each item
-    testRuns=("${testRuns[@]##*/}")       # Get base names
+    if ! exists Rscript ; then
+        echo "R is not installed: cannot compare ${nameSet1} and ${nameSet2}."
+        return 0
+    fi
 
-    local countDifferentTestRuns=0;
+    local testRuns=("${pathSet1}/"*"/")   # Array with paths to all subdirs
 
-    for testRun in "${testRuns[@]}"; do
-        local res=$(compare_output_with_R "${mode}" \
-            "${pathSet1}/${testRun}/Output" "${pathSet2}/${testRun}/Output")
+    # Compare all testRuns at once: prints names of testRuns that differ
+    local res="" status=""
+    res=$(Rscript "${_SW2_TOOLS}/rscripts/Rscript__SW2_checkOutputEquality.R" \
+        --sets \
+        --mode="nc" \
+        --path1="${pathSet1}" \
+        --path2="${pathSet2}" \
+        --jobs="${nJobs}")
+    status=$?
 
-        if [ "${res}" ]; then
+    if [ "${status}" -eq 0 ] || [ "${status}" -eq 2 ]; then
+        echo "${nameSet1} and ${nameSet2} are equal based on ${#testRuns[@]} testRun(s)"
+
+    elif [ -z "${res}" ]; then
+        echo "Error: failed to compare ${nameSet1} and ${nameSet2}."
+
+    else
+        local testRun="" countDifferentTestRuns=0
+        while IFS= read -r testRun; do
             ((countDifferentTestRuns++))
             if [ "${verbosity}" = true ]; then
                 echo "${testRun} differs between ${nameSet1} and ${nameSet2}"
             fi
-        fi
-    done
-
-    if [ "${countDifferentTestRuns}" -gt 0 ]; then
+        done <<< "${res}"
         echo "${nameSet1} and ${nameSet2} differ in ${countDifferentTestRuns} out of ${#testRuns[@]} testRun(s)"
-    else
-        echo "${nameSet1} and ${nameSet2} are equal based on ${#testRuns[@]} testRun(s)"
     fi
 }
 
@@ -294,28 +299,42 @@ check_has_sanitizer() {
 # Returns lines that contain "failed", "abort", "trap", "fault", " not ", or "error"
 # Exclusions
 #   * flags: "Werror", "Wno-error", "default",
-#   * unit test names: "*Test.Errors", "RNGBetaErrorsDeathTest",
 #   * program message: "Domain netCDF template has been created" (skip entire check)
 check_error() {
   if [[ "$1" != *"Domain netCDF template has been created"* ]]; then
-    echo "$1" | awk 'tolower($0) ~ /[^-.w]error|failed|abort|trap|[^e]fault|( not )/ && !/RNGBetaErrorsDeathTest/ && !/WarningsAndErrors/ && !/FailOnErrorDeath/'
+    echo "$1" | awk 'tolower($0) ~ /[^-.w]error|failed|abort|trap|[^e]fault|( not )/'
   fi
+}
+
+#--- Function to check for errors of unit tests
+# $1 Text string
+# Unit tests trigger and print errors and warnings on purpose; thus, return only
+# lines with
+#   * non-zero exit status: "make failed" (see `run_fresh_sw2()`), "make: ***"
+#   * compiler and linker errors
+#   * failed unit tests
+#   * reports by sanitizers (undefined behavior does not affect exit status)
+check_test_error() {
+  echo "$1" | awk '/^make failed/ || /^make.*\*\*\* / || /error: / || /^ld: / || /^\[  FAILED  \]/ || /: Failure$/ || /ERROR: [A-Za-z]+Sanitizer/'
 }
 
 #--- Function to report on errors and return whether any were found
 # $1 Text string to check for errors
 # $2 Verbosity (true, false)
+# $3 (optional) Function that returns lines with errors, i.e.,
+#    `check_error` (default) or `check_test_error` (output of unit tests)
 # Returns 0 if no errors found; returns 1 if any errors were found;
 # returns -1 if sanitizers are not available
 report_if_error() {
   local x="$1"
   local verbosity="$2"
+  local checkFun="${3:-check_error}"
 
   check_has_sanitizer "${x}"
   local has_sanitizer=$?
 
   if [ $has_sanitizer -eq 0 ]; then
-    local res=$(check_error "${x}")
+    local res=$("${checkFun}" "${x}")
 
     if [ "${res}" ]; then
       echo "Target: failure:"
@@ -336,46 +355,41 @@ report_if_error() {
 }
 
 
-#--- Function to check for leaks (but avoid false hits)
+#--- Function to extract leak reports of `leaks`
 # $1 Text string
-# Returns lines that contain "leak"
-# (besides name of the command, report of no leaks, or
-# any unit test name: "WeatherNoMemoryLeakIfDecreasedNumberOfYears")
+# Returns summary lines and root leaks reported by `leaks`
 check_leaks() {
-  echo "$1" | awk 'tolower($0) ~ /leak/ && !/leaks Report/ && !/ 0 leaks/ && !/debuggable/ && !/NoMemoryLeak/ && !/leaks.sh/'
+  echo "$1" | awk '/ leaks? for / || /ROOT LEAK/ || /leaks excluded/'
 }
 
 #--- Function to report on leaks and return whether any were found
-# $1 Text string to check for leaks
-# $2 Verbosity (true, false)
-# Returns 0 if no leak found; returns 1 if leaks were found;
-# returns -1 if sanitizers are not available
+# $1 Text string (output of `make bin_leaks` or `make test_leaks`)
+# $2 Exit status of `make bin_leaks` or `make test_leaks`
+# $3 Verbosity (true, false)
+# Returns 0 if no leak found; returns 1 if leaks were found
+#
+# Note: Leaks are identified by the exit status of `leaks` (0 if no leaks
+# remain after exclusions, see `tools/run_*_leaks.sh`) and not by
+# the text output that includes notices, e.g., "MallocStackLogging",
+# and counts that include excluded leaks
 report_if_leak() {
   local x="$1"
-  local verbosity="$2"
+  local status="$2"
+  local verbosity="$3"
 
-  check_has_sanitizer "${x}"
-  local has_sanitizer=$?
-
-  if [ $has_sanitizer -eq 0 ]; then
-    local res=$(check_leaks "${x}")
-
-    if [ "${res}" ]; then
-      echo "Target: failure: leaks detected:"
-      if [ "${verbosity}" = true ]; then
-        echo "${x}"
-      else
-        echo "${res}"
-      fi
-      return 1 # return non-zero if leaks were found
-
+  if [ "${status}" -ne 0 ]; then
+    echo "Target: failure: leaks detected:"
+    if [ "${verbosity}" = true ]; then
+      echo "${x}"
     else
-      echo "Target: success: no leaks detected"
-      return 0 # return zero if no leak found
+      check_leaks "${x}"
     fi
+    return 1 # return non-zero if leaks were found
 
   else
-    return -1 # return -1 if sanitizer is not available
+    echo "Target: success: no leaks detected"
+    check_leaks "${x}" | awk '/leaks excluded/'
+    return 0 # return zero if no leak found
   fi
 }
 
@@ -388,6 +402,8 @@ report_if_leak() {
 # $5 Path to the reference output
 # $6 Should error messages be verbose, i.e., "true" or "false"
 # Also checks SOILWAT2 with pentad weeks (`SW_WEEKDAYS` = 'P')
+# If programs with sanitizers do not work with the requested compiler, then
+# "severe" targets run without sanitizers and sanitizer targets are skipped
 check_SOILWAT2() {
   local ccomp="$1"
   local cxxcomp="$2"
@@ -410,6 +426,23 @@ check_SOILWAT2() {
 
   if [ "${mode}" = "mpi" ]; then
     aflags[0]="SW_NTASKS=${nTasks}"
+  fi
+
+  local compiler="" useSanitizer=true
+  local cc="${ccomp#CC=}" cxx="${cxxcomp#CXX=}"
+  for compiler in "${cc:-cc}" "${cxx:-c++}"; do
+    if ! has_working_sanitizer "${compiler}"; then
+      echo $'\n'"Note: sanitizers do not work with '${compiler}'."
+      useSanitizer=false
+    fi
+  done
+
+  # used by `tools/run_debug_severe.sh` and `tools/run_test_severe.sh`
+  if [ "${useSanitizer}" = true ]; then
+    export SW2_SANITIZER="sanitizer-yes"
+  else
+    export SW2_SANITIZER="sanitizer-no"
+    echo "Note: 'severe' targets run without sanitizers; sanitizer targets are skipped."
   fi
 
   echo $'\n'\
@@ -467,9 +500,14 @@ check_SOILWAT2() {
 
 
   echo $'\n'"Target 'bin_sanitizer' ..."
-  res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "${ccomp}" aflags[@] "${mode}" bin_sanitizer)
-  report_if_error "${res}" "${verbosity}"
-  has_sanitizers=$?
+  if [ "${useSanitizer}" = true ]; then
+    res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "${ccomp}" aflags[@] "${mode}" bin_sanitizer)
+    report_if_error "${res}" "${verbosity}"
+    has_sanitizers=$?
+  else
+    echo "Target: skipped: 'bin_sanitizer' not operational for current compiler."
+    has_sanitizers=1
+  fi
 
 
   echo $'\n'"Target: 'bin_leaks' ..."
@@ -481,7 +519,8 @@ check_SOILWAT2() {
     if [ $status -eq 0 ]; then
 
       res=$(make bin_leaks 2>&1)
-      report_if_leak "${res}" "${verbosity}"
+      status=$?
+      report_if_leak "${res}" "${status}" "${verbosity}"
     fi
 
   else
@@ -497,25 +536,25 @@ check_SOILWAT2() {
 
   echo $'\n'"Target 'test_run' ..."
   res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "${cxxcomp}" aflags[@] "${mode}" test_run)
-  report_if_error "${res}" "${verbosity}"
+  report_if_error "${res}" "${verbosity}" check_test_error
 
 
   echo $'\n'"Target 'test_rep3rnd' ..."
   res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "${cxxcomp}" aflags[@] "${mode}" test_rep3rnd)
-  report_if_error "${res}" "${verbosity}"
+  report_if_error "${res}" "${verbosity}" check_test_error
 
 
   echo $'\n'"Target 'test_severe' ..."
   res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "${cxxcomp}" aflags[@] "${mode}" test_severe)
-  report_if_error "${res}" "${verbosity}"
+  report_if_error "${res}" "${verbosity}" check_test_error
 
 
   echo $'\n'"Target 'test_sanitizer' ..."
   if [ $has_sanitizers -eq 0 ]; then
-    # CXX=clang++ ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=suppressions=.LSAN_suppr.txt make clean test_severe test_run
+    # CXX=clang++ ASAN_OPTIONS=detect_leaks=1:suppressions=../.ASAN_suppr.txt LSAN_OPTIONS=suppressions=.LSAN_suppr.txt make clean test_severe
     # https://github.com/google/sanitizers/wiki/AddressSanitizer
     res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "${cxxcomp}" aflags[@] "${mode}" test_sanitizer)
-    report_if_error "${res}" "${verbosity}"
+    report_if_error "${res}" "${verbosity}" check_test_error
   else
     echo "Target: skipped: 'test_sanitizer' not operational for current compiler."
   fi
@@ -525,11 +564,12 @@ check_SOILWAT2() {
   if exists leaks ; then
     res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "${cxxcomp}" aflags[@] "${mode}" test)
 
-    report_if_error "${res}" "${verbosity}"
+    report_if_error "${res}" "${verbosity}" check_test_error
     status=$?
     if [ $status -eq 0 ]; then
       res=$(make test_leaks 2>&1)
-      report_if_leak "${res}" "${verbosity}"
+      status=$?
+      report_if_leak "${res}" "${status}" "${verbosity}"
     fi
 
   else
@@ -565,7 +605,7 @@ check_SOILWAT2() {
 
   echo $'\n'"Target 'test_severe' (pentads) ..."
   res=$(run_fresh_sw2_timed "${_SW2_TIMEOUT}" "${cxxcomp}" pflags[@] "${mode}" test_severe)
-  report_if_error "${res}" "${verbosity}"
+  report_if_error "${res}" "${verbosity}" check_test_error
 }
 
 

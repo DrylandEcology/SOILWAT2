@@ -5,11 +5,12 @@
 #include "include/filefuncs.h"         // for LogError, FileExists, sw_message
 #include "include/generic.h"           // for Bool, LOGERROR, swFALSE, isnull
 #include "include/myMemory.h"          // for Mem_Malloc, Str_Dup, sw_memcc...
-#include "include/SW_Control.h"        // for runSims
+#include "include/SW_Control.h"        // for SW_CTL_stop_requested
 #include "include/SW_datastructs.h"    // for LOG_INFO, eSW_InWeather, eSW_...
 #include "include/SW_Defines.h"        // for MAX_FILENAMESIZE, NVEGTYPES
 #include "include/SW_Domain.h"         // for SW_DOM_calc_ncSuid
 #include "include/SW_Files.h"          // for eNCIn
+#include "include/SW_Model.h"          // for SW_MDL_validate_spatial_info, ...
 #include "include/SW_netCDF_General.h" // for SW_NC_open, SW_NC_get_var_ide...
 #include "include/SW_netCDF_Output.h"  // for SW_NCOUT_calc_weeks
 #include "include/SW_Output.h"         // for SW_OUT_new_year
@@ -40,16 +41,33 @@
 /*                   Local Defines                     */
 /* --------------------------------------------------- */
 
-#define NIN_VAR_INPUTS 23
+#define NIN_VAR_INPUTS 24
 
 /* Maximum number of variables per input key */
 #define SW_INNMAXVARS 32
 
-/* Indices within `inWeathStrideInfo` for stride year and stride start */
+/* Indices within `inWeathStrideInfo` for stride years, stride start, and
+   stride end (last year of the weather data set) */
 #define SW_INSTRIDEYR 0
 #define SW_INSTRIDESTART 1
+#define SW_INSTRIDEEND 2
+#define SW_NSTRIDEINFO 3
+
+/* Start of the attribute "comment" of the index variables of an index file
+   that SOILWAT2 created */
+#define INDEX_COMMENT_PREFIX \
+    "Spatial index (base 0) between simulation domain and inputs"
+
+/* Text attribute of the index variables of an index file that a user
+   provided: the value "yes" declares a mapping that intentionally differs from
+   the one that SOILWAT2 creates (a mismatch is then a warning, not an error) */
+#define INDEX_CUSTOM_MAPPING_ATT "custom_mapping"
+
+#define CACHE_VERSION_NAME "cache_version"
+#define CACHE_VERSION 4
 
 /** The tsv nc-input file must contain the following column names */
+// clang-format off
 static const char *const expectedColNames[] = {
     "SW2 input group",
     "SW2 variable",
@@ -70,112 +88,130 @@ static const char *const expectedColNames[] = {
     "ncTAxisName",
     "ncStrideYears",
     "ncStrideStart",
+    "ncStrideEnd",
     "ncStridePattern",
     "ncCalendarOverride",
     "ncVAxisName",
     "Comment"
 };
+// clang-format on
 
 /** Values of the column "SW2 units" of the tsv nc-input file */
 static const char *const swInVarUnits[SW_NINKEYSNC][SW_INNMAXVARS] = {
     /* inDomain */
-    {"1", "1"},
+    {"1",  // domain
+     "1"}, // progress_status
 
     /* inSpatial */
-    {"1", "radian", "radian"},
+    {"1",       // indexSpatial
+     "radian",  // latitude
+     "radian"}, // longitude
 
     /* inTopo */
-    {"1", "m", "radian", "radian"},
+    {"1",       // indexSpatial
+     "m",       // elevation
+     "radian",  // slope
+     "radian"}, // aspect
 
     /* inSoil */
-    {"1",
-     "cm",
-     "cm",
-     "g cm-3",
-     "cm3 cm-3",
-     "g g-1",
-     "g g-1",
-     "g g-1",
-     "cm3 cm-3",
-     "1",
-     "degC",
-     "1",
+    {"1",        // indexSpatial
+     "cm",       // layerDepth
+     "cm",       // layerWidth
+     "g cm-3",   // soilDensityInput
+     "cm3 cm-3", // fractionVolBulk_gravel
+     "g g-1",    // fractionWeightMatric_sand
+     "g g-1",    // fractionWeightMatric_clay
+     "g g-1",    // fractionWeightMatric_silt
+     "cm3 cm-3", // fractionWeight_om
+     "1",        // impermeability
+     "degC",     // avgLyrTempInit
+     "1",        // evap_coeff
      /* NVEGTYPES x trco: */
-     "1",
-     "1",
-     "1",
-     "1",
-     "1",
-     "1",
+     "1", // transp_coeff (vegetation type 1)
+     "1", // transp_coeff (vegetation type 2)
+     "1", // transp_coeff (vegetation type 3)
+     "1", // transp_coeff (vegetation type 4)
+     "1", // transp_coeff (vegetation type 5)
+     "1", // transp_coeff (vegetation type 6)
      /* SWRC_PARAM_NMAX x parameter: */
-     "NA",
-     "NA",
-     "NA",
-     "NA",
-     "NA",
-     "NA"},
+     "NA",  // swrcpMineralSoil[1]
+     "NA",  // swrcpMineralSoil[2]
+     "NA",  // swrcpMineralSoil[3]
+     "NA",  // swrcpMineralSoil[4]
+     "NA",  // swrcpMineralSoil[5]
+     "NA"}, // swrcpMineralSoil[6]
 
     /* inSite */
-    {"1", "degC", "1", "1", "1"},
+    {"1",    // indexSpatial
+     "degC", // Tsoil_constant
+     "1",    // alpha_soil_dry
+     "1",    // alpha_soil_sat
+     "1"},   // paramSoilAlbedoDarkening
 
     /*inVeg*/
-    {"1",
-     "m2 m-2",
+    {"1",      // indexSpatial
+     "m2 m-2", // bareGround.fCover
      /* NVEGTYPES x fcover: */
-     "m2 m-2",
-     "m2 m-2",
-     "m2 m-2",
-     "m2 m-2",
-     "m2 m-2",
-     "m2 m-2",
+     "m2 m-2", // fCover (vegetation type 1)
+     "m2 m-2", // fCover (vegetation type 2)
+     "m2 m-2", // fCover (vegetation type 3)
+     "m2 m-2", // fCover (vegetation type 4)
+     "m2 m-2", // fCover (vegetation type 5)
+     "m2 m-2", // fCover (vegetation type 6)
      /* NVEGTYPES x litter: */
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
+     "g m-2", // litter (vegetation type 1)
+     "g m-2", // litter (vegetation type 2)
+     "g m-2", // litter (vegetation type 3)
+     "g m-2", // litter (vegetation type 4)
+     "g m-2", // litter (vegetation type 5)
+     "g m-2", // litter (vegetation type 6)
      /* NVEGTYPES x biomass: */
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
+     "g m-2", // biomass (vegetation type 1)
+     "g m-2", // biomass (vegetation type 2)
+     "g m-2", // biomass (vegetation type 3)
+     "g m-2", // biomass (vegetation type 4)
+     "g m-2", // biomass (vegetation type 5)
+     "g m-2", // biomass (vegetation type 6)
      /* NVEGTYPES x pct_live: */
-     "1",
-     "1",
-     "1",
-     "1",
-     "1",
-     "1",
+     "1", // pct_live (vegetation type 1)
+     "1", // pct_live (vegetation type 2)
+     "1", // pct_live (vegetation type 3)
+     "1", // pct_live (vegetation type 4)
+     "1", // pct_live (vegetation type 5)
+     "1", // pct_live (vegetation type 6)
      /* NVEGTYPES x LAI_conv: */
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2",
-     "g m-2"},
+     "g m-2",  // lai_conv (vegetation type 1)
+     "g m-2",  // lai_conv (vegetation type 2)
+     "g m-2",  // lai_conv (vegetation type 3)
+     "g m-2",  // lai_conv (vegetation type 4)
+     "g m-2",  // lai_conv (vegetation type 5)
+     "g m-2"}, // lai_conv (vegetation type 6)
 
     /* inWeather */
-    {"1",
-     "degC",
-     "degC",
-     "cm",
-     "%",
-     "m s-1",
-     "m s-1",
-     "m s-1",
-     "%",
-     "%",
-     "%",
-     "%",
-     "degC",
-     "kPa",
-     "NA"},
+    {"1",      // indexSpatial
+     "degC",   // temp_max
+     "degC",   // temp_min
+     "cm",     // ppt
+     "%",      // cloudcov
+     "m s-1",  // windspeed
+     "m s-1",  // windspeed_east
+     "m s-1",  // windspeed_north
+     "%",      // r_humidity
+     "%",      // rmax_humidity
+     "%",      // rmin_humidity
+     "g kg-1", // spec_humidity
+     "degC",   // temp_dewpoint
+     "kPa",    // actualVaporPressure
+     "NA"},    // shortWaveRad
 
     /* inClimate */
-    {"1", "%", "m s-1", "%", "kg m-3", "1"}
+    {"1",      // indexSpatial
+     "%",      // cloudcov
+     "m s-1",  // windspeed
+     "%",      // r_humidity
+     "kg m-3", // snow_density
+     "1",      // n_rain_per_day
+     "NA"}     // shortWaveRad
 };
 
 /** Values of the column "SW2 variable" of the tsv nc-input file.
@@ -286,7 +322,8 @@ static const char *const possVarNames[SW_NINKEYSNC][SW_INNMAXVARS] = {
      "windspeed",
      "r_humidity",
      "snow_density",
-     "n_rain_per_day"}
+     "n_rain_per_day",
+     "shortWaveRad"}
 };
 
 
@@ -354,6 +391,7 @@ static const int eiv_shortWaveRad = 1 + SHORT_WR;
 // static const int eiv_monthlyRHumidity = 3;
 // static const int eiv_monthlySnowDensity = 4;
 // static const int eiv_monthlyNRainPerDay = 5;
+static const int eiv_monthlyShortWaveRad = 6;
 /* inSite */
 // static const int eiv_tsoilConst = 1;
 // static const int eiv_AlphaSoilDry = 2;
@@ -385,18 +423,15 @@ static const char *const possInKeys[] = {
 };
 
 /** Cache file information */
-static const int nCacheDims = 10;
-static const int nCacheCategories = 18;
-static const int eiv_max_daysp1 = 0;
-static const int eiv_max_layers = 1;
-static const int eiv_max_years = 2;
-static const int eiv_max_species = 3;
-static const int eiv_pft = 4;
-static const int eiv_periods = 5;
-static const int eiv_max_rgr = 6;
-static const int eiv_bio_effects = 7;
-static const int eiv_vegestab_count = 8;
-static const int eiv_long_dyn = 9;
+static const int nCacheDims = 7;
+static const int nCacheCategories = 17;
+static const int eiv_max_layers = 0;
+static const int eiv_max_species = 1;
+static const int eiv_pft = 2;
+static const int eiv_periods = 3;
+static const int eiv_max_rgr = 4;
+static const int eiv_vegestab_count = 5;
+static const int eiv_long_dyn = 6;
 
 static const int nCacheVarsInCats[] = {
     1,  /* SW_DOMAIN */
@@ -405,7 +440,6 @@ static const int nCacheVarsInCats[] = {
     2,  /* SW_ST_SIM */
     7,  /* SW_VEGESTAB_SIM */
     44, /* SW_VEGPROD_SIM */
-    11, /* SW_VEGPROD_SIM - VegTypeSim */
     9,  /* SW_SOILWAT_SIM */
     18, /* SW_WEATHER_OUTPUTS - accu */
     18, /* SW_WEATHER_OUTPUTS - oagg */
@@ -413,13 +447,21 @@ static const int nCacheVarsInCats[] = {
     4,  /* SW_VEGPROD_OUTPUTS - oagg */
     3,  /* SW_VEGPROD_OUTPUTS via VegTypeOut - accu */
     3,  /* SW_VEGPROD_OUTPUTS via VegTypeOut - oagg */
-    47, /* SW_SOILWAT_OUTPUTS - accu */
-    47, /* SW_SOILWAT_OUTPUTS - oagg */
+    53, /* SW_SOILWAT_OUTPUTS - accu */
+    53, /* SW_SOILWAT_OUTPUTS - oagg */
     1,  /* SW_VEGESTAB_OUTPUTS - accu */
     1   /* SW_VEGESTAB_OUTPUTS - oagg */
 };
 
-static const char *const cacheVarNames[][47] = {
+/** Number of settings of a previous run we will write into
+    the cache file */
+static const int nSetCacheVars = 6;
+
+/** Index of the last sampled spin-up year in cacheSetVarNames[] (known only
+    after spin-up, i.e., written again with the cached values) */
+static const int cacheSetVarSpinupLastYr = 5;
+
+static const char *const cacheVarNames[][53] = {
     /* SW_DOMAIN */
     {CACHE_DAY},
 
@@ -498,19 +540,6 @@ static const char *const cacheVarNames[][47] = {
      "grass3_fcover",
      "grass4_fcover",
      "bare_fcover"},
-
-    /* SW_VEGPROD_SIM - VegTypeSim */
-    {"litter_daily",
-     "biomass_daily",
-     "pct_live_daily",
-     "veg_height_daily",
-     "lai_conv_daily",
-     "lai_live_daily",
-     "bLAI_total_daily",
-     "biolive_daily",
-     "biodead_daily",
-     "total_agb_daily",
-     "co2_multipliers"},
 
     /* SW_SOILWAT_SIM */
     {"swcBulkYest",  /* "Yesterday" value */
@@ -620,8 +649,14 @@ static const char *const cacheVarNames[][47] = {
      "minLyrTemperature_accu",
      "maxLyrTemperature_accu",
      "cwd_accu",
+     "ddd5C0SWE30bar000to100cm_accu",
+     "wdd5C0SWE15bar000to100cm_accu",
      "ddd5C30bar000to100cm_accu",
      "wdd5C15bar000to100cm_accu",
+     "wet15bar000to100cm_accu",
+     "swa30bar000to020cm_accu",
+     "swa30bar020to060cm_accu",
+     "swa30bar060toMAXcm_accu",
      "swa30bar000to100cm_accu",
      "swa39bar000to100cm_accu",
      "surfaceAlbedo_accu"},
@@ -669,8 +704,14 @@ static const char *const cacheVarNames[][47] = {
      "minLyrTemperature_oagg",
      "maxLyrTemperature_oagg",
      "cwd_oagg",
+     "ddd5C0SWE30bar000to100cm_oagg",
+     "wdd5C0SWE15bar000to100cm_oagg",
      "ddd5C30bar000to100cm_oagg",
      "wdd5C15bar000to100cm_oagg",
+     "wet15bar000to100cm_oagg",
+     "swa30bar000to020cm_oagg",
+     "swa30bar020to060cm_oagg",
+     "swa30bar060toMAXcm_oagg",
      "swa30bar000to100cm_oagg",
      "swa39bar000to100cm_oagg",
      "surfaceAlbedo_oagg"},
@@ -682,7 +723,16 @@ static const char *const cacheVarNames[][47] = {
     {"days_oagg"}
 };
 
-static const int cacheVarTypes[][47] = {
+static const char *const cacheSetVarNames[] = {
+    "prevStartYear",
+    "prevEndYear",
+    "prevStartDay",
+    "prevEndDay",
+    "prevFirstSimDay",
+    "prevSpinupLastYear"
+};
+
+static const int cacheVarTypes[][53] = {
     /* SW_DOMAIN */
     {NC_UINT},
 
@@ -719,19 +769,6 @@ static const int cacheVarTypes[][47] = {
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE},
-
-    /* SW_VEGPROD_SIM via VegTypeSim */
-    {NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE,
-     NC_DOUBLE},
 
     /* SW_SOILWAT_SIM */
     {NC_DOUBLE,
@@ -804,10 +841,12 @@ static const int cacheVarTypes[][47] = {
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
+     NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE},
 
     /* SW_SOILWAT_OUTPUTS - oagg */
     {NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
+     NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
      NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE, NC_DOUBLE,
@@ -823,15 +862,16 @@ static const int cacheVarTypes[][47] = {
     {NC_UINT}
 };
 
+static const int cacheSetVarTypes[] = {
+    NC_UINT, NC_UINT, NC_UINT, NC_UINT, NC_UINT, NC_UINT
+};
+
 static const char *const cacheDimNames[] = {
-    "max_daysp1",
     "max_layers",
-    "max_years",
     "max_species",
     "pft",
     "out_periods",
     "max_st_rgr",
-    "bio_effects",
     "vegestab_count",
     "long_dyn"
 };
@@ -841,7 +881,7 @@ static const char *const cacheDimNames[] = {
    if the only index is -1, it's a single value per
    site; SW_DOMAIN is a single value for the entire
    simulation domain, not per site */
-static const int cacheVarDims[][47][4] = {
+static const int cacheVarDims[][53][4] = {
     /* SW_DOMAIN */
     {{-1}},
 
@@ -920,19 +960,6 @@ static const int cacheVarDims[][47][4] = {
      {-1},
      {-1},
      {-1}},
-
-    /* SW_VEGPROD_SIM - VegTypeSim */
-    {{eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_max_daysp1, -1},
-     {eiv_pft, eiv_bio_effects, eiv_max_years, -1}},
 
     /* SW_SOILWAT_SIM */
     {{eiv_max_layers, -1},
@@ -1050,6 +1077,12 @@ static const int cacheVarDims[][47][4] = {
      {eiv_periods, -1},
      {eiv_periods, -1},
      {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
      {eiv_periods, -1}},
 
     /* SW_SOILWAT_OUTPUTS - oagg */
@@ -1099,6 +1132,12 @@ static const int cacheVarDims[][47][4] = {
      {eiv_periods, -1},
      {eiv_periods, -1},
      {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
+     {eiv_periods, -1},
      {eiv_periods, -1}},
 
     /* SW_VEGESTAB_OUTPUTS - accu */
@@ -1109,14 +1148,11 @@ static const int cacheVarDims[][47][4] = {
 };
 
 static const size_t cacheDimSizes[] = {
-    (size_t) MAX_DAYS + 1,
     (size_t) MAX_LAYERS,
-    (size_t) NC_UNLIMITED,
     (size_t) MAX_NSPECIES,
     (size_t) NVEGTYPES,
     (size_t) SW_OUTNPERIODS,
     (size_t) MAX_ST_RGR,
-    (size_t) 2, /* Number of CO2 effects */
     (size_t) 0, /* Fill at runtime - vegetation establishment count */
     (size_t) 0  /* Fill at runtime - long dynamic years */
 };
@@ -1144,11 +1180,44 @@ static size_t n_cache_dyn_years(TimeInt nYearsDynamicLong) {
 }
 
 /**
+@brief Check if a variable of category `SW_VEGPROD_SIM` is stored in the
+cache file
+
+All variables of the category are cached with dynamic vegetation
+(`veg_method` 2); with only a dynamic lower boundary of soil temperature
+(`methodMaxDepthSoilTemperature` 1), the annual mean air temperature history
+(`annTemp`) and its long-term mean (`annTempLongAvg`) are cached, i.e., the
+values that `update_veg_yearly()` uses and updates in that case.
+
+The variables are identified by their names in `cacheVarNames[][]`
+(not by their positions), so that the selection does not depend on the
+order of the variables within the category.
+
+@param[in] varName Name of the cache variable (see `cacheVarNames[][]`)
+@param[in] dynVegProd Flag if vegetation is estimated dynamically
+@param[in] maxDepthTemp Flag if the lower boundary of soil temperature is
+    the long-term mean air temperature
+
+@return swTRUE if the variable is cached, swFALSE otherwise
+*/
+static Bool cache_vegprodsim_var_selected(
+    const char *varName, Bool dynVegProd, Bool maxDepthTemp
+) {
+    if (dynVegProd) {
+        return swTRUE;
+    }
+
+    return (Bool) (maxDepthTemp && (strcmp(varName, "annTemp") == 0 ||
+                                    strcmp(varName, "annTempLongAvg") == 0));
+}
+
+/**
 @brief Reset values of inactive sites in an array before use to fill
 values of the same type for netCDFs, i.e., NC_FILL_DOUBLE, NC_FILL_UINT,
 NC_FILL_INT
 
 @param[in] nTotalSites Total number of sites in the subdomain
+@param[in] nActiveSites Total number of active sites in subdomain
 @param[in] nElem Maximum number of elements to reset in a site
 @param[in] varType Type of the value that is being filled
 @param[in] actSiteIdx Active site index within the subdomain
@@ -1156,6 +1225,7 @@ NC_FILL_INT
 */
 static void reset_temp_vals(
     size_t nTotalSites,
+    size_t nActiveSites,
     size_t nElem,
     int varType,
     const size_t *actSiteIdx,
@@ -1182,7 +1252,7 @@ static void reset_temp_vals(
     }
 
     while (site < nTotalSites) {
-        if (site != actSiteIdx[siteIndex]) {
+        if (siteIndex >= nActiveSites || site != actSiteIdx[siteIndex]) {
             for (elem = 0; elem < nElem; elem++) {
                 elemIndex = nElem * site + elem;
 
@@ -1282,7 +1352,6 @@ static void handle_temp_cache_mem(
 @brief Find the biggest cache variable size we may need to write out
 for each possible type - double, unsigned integer, and integer
 
-@param[in] n_years Number of years to be written out
 @param[in] vegEstabCount Number of vegetation establishment species
 @param[in] nYearsDynamicLong Number of years over which long-term vegetation
 predictors are summarized
@@ -1298,7 +1367,6 @@ type unsigned integer
 type unsigned 64-bit integer
 */
 static void find_largest_type_size(
-    TimeInt n_years,
     IntU vegEstabCount,
     TimeInt nYearsDynamicLong,
     size_t nSitesInSubDom,
@@ -1329,14 +1397,11 @@ static void find_largest_type_size(
                 dimIndex = cacheVarDims[cacheCat][cacheVar][cacheDim];
                 dimSize = cacheDimSizes[dimIndex];
 
-                if (dimSize == 0 || dimSize == NC_UNLIMITED) {
-                    dimSize = n_years; // For eiv_max_years
-                    if (dimIndex != eiv_max_years) {
-                        // eiv_vegestab_count or eiv_long_dyn
-                        dimSize = (dimIndex == eiv_vegestab_count) ?
-                                      vegEstabCount :
-                                      n_cache_dyn_years(nYearsDynamicLong);
-                    }
+                if (dimSize == 0) {
+                    // Set at runtime: eiv_vegestab_count or eiv_long_dyn
+                    dimSize = (dimIndex == eiv_vegestab_count) ?
+                                  vegEstabCount :
+                                  n_cache_dyn_years(nYearsDynamicLong);
                 }
 
                 currentSize *= dimSize;
@@ -1377,7 +1442,6 @@ dimension size to read or write to file
 @param[in] startNumDims The starting index of dimensions for the variable
 @param[in] cacheCat Cache variable category index getting rearranged
 @param[in] cacheVar Cache variable index getting rearranged
-@param[in] n_years Number of years in simulation to be written out
 @param[in] nYearsDynamicLong Number of years over which long-term vegetation
 predictors are summarized
 @param[in] vegEstabCount Number of vegetation establishment species in
@@ -1392,7 +1456,6 @@ static void set_cache_count(
     int startNumDims,
     int cacheCat,
     int cacheVar,
-    TimeInt n_years,
     IntU vegEstabCount,
     TimeInt nYearsDynamicLong,
     Bool *hasPd,
@@ -1407,14 +1470,11 @@ static void set_cache_count(
         dimIndex = cacheVarDims[cacheCat][cacheVar][globalIndex];
 
         dimSize = cacheDimSizes[dimIndex];
-        if (dimSize == 0 || dimSize == NC_UNLIMITED) {
-            dimSize = n_years; // For eiv_max_years
-            if (dimIndex != eiv_max_years) {
-                // eiv_vegestab_count or eiv_long_dyn
-                dimSize = (dimIndex == eiv_vegestab_count) ?
-                              vegEstabCount :
-                              n_cache_dyn_years(nYearsDynamicLong);
-            }
+        if (dimSize == 0) {
+            // Set at runtime: eiv_vegestab_count or eiv_long_dyn
+            dimSize = (dimIndex == eiv_vegestab_count) ?
+                          vegEstabCount :
+                          n_cache_dyn_years(nYearsDynamicLong);
         }
 
         *numElem *= (dimIndex != eiv_periods) ? dimSize : 1;
@@ -1443,7 +1503,6 @@ of type SW_RUN containing all information in the simulation
 be returned with any site-specific errors/warnings
 @param[in] cacheCat Cache variable category index getting rearranged
 @param[in] cacheVar Cache variable index getting rearranged
-@param[in] n_years Number of years to be written out
 @param[in] finishedYear A flag to indicate if the year has finished in it's
 entirety, meaning we can use the last year's rng state rather than "two" years
 ago
@@ -1468,7 +1527,6 @@ static void rearrange_cache_values(
     LOG_INFO *siteLogs,
     int cacheCat,
     int cacheVar,
-    TimeInt n_years,
     Bool finishedYear,
     TimeInt vegReadWrite,
     size_t nYearsDynHist,
@@ -1483,10 +1541,6 @@ static void rearrange_cache_values(
     uint64_t *tempIntU64
 ) {
     const int varType = cacheVarTypes[cacheCat][cacheVar];
-    const int vegTypeSimCO2Index = 6;
-    const int vegTypeVarCO2Index = 10;
-    const size_t nBio = 2;
-    const size_t co2MultSize = ((size_t) NVEGTYPES) * n_years * nBio;
     const Bool vegEstabCat = (Bool) (cacheCat == nCacheCategories - 2 ||
                                      cacheCat == nCacheCategories - 1);
     const int mkvRngState = (finishedYear || !storeOutput) ? 1 : 0;
@@ -1498,12 +1552,7 @@ static void rearrange_cache_values(
     OutPeriod pd;
     size_t elem;
     size_t resIdx;
-    size_t tmpResIdx;
-    size_t vegIndex;
-    size_t yearIndex;
-    size_t bioIndex;
     void *writePtr = NULL;
-    double *co2Val;
     Bool indLargerThanNLongDyn;
     Bool elemFilled;
 
@@ -1522,7 +1571,9 @@ static void rearrange_cache_values(
             writePtr = (void *) tempUInts;
             break;
         }
-        reset_temp_vals(nTotalSites, numElem, varType, actSiteIdx, writePtr);
+        reset_temp_vals(
+            nTotalSites, nActiveSites, numElem, varType, actSiteIdx, writePtr
+        );
     }
 
     for (site = 0; site < nActiveSites; site++) {
@@ -1535,7 +1586,7 @@ static void rearrange_cache_values(
                 pd = eSW_Year;
             }
 
-            void *vars[][47] = {
+            void *vars[][53] = {
                 /* SW_DOMAIN */
                 {NULL}, /* Handled outside of the function */
 
@@ -1633,19 +1684,6 @@ static void rearrange_cache_values(
                      .RunIn.VegProdRunIn.veg.cov[SW_GRASS4]
                      .fCover,
                  (void *) &SW_Runs[site].RunIn.VegProdRunIn.bare_cov.fCover},
-
-                /* SW_VEGPROD_SIM - VegTypeSim */
-                {(void *) &SW_Runs[site].VegProdSim.veg.litter_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.biomass_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.pct_live_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.veg_height_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.lai_conv_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.lai_live_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.bLAI_total_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.biolive_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.biodead_daily,
-                 (void *) &SW_Runs[site].VegProdSim.veg.total_agb_daily,
-                 NULL /* co2_multiplier is handled differently below */},
 
                 /* SW_SOILWAT_SIM */
                 {(void *) &SW_Runs[site]
@@ -1768,8 +1806,14 @@ static void rearrange_cache_values(
                  (void *) &SW_Runs[site].sw_p_accu[pd].minLyrTemperature,
                  (void *) &SW_Runs[site].sw_p_accu[pd].maxLyrTemperature,
                  (void *) &SW_Runs[site].sw_p_accu[pd].cwd,
+                 (void *) &SW_Runs[site].sw_p_accu[pd].ddd5C0SWE30bar000to100cm,
+                 (void *) &SW_Runs[site].sw_p_accu[pd].wdd5C0SWE15bar000to100cm,
                  (void *) &SW_Runs[site].sw_p_accu[pd].ddd5C30bar000to100cm,
                  (void *) &SW_Runs[site].sw_p_accu[pd].wdd5C15bar000to100cm,
+                 (void *) &SW_Runs[site].sw_p_accu[pd].wet15bar000to100cm,
+                 (void *) &SW_Runs[site].sw_p_accu[pd].swa30bar000to020cm,
+                 (void *) &SW_Runs[site].sw_p_accu[pd].swa30bar020to060cm,
+                 (void *) &SW_Runs[site].sw_p_accu[pd].swa30bar060toMAXcm,
                  (void *) &SW_Runs[site].sw_p_accu[pd].swa30bar000to100cm,
                  (void *) &SW_Runs[site].sw_p_accu[pd].swa39bar000to100cm,
                  (void *) &SW_Runs[site].sw_p_accu[pd].surfaceAlbedo},
@@ -1817,8 +1861,14 @@ static void rearrange_cache_values(
                  (void *) &SW_Runs[site].sw_p_oagg[pd].minLyrTemperature,
                  (void *) &SW_Runs[site].sw_p_oagg[pd].maxLyrTemperature,
                  (void *) &SW_Runs[site].sw_p_oagg[pd].cwd,
+                 (void *) &SW_Runs[site].sw_p_oagg[pd].ddd5C0SWE30bar000to100cm,
+                 (void *) &SW_Runs[site].sw_p_oagg[pd].wdd5C0SWE15bar000to100cm,
                  (void *) &SW_Runs[site].sw_p_oagg[pd].ddd5C30bar000to100cm,
                  (void *) &SW_Runs[site].sw_p_oagg[pd].wdd5C15bar000to100cm,
+                 (void *) &SW_Runs[site].sw_p_oagg[pd].wet15bar000to100cm,
+                 (void *) &SW_Runs[site].sw_p_oagg[pd].swa30bar000to020cm,
+                 (void *) &SW_Runs[site].sw_p_oagg[pd].swa30bar020to060cm,
+                 (void *) &SW_Runs[site].sw_p_oagg[pd].swa30bar060toMAXcm,
                  (void *) &SW_Runs[site].sw_p_oagg[pd].swa30bar000to100cm,
                  (void *) &SW_Runs[site].sw_p_oagg[pd].swa39bar000to100cm,
                  (void *) &SW_Runs[site].sw_p_oagg[pd].surfaceAlbedo},
@@ -1850,65 +1900,44 @@ static void rearrange_cache_values(
                     }
                 }
 
-                if (cacheCat != vegTypeSimCO2Index ||
-                    cacheVar != vegTypeVarCO2Index) {
-                    if (storeOutput) {
-                        switch (varType) {
-                        case NC_INT:
-                            tempInts[resIdx] =
-                                ((int *) vars[cacheCat][cacheVar])[elem];
-                            break;
-                        case NC_DOUBLE:
-                            tempDoubles[resIdx] =
-                                ((double *) vars[cacheCat][cacheVar])[elem];
-                            break;
-                        case NC_UINT64:
-                            // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
-                            tempIntU64[resIdx] =
-                                ((uint64_t *) vars[cacheCat][cacheVar])[elem];
-                            break;
-                        default: /* NC_UINT */
-                            tempUInts[resIdx] =
-                                ((IntU *) vars[cacheCat][cacheVar])[elem];
-                            break;
-                        }
-                    } else {
-                        switch (varType) {
-                        case NC_INT:
-                            ((int *) vars[cacheCat][cacheVar])[elem] =
-                                tempInts[resIdx];
-                            break;
-                        case NC_DOUBLE:
-                            ((double *) vars[cacheCat][cacheVar])[elem] =
-                                tempDoubles[resIdx];
-                            break;
-                        case NC_UINT64:
-                            ((uint64_t *) vars[cacheCat][cacheVar])[elem] =
-                                tempIntU64[resIdx];
-                            break;
-                        default: /* NC_UINT */
-                            ((IntU *) vars[cacheCat][cacheVar])[elem] =
-                                tempUInts[resIdx];
-                            break;
-                        }
+                if (storeOutput) {
+                    switch (varType) {
+                    case NC_INT:
+                        tempInts[resIdx] =
+                            ((int *) vars[cacheCat][cacheVar])[elem];
+                        break;
+                    case NC_DOUBLE:
+                        tempDoubles[resIdx] =
+                            ((double *) vars[cacheCat][cacheVar])[elem];
+                        break;
+                    case NC_UINT64:
+                        // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
+                        tempIntU64[resIdx] =
+                            ((uint64_t *) vars[cacheCat][cacheVar])[elem];
+                        break;
+                    default: /* NC_UINT */
+                        tempUInts[resIdx] =
+                            ((IntU *) vars[cacheCat][cacheVar])[elem];
+                        break;
                     }
                 } else {
-                    tmpResIdx = resIdx;
-                    tmpResIdx %= co2MultSize;
-
-                    vegIndex = tmpResIdx / (nBio * n_years);
-                    bioIndex = (tmpResIdx / n_years) % nBio;
-                    yearIndex = tmpResIdx % n_years;
-
-                    co2Val =
-                        &SW_Runs[site]
-                             .VegProdSim.veg
-                             .co2_multipliers[vegIndex][bioIndex][yearIndex];
-
-                    if (storeOutput) {
-                        tempDoubles[resIdx] = *co2Val;
-                    } else {
-                        *co2Val = tempDoubles[resIdx];
+                    switch (varType) {
+                    case NC_INT:
+                        ((int *) vars[cacheCat][cacheVar])[elem] =
+                            tempInts[resIdx];
+                        break;
+                    case NC_DOUBLE:
+                        ((double *) vars[cacheCat][cacheVar])[elem] =
+                            tempDoubles[resIdx];
+                        break;
+                    case NC_UINT64:
+                        ((uint64_t *) vars[cacheCat][cacheVar])[elem] =
+                            tempIntU64[resIdx];
+                        break;
+                    default: /* NC_UINT */
+                        ((IntU *) vars[cacheCat][cacheVar])[elem] =
+                            tempUInts[resIdx];
+                        break;
                     }
                 }
             }
@@ -1964,27 +1993,21 @@ static void determine_next_sim_day(SW_DOMAIN *SW_Domain, TimeInt *endDay) {
     const int oneElem = 1;
 #endif
 
-    TimeInt currYear;
-    TimeInt year;
     TimeInt localMaxDays = 0;
 
     // Calculate the maximum number of days a site has reached
+    // (excluding skipped days at the beginning of the first year)
     if (SW_Domain->nActiveSuidsProc > 0) {
-        currYear = SW_Domain->SW_ConstInfo.ModelSim.year;
-
-        for (year = SW_Domain->startyr; year < currYear; year++) {
-            localMaxDays += Time_get_lastdoy_y(year);
-        }
-
-        localMaxDays += SW_Domain->SW_ConstInfo.ModelSim.doy;
+        localMaxDays = Time_years_to_days(
+            SW_Domain->startyr,
+            SW_Domain->SW_ConstInfo.ModelSim.year,
+            SW_Domain->firstSimDoy,
+            SW_Domain->SW_ConstInfo.ModelSim.doy
+        );
 
         // Make this value base0 so we meet the unit "days since ..."
         // of the "start_day" (CACHE_DAY) variable in the progress file
         localMaxDays--;
-
-        // Do not include the skipped days at the beginning of the
-        // first year
-        localMaxDays -= (SW_Domain->startstart - 1);
     }
 
 #if defined(SWMPI)
@@ -4077,6 +4100,10 @@ static void fill_netCDF_with_proj_CRS_atts(
     }
 
     for (doubleAttNum = 0; doubleAttNum < numDoubleAtts; doubleAttNum++) {
+        if (doubleAttNum == 0 && isnan(crs_projsc->standard_parallel[0])) {
+            continue; // Projection without standard parallel
+        }
+
         numValsToWrite =
             (doubleAttNum > 0 || isnan(crs_projsc->standard_parallel[1])) ? 1 :
                                                                             2;
@@ -4240,8 +4267,8 @@ static long get_dom_fill_value(int domFileID, int domVarID, LOG_INFO *LogInfo) {
         return (long) NC_FILL_UINT;
     }
 
-    if ((fillValType == NC_DOUBLE || fillValType == NC_FLOAT) &&
-        (!EQ(fmod(fillValType, 1.0), 0.0))) {
+    if (((fillValType == NC_DOUBLE && !EQ(fmod(doubleVal, 1.0), 0.0)) ||
+         (fillValType == NC_FLOAT && !EQ(fmod(floatVal, 1.0), 0.0)))) {
         LogError(
             LogInfo,
             LOGERROR,
@@ -4421,27 +4448,15 @@ static void fill_prog_status_netCDF_vals(
 
     int domVarID = SW_Domain->netCDFInput.ncDomVarIDs[vNCdom];
     int progVarID = SW_Domain->netCDFInput.ncDomVarIDs[vNCprogStatus];
-    size_t suid;
-    size_t ncSuid[2];
     size_t nSUIDs = SW_Domain->nSUIDs;
     size_t nDimY = SW_Domain->nDimY;
     size_t nDimX = SW_Domain->nDimX;
+    size_t nDimS = SW_Domain->nDimS;
     int progStatusFile = SW_Domain->SW_PathInputs.ncDomFileIDs[vNCprogStatus];
     int domFileID = SW_Domain->SW_PathInputs.ncDomFileIDs[vNCdom];
-    size_t start1D[] = {0};
-    size_t start2D[] = {0, 0};
-    size_t count1D[] = {nSUIDs};
-    size_t count2D[] = {nDimY, nDimX};
-    size_t *start = SW_Domain->isSimDomDiscrete ? start1D : start2D;
-    size_t *count = SW_Domain->isSimDomDiscrete ? count1D : count2D;
-    unsigned int subVal;
-    size_t chunkSizes[2] = {1, 1};
-    int storageType;
-    size_t startRead[2] = {0, 0};
-    size_t countRead[2] = {0, 0};
-    size_t numChunkReads = 0;
-    size_t numChunkInYAxis;
-    size_t numChunkInXAxis = 1;
+    size_t start[] = {0, 0};
+    size_t count[] = {0, 0};
+    size_t suid;
 
     long fillVal;
 
@@ -4458,66 +4473,26 @@ static void fill_prog_status_netCDF_vals(
         goto freeMem;
     }
 
-    if (nc_inq_var_chunking(domFileID, domVarID, &storageType, chunkSizes) !=
-        NC_NOERR) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Could not get chunking information on domain variable."
-        );
-        goto freeMem;
-    }
-
     readDomVals = (long *) Mem_Malloc(
-        sizeof(long) * chunkSizes[0] * chunkSizes[1],
-        "fill_prog_status_netCDF_vals",
-        LogInfo
+        nSUIDs * sizeof(long), "fill_prog_status_netCDF_vals", LogInfo
     );
     if (LogInfo->stopRun) {
         goto freeMem;
     }
 
-    // Calculate how many chunks are held within the entirety of
-    // the vertical (or site) axis for the program's domain
-    countRead[0] = chunkSizes[0];
-    numChunkInYAxis =
-        (SW_Domain->isSimDomDiscrete) ? SW_Domain->nDimS : SW_Domain->nDimY;
-    numChunkInYAxis /= chunkSizes[0];
-    if (!SW_Domain->isSimDomDiscrete) {
-        countRead[1] = chunkSizes[1];
-        numChunkInXAxis = SW_Domain->nDimX / chunkSizes[1];
+    count[0] = SW_Domain->isSimDomDiscrete ? nDimS : nDimY;
+    count[1] = SW_Domain->isSimDomDiscrete ? 0 : nDimX;
+
+    // Values of the entire domain are in row-major order, i.e., ordered by suid
+    if (nc_get_vara_long(domFileID, domVarID, start, count, readDomVals) !=
+        NC_NOERR) {
+        LogError(LogInfo, LOGERROR, "Could not read domain variable.");
+        goto freeMem;
     }
 
-    for (suid = 0; suid < nSUIDs;) {
-        SW_DOM_calc_ncSuid(SW_Domain, suid, ncSuid);
-
-        // Set the new chunks start position(s) for the next read
-        startRead[0] = (numChunkReads / numChunkInYAxis) * chunkSizes[0];
-        if (!SW_Domain->isSimDomDiscrete) {
-            startRead[1] = (numChunkReads % numChunkInXAxis) * chunkSizes[1];
-        }
-
-        if (nc_get_vara_long(
-                domFileID, domVarID, startRead, countRead, readDomVals
-            ) != NC_NOERR) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Could not read domain status for SUIDs #%zu - #%zu.",
-                suid,
-                suid + (chunkSizes[0] * chunkSizes[1])
-            );
-        }
-
-        for (subVal = 0;
-             subVal < chunkSizes[0] * chunkSizes[1] && suid < nSUIDs;
-             subVal++) {
-            vals[suid] =
-                (readDomVals[subVal] == fillVal) ? NC_FILL_BYTE : PRGRSS_READY;
-            suid++;
-        }
-
-        numChunkReads++;
+    for (suid = 0; suid < nSUIDs; suid++) {
+        vals[suid] =
+            (readDomVals[suid] == fillVal) ? NC_FILL_BYTE : PRGRSS_READY;
     }
 
     SW_NC_write_vals(
@@ -4590,28 +4565,40 @@ static void alloc_weath_input_files(
 }
 
 /*
-@brief Generate expected input weather file names based on various
-information provided by the user
+@brief Generate expected input weather file names
 
-@param[in] weathNameFormat User-inputted weather file name format for
-every weather variable
-@param[in] strideInfo Specifies the start/number of years that the
-weather files will follow
-@param[in] weatherInputInfo Specifies
-@param[in] startYr Start year of the simulation
-@param[in] endYr End year of the simulation
-@param[in] readInVars A list of flags specifying the variables that are
-to be read in within the weather input key
-@param[out] outWeathFileNames Generated input file names based on stride
-informatoin
-@param[out] ncWeatherInStartEndYrs Specifies that start/end years of each input
-weather file
-@param[out] numncWeatherInFiles Specifies the number of input files each
-weather variable has
-@param[out] weathStartFileIndex Specifies the index, or file number,
-the generated list of files should start (i.e., we should not assume
-all lists of files start at index 0)
-@param[out] LogInfo LogInfo Holds information on warnings and errors
+Strided input: file `k` covers the years `start + k * n` to
+`start + (k + 1) * n - 1` (`n` years per stride), also the last file;
+the stride that contains the end year of the data set ends with that year.
+Example: n = 5, start 1950, end 2005; EndYear 2003: "1950-1954", ...,
+"2000-2004"; EndYear 2005: ..., "2005-2005".
+
+Unstrided input (`n` is "Inf"): one file from the start to the end year of
+the data set (first/last simulation year if not provided), e.g.,
+"1950-2005".
+
+Errors: data set start after EndYear; data set end before data set start;
+no file overlaps StartYear.
+Warnings: data set start after StartYear (the first file must contain the
+earlier days); data set end before EndYear (later strides are not capped).
+
+@param[in] weathNameFormat File name format of each weather variable,
+    e.g., "weather_%4d-%4d.nc"
+@param[in] strideInfo Years per stride, start year, and end year of the
+    data set (-1 if "Inf" or "NA")
+@param[in] weatherInputInfo Input information of each weather variable
+    (uses the variable name and the stride pattern)
+@param[in] startYr First year of the simulation
+@param[in] endYr Last year of the simulation
+@param[in] readInVars Flags of the weather variables to read
+    (index 0: any variable; variable `v` at `v + 1`)
+@param[out] outWeathFileNames File names `[variable][file]`
+@param[out] ncWeatherInStartEndYrs First and last year of each file
+    `[file][0, 1]`
+@param[out] numncWeatherInFiles Number of files (same for every variable)
+@param[out] weathStartFileIndex Index of the first file that contains
+    StartYear
+@param[out] LogInfo Holds information on warnings and errors
 */
 static void generate_weather_filenames(
     char **weathNameFormat,
@@ -4629,6 +4616,7 @@ static void generate_weather_filenames(
 
     int numStYr = strideInfo[SW_INSTRIDEYR];
     int numStStart = strideInfo[SW_INSTRIDESTART];
+    int numStEnd = strideInfo[SW_INSTRIDEEND];
     int weathVar;
     char *stridePattern = NULL;
     unsigned int beginFileYr;
@@ -4636,12 +4624,62 @@ static void generate_weather_filenames(
     Bool doubleStrVal = swFALSE;
     Bool singleStrVal = swFALSE;
     Bool naStrVal = swFALSE;
+    Bool isUnstrided;
     int sprintfRes = 0;
     int numWeathIn = -1;
     int inFileNum;
     const int infNAVal = -1;
 
     char newFileName[MAX_FILENAMESIZE] = {'\0'};
+
+    if (numStStart > infNAVal && numStEnd > infNAVal && numStEnd < numStStart) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Stride end year (%d) of weather inputs is earlier than the "
+            "stride start year (%d).",
+            numStEnd,
+            numStStart
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* Unstrided input (one file): the file covers the years from the stride
+       start to the stride end; the first/last simulation year is used
+       if the stride start/end is not provided */
+    isUnstrided = (Bool) (numStYr == infNAVal);
+    if (isUnstrided) {
+        if (numStStart == infNAVal) {
+            numStStart = (int) startYr;
+        }
+        numStYr =
+            ((numStEnd > infNAVal) ? numStEnd : (int) endYr) - numStStart + 1;
+    }
+
+    /* Warn once (all weather variables share the stride information) */
+    if (numStStart > (int) startYr && numStStart <= (int) endYr) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Stride start year (%d) of weather inputs is later than the "
+            "start year of the simulation (%u): the first weather file "
+            "is expected to contain days before %d.",
+            numStStart,
+            startYr,
+            numStStart
+        );
+    }
+
+    if (numStEnd > infNAVal && numStEnd < (int) endYr) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Stride end year (last year of the weather data set; %d) is "
+            "earlier than the end year of the simulation (%u).",
+            numStEnd,
+            endYr
+        );
+    }
 
     for (weathVar = 1; weathVar < numVarsInKey[eSW_InWeather]; weathVar++) {
         if (!readInVars[weathVar + 1]) {
@@ -4667,16 +4705,11 @@ static void generate_weather_filenames(
             return; /* Exit function prematurely due to error */
         }
 
-        if (numStYr == infNAVal) {
-            numStYr = (int) (endYr - startYr + 1);
-            numStStart = (int) startYr;
-        }
-
         /* Calculate the number of weather files and start/end year of
            the first one */
         if (numWeathIn == -1) {
             numWeathIn =
-                (naStrVal) ?
+                (naStrVal || isUnstrided) ?
                     1 :
                     (int) ceil((double) (endYr - numStStart + 1) / numStYr);
             *numncWeatherInFiles = numWeathIn;
@@ -4684,6 +4717,10 @@ static void generate_weather_filenames(
 
         beginFileYr = numStStart;
         endFileYr = beginFileYr + numStYr - 1;
+        if (numStEnd > infNAVal && beginFileYr <= (unsigned int) numStEnd &&
+            endFileYr > (unsigned int) numStEnd) {
+            endFileYr = numStEnd;
+        }
 
         SW_NCIN_alloc_weath_input_info(
             outWeathFileNames,
@@ -4707,15 +4744,15 @@ static void generate_weather_filenames(
 
             *numncWeatherInFiles = 1;
 
-            (*ncWeatherInStartEndYrs)[0][0] = endYr - numStYr + 1;
-            (*ncWeatherInStartEndYrs)[0][1] = endYr;
+            (*ncWeatherInStartEndYrs)[0][0] = beginFileYr;
+            (*ncWeatherInStartEndYrs)[0][1] = endFileYr;
 
             continue;
         }
 
         /* Generate every input file */
         inFileNum = 0;
-        while (beginFileYr <= endYr) {
+        while (inFileNum < numWeathIn && beginFileYr <= endYr) {
             if (doubleStrVal) {
                 sprintfRes = snprintf(
                     newFileName,
@@ -4763,11 +4800,14 @@ static void generate_weather_filenames(
             (*ncWeatherInStartEndYrs)[inFileNum][0] = beginFileYr;
             (*ncWeatherInStartEndYrs)[inFileNum][1] = endFileYr;
 
+            /* The last file ends with its stride (not with EndYear),
+               capped by the stride end (last year of the data set) for the
+               stride that contains it */
             beginFileYr += numStYr;
-            if (endFileYr + numStYr <= endYr) {
-                endFileYr += numStYr;
-            } else {
-                endFileYr = endYr;
+            endFileYr = beginFileYr + numStYr - 1;
+            if (numStEnd > infNAVal && beginFileYr <= (unsigned int) numStEnd &&
+                endFileYr > (unsigned int) numStEnd) {
+                endFileYr = numStEnd;
             }
 
             inFileNum++;
@@ -4790,6 +4830,15 @@ static void generate_weather_filenames(
         );
     }
 }
+
+#ifdef SWDEBUG
+// since `generate_weather_filenames` is static we cannot do unit tests unless
+// we set it up as an externed function pointer
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+void (*test_generate_weather_filenames)(char **, const int[], char ***, TimeInt, TimeInt, const Bool[], char ****, unsigned int ***, unsigned int *, unsigned int *, LOG_INFO *) =
+    &generate_weather_filenames;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
 
 /**
 @brief Get the type of a given variable
@@ -4868,10 +4917,11 @@ static Bool spatial_var_is_2d(int ncFileID, char *yName, LOG_INFO *LogInfo) {
 @brief Retrieve the dimension sizes of a given variable
 
 @param[in] ncFileID Identifier of the open netCDF file to write all informatio
-@param[in] numDims Number of dimensions to read
+@param[in] numDims Number of dimensions to read (1 or 2); the variable must
+have exactly this number of dimensions
 @param[out] dimSizes All dimension sizes that the variable contains
 @param[in] varName Variable to get the dimension size(s) of
-@param[in] varID Current variable identifier
+@param[out] varID Identifier of the variable
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_var_dimsizes(
@@ -4883,6 +4933,7 @@ static void get_var_dimsizes(
     LOG_INFO *LogInfo
 ) {
     int index;
+    int nDims = 0;
     int dimID[2] = {0};
 
     char filePath[MAX_FILENAMESIZE] = "\0";
@@ -4893,30 +4944,45 @@ static void get_var_dimsizes(
         return;
     }
 
+    if (nc_inq_varid(ncFileID, varName, varID) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not get identifier of the variable '%s' in %s.",
+            varName,
+            fileName
+        );
+        return;
+    }
+
+    /* Check the number of dimensions first: `nc_inq_vardimid()` writes
+       one value per dimension */
+    if (nc_inq_varndims(ncFileID, *varID, &nDims) != NC_NOERR ||
+        nDims != numDims) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The variable '%s' in %s must have %d dimension(s).",
+            varName,
+            fileName,
+            numDims
+        );
+        return;
+    }
+
+    if (nc_inq_vardimid(ncFileID, *varID, dimID) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not get the identifiers of the dimension of the "
+            "variable '%s' in %s.",
+            varName,
+            fileName
+        );
+        return;
+    }
+
     for (index = 0; index < numDims; index++) {
-        if (nc_inq_varid(ncFileID, varName, varID) != NC_NOERR) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Could not get identifier of the variable '%s' in %s.",
-                varName,
-                fileName
-            );
-            return;
-        }
-
-        if (nc_inq_vardimid(ncFileID, *varID, dimID) != NC_NOERR) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Could not get the identifiers of the dimension of the "
-                "variable '%s' in %s.",
-                varName,
-                fileName
-            );
-            return;
-        }
-
         SW_NC_get_dimlen_from_dimid(
             ncFileID, dimID[index], dimSizes[index], LogInfo
         );
@@ -4933,6 +4999,11 @@ values of the programs domain
 @param[out] domCoordArrs List holding the arrays to be allocated
 @param[in] domCoordSizes List holding the sizes that the arrays should be
 @param[in] numCoords Number of variables to allocate
+@param[in] domFileID Domain file identifier
+@param[out] allocArrays Specifies which variables exist and were allocated
+@param[in] varNames Names of the coordinate variables
+@param[in] isSimDomDiscrete Is simulation domain discrete (site-based)?
+    Otherwise, the simulation domain is gridded.
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void alloc_dom_coord_info(
@@ -4942,6 +5013,7 @@ static void alloc_dom_coord_info(
     int domFileID,
     Bool allocArrays[],
     char *varNames[],
+    Bool isSimDomDiscrete,
     LOG_INFO *LogInfo
 ) {
     size_t coordArr;
@@ -4954,13 +5026,19 @@ static void alloc_dom_coord_info(
 
         if (allocArrays[coordArr]) {
             allocSize = *domCoordSizes[coordArr];
-            if (numCoords > numGeo && coordArr < (size_t) numGeo) {
-                allocSize *= *domCoordSizes[coordArr + 1];
+            if (numCoords > numGeo && coordArr < (size_t) numGeo &&
+                !isSimDomDiscrete) {
+                /* Geographic coordinates of a projected gridded domain are
+                   2-D: lat(y, x), lon(y, x) */
+                allocSize = *domCoordSizes[0] * *domCoordSizes[1];
             }
 
             *domCoordArrs[coordArr] = (double *) Mem_Malloc(
                 sizeof(double) * allocSize, "alloc_dom_coord_info", LogInfo
             );
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
 
             for (coordIndex = 0; coordIndex < allocSize; coordIndex++) {
                 (*domCoordArrs[coordArr])[coordIndex] = 0.0;
@@ -4999,14 +5077,12 @@ static void read_domain_coordinates(
     const size_t *nullCount = NULL;
     Bool allocArrays[] = {swFALSE, swFALSE, swFALSE, swFALSE};
     Bool validY;
+    const double *latVals;
+    size_t lastLat;
     int numDimsInVar = 0;
     int dimIDs[] = {-1, -1};
-    int numIter;
     int varIDs[] = {-1, -1};
-    int result;
-    int dimIter;
     int firstDimID;
-    size_t temp;
 
     char *domCoordNames[2]; /* Set later */
 
@@ -5050,61 +5126,67 @@ static void read_domain_coordinates(
         }
     }
 
-    if (nc_inq_varndims(domFileID, varIDs[0], &numDimsInVar) != NC_NOERR) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Could not get the number of dimensions from the variable '%s' in "
-            "domain file.",
-            domCoordNames[0]
-        );
-        return;
-    }
-    if (numDimsInVar > 2) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Domain file contains domain variables with more than two "
-            "dimensions."
-        );
-        return;
-    }
-
-    numIter = (numDimsInVar == 1) ? numDims : 1;
-    for (index = 0; index < numIter; index++) {
-        result = nc_inq_vardimid(
-            domFileID, varIDs[index], (numIter == 1) ? dimIDs : &dimIDs[index]
-        );
-        if (result != NC_NOERR) {
+    /* Each coordinate variable must have exactly one dimension
+       (see CF convention section 5 Coordinate Systems and Domain);
+       2-D coordinates (curvilinear grids) are not supported */
+    for (index = 0; index < numDims; index++) {
+        if (nc_inq_varndims(domFileID, varIDs[index], &numDimsInVar) !=
+            NC_NOERR) {
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Could not get the dimension IDs of the variable '%s' in "
-                "domain file.",
+                "Could not get the number of dimensions from the variable "
+                "'%s' in domain file.",
                 domCoordNames[index]
             );
-            return;
-        }
-
-        for (dimIter = 0; dimIter < numDimsInVar; dimIter++) {
-            SW_NC_get_dimlen_from_dimid(
-                domFileID,
-                dimIDs[dimIter + index],
-                domCoordSizes[dimIter + index],
-                LogInfo
+        } else if (numDimsInVar != 1) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Domain coordinate variable '%s' must have exactly one "
+                "dimension (it has %d).",
+                domCoordNames[index],
+                numDimsInVar
+            );
+        } else if (nc_inq_vardimid(domFileID, varIDs[index], &dimIDs[index]) !=
+                   NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Could not get the dimension identifier of the variable '%s' "
+                "in domain file.",
+                domCoordNames[index]
             );
         }
+        if (LogInfo->stopRun) {
+            return; /* Exit function prematurely due to error */
+        }
+
+        SW_NC_get_dimlen_from_dimid(
+            domFileID, dimIDs[index], domCoordSizes[index], LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; /* Exit function prematurely due to error */
+        }
     }
 
+    if (!isSimDomDiscrete && dimIDs[0] == dimIDs[1]) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Domain coordinate variables '%s' and '%s' must have different "
+            "dimensions.",
+            domCoordNames[0],
+            domCoordNames[1]
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* The domain file must have a dimension named as the first (y or site)
+       coordinate variable */
     SW_NC_get_dim_identifier(domFileID, domCoordNames[0], &firstDimID, LogInfo);
     if (LogInfo->stopRun) {
-        return;
-    }
-
-    if (numDimsInVar == 2 && firstDimID == dimIDs[1]) {
-        temp = *(domCoordSizes[0]);
-        *(domCoordSizes[0]) = *(domCoordSizes[1]);
-        *(domCoordSizes[1]) = temp;
+        return; /* Exit function prematurely due to error */
     }
 
     if (!primCRSIsGeo) {
@@ -5119,6 +5201,7 @@ static void read_domain_coordinates(
         domFileID,
         allocArrays,
         domCoordVarNames,
+        isSimDomDiscrete,
         LogInfo
     );
     if (LogInfo->stopRun) {
@@ -5135,7 +5218,7 @@ static void read_domain_coordinates(
                 domCoordVarNames[index],
                 nullStart,
                 nullCount,
-                SW_NC_NO_CONV_TO_DOUBLE,
+                SW_NC_CONV_TO_DOUBLE,
                 *domCoordArrs[index],
                 LogInfo
             );
@@ -5144,14 +5227,15 @@ static void read_domain_coordinates(
             }
 
             if (primCRSIsGeo && index == 0) {
-                /* Check first and laste value of latitude */
+                /* Check first and last value of latitude */
+                latVals = *domCoordArrs[index];
+                lastLat =
+                    (*domCoordSizes[index] > 0) ? *domCoordSizes[index] - 1 : 0;
                 validY =
-                    (Bool) ((GE(*(domCoordArrs[index])[0], -90.0) &&
-                             LE(*(domCoordArrs[index])[0], 90.0)) ||
-                            (GE(*(domCoordArrs[index])[*domCoordSizes[0] - 1],
-                                -90.0) &&
-                             LE(*(domCoordArrs[index])[*domCoordSizes[0] - 1],
-                                90.0)));
+                    (Bool) (*domCoordSizes[index] > 0 &&
+                            GE(latVals[0], -90.0) && LE(latVals[0], 90.0) &&
+                            GE(latVals[lastLat], -90.0) &&
+                            LE(latVals[lastLat], 90.0));
 
                 if (!validY) {
                     LogError(
@@ -5330,23 +5414,29 @@ static void get_1D_input_coordinates(
 /**
 @brief Read two-dimensional input coordinate variables from an input file
 
+Values are returned in (y, x) order, i.e., value [row * xSize + col],
+also if the coordinate variables are stored as (x, y).
+
 @param[in] SW_netCDFIn Constant netCDF input file information
 @param[in] ncFileID Identifier of the open netCDF file to write all information
 @param[out] readinYVals Read-in latitude/y values to store
 @param[out] readinXVals Read-in longitude/x values
-@param[out] dimSizes Sizes of the dimensions of the variables to read
+@param[out] dimSizes Sizes of the y and x dimensions
 @param[in] yxVarNames A list of two variable names for the input variables
 that contain latitude/y and longitude/x coordinate values
 @param[in] yDimName A user-provided name of the y-dimension, in
 general this is separate from the coordinate variable name
 but it can be the exact same
 @param[in] numReadInDims Number of dimensions to read in
-@param[out] useIndexFile Specifies to create/use an index file
+@param[in,out] useIndexFile Specifies to create/use an index file
+(set if the coordinates differ from those of the simulation domain)
 @param[in] compareCoords Specifies if the function should compare the
 coordinates to the domain coordinates
 @param[in] spatialTol User-provided tolerance for comparing spatial coordinates
 @param[in] inPrimCRSIsGeo Specifies if the input file has a primary
 CRS of geographical
+@param[in] domGeoCoordsAre2D Specifies if the geographic coordinates of the
+simulation domain are 2-D (projected gridded domain)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_2D_input_coordinates(
@@ -5362,30 +5452,42 @@ static void get_2D_input_coordinates(
     Bool compareCoords,
     double spatialTol,
     Bool inPrimCRSIsGeo,
+    Bool domGeoCoordsAre2D,
     LOG_INFO *LogInfo
 ) {
     char filePath[MAX_FILENAMESIZE] = "\0";
     char *fileName = (char *) "\0";
 
-    size_t yDimSize = 0UL;
-    size_t xDimSize = 0UL;
-    size_t *allDimSizes[2] = {&yDimSize, &xDimSize};
-    size_t numPoints = 0UL;
-    double *domYVals = (inPrimCRSIsGeo) ? SW_netCDFIn->domYCoordsGeo :
-                                          SW_netCDFIn->domYCoordsProj;
-    double *domXVals = (inPrimCRSIsGeo) ? SW_netCDFIn->domXCoordsGeo :
-                                          SW_netCDFIn->domXCoordsProj;
+    size_t varDimSizes[2] = {0UL, 0UL};
+    size_t *allDimSizes[2] = {&varDimSizes[0], &varDimSizes[1]};
+    size_t ySize;
+    size_t xSize;
+    size_t numPoints;
+    size_t row;
+    size_t col;
+    size_t point;
+    const double *domYVals = (inPrimCRSIsGeo) ? SW_netCDFIn->domYCoordsGeo :
+                                                SW_netCDFIn->domYCoordsProj;
+    const double *domXVals = (inPrimCRSIsGeo) ? SW_netCDFIn->domXCoordsGeo :
+                                                SW_netCDFIn->domXCoordsProj;
+    size_t domYSize = (inPrimCRSIsGeo) ? SW_netCDFIn->domYCoordGeoSize :
+                                         SW_netCDFIn->domYCoordProjSize;
+    size_t domXSize = (inPrimCRSIsGeo) ? SW_netCDFIn->domXCoordGeoSize :
+                                         SW_netCDFIn->domXCoordProjSize;
+    Bool domIs2D = (Bool) (inPrimCRSIsGeo && domGeoCoordsAre2D);
 
     int varIDs[2] = {-1, -1};
     int varNum;
     size_t start[] = {0, 0};
-    size_t count[] = {0, 0};
-    int firstDimID = 0;
-    int varDimIDs[2] = {0};
+    int yDimID = -1;
+    int varDimIDs[2][2] = {{-1, -1}, {-1, -1}};
+    int varNDims = 0;
+    Bool yIsFirstDim;
+    double *varOrderVals = NULL;
 
-    double **xyVals[] = {readinYVals, readinXVals};
+    double **yxVals[] = {readinYVals, readinXVals};
 
-    /* === Latitude/longitude sizes === */
+    /* === Sizes of the dimensions in the order of the variable === */
     get_var_dimsizes(
         ncFileID, 2, allDimSizes, yxVarNames[0], &varIDs[0], LogInfo
     );
@@ -5399,69 +5501,137 @@ static void get_2D_input_coordinates(
     }
 
     /* Get information to decide the order of lat/lon or y/x dimensions */
-    SW_NC_get_dim_identifier(ncFileID, yDimName, &firstDimID, LogInfo);
+    SW_NC_get_dim_identifier(ncFileID, yDimName, &yDimID, LogInfo);
     if (LogInfo->stopRun) {
         return;
     }
 
-    if (nc_inq_vardimid(ncFileID, varIDs[0], varDimIDs) != NC_NOERR) {
-        SW_NC_get_nc_filename_for_msg(ncFileID, &fileName, filePath, LogInfo);
-        if (LogInfo->stopRun) {
-            return;
+    SW_NC_get_nc_filename_for_msg(ncFileID, &fileName, filePath, LogInfo);
+    if (LogInfo->stopRun) {
+        return;
+    }
+
+    for (varNum = 0; varNum < numReadInDims; varNum++) {
+        /* Check the number of dimensions first: `nc_inq_vardimid()` writes
+           one value per dimension */
+        if (nc_inq_varndims(ncFileID, varIDs[varNum], &varNDims) != NC_NOERR ||
+            varNDims != 2) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "The coordinate variable '%s' in %s must have two dimensions.",
+                yxVarNames[varNum],
+                fileName
+            );
+            return; /* Exit function prematurely due to error */
         }
 
+        if (nc_inq_vardimid(ncFileID, varIDs[varNum], varDimIDs[varNum]) !=
+            NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Could not get the dimension IDs of the variable '%s' in %s.",
+                yxVarNames[varNum],
+                fileName
+            );
+            return; /* Exit function prematurely due to error */
+        }
+    }
+
+    /* Both coordinate variables have the same two dimensions,
+       one of which is the y-dimension */
+    if (varDimIDs[0][0] != varDimIDs[1][0] ||
+        varDimIDs[0][1] != varDimIDs[1][1] ||
+        (varDimIDs[0][0] != yDimID && varDimIDs[0][1] != yDimID)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "Could not get the dimension IDs of the variable '%s' in %s.",
+            "The 2-D coordinate variables '%s' and '%s' in %s must have the "
+            "same dimensions, one of which is '%s'.",
             yxVarNames[0],
-            fileName
+            yxVarNames[1],
+            fileName,
+            yDimName
         );
+        return; /* Exit function prematurely due to error */
     }
 
-    *dimSizes[0] = yDimSize;
-    *dimSizes[1] = xDimSize;
-    count[0] = (varDimIDs[0] == firstDimID) ? yDimSize : xDimSize;
-    count[1] = (varDimIDs[0] == firstDimID) ? xDimSize : yDimSize;
-    numPoints = yDimSize * xDimSize;
+    yIsFirstDim = (Bool) (varDimIDs[0][0] == yDimID);
+    ySize = (yIsFirstDim) ? varDimSizes[0] : varDimSizes[1];
+    xSize = (yIsFirstDim) ? varDimSizes[1] : varDimSizes[0];
+    numPoints = ySize * xSize;
 
-    for (varNum = 0; varNum < numReadInDims; varNum++) {
-        (*xyVals[varNum]) = (double *) Mem_Malloc(
+    *dimSizes[0] = ySize;
+    *dimSizes[1] = xSize;
+
+    if (!yIsFirstDim) {
+        varOrderVals = (double *) Mem_Malloc(
             sizeof(double) * numPoints, "get_2D_input_coordinates", LogInfo
         );
         if (LogInfo->stopRun) {
             return; /* Exit function prematurely due to error */
         }
+    }
 
+    for (varNum = 0; varNum < numReadInDims; varNum++) {
+        (*yxVals[varNum]) = (double *) Mem_Malloc(
+            sizeof(double) * numPoints, "get_2D_input_coordinates", LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+
+        /* Read in the dimension order of the variable */
         SW_NC_get_vals(
             ncFileID,
             &varIDs[varNum],
             yxVarNames[varNum],
             start,
-            count,
+            varDimSizes,
             SW_NC_CONV_TO_DOUBLE,
-            *(xyVals[varNum]),
+            (yIsFirstDim) ? *(yxVals[varNum]) : varOrderVals,
             LogInfo
         );
         if (LogInfo->stopRun) {
-            return;
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+
+        if (!yIsFirstDim) {
+            /* Transpose from (x, y) to (y, x) order */
+            for (row = 0; row < ySize; row++) {
+                for (col = 0; col < xSize; col++) {
+                    (*yxVals[varNum])[row * xSize + col] =
+                        varOrderVals[col * ySize + row];
+                }
+            }
         }
     }
 
-    if (compareCoords) {
-        *useIndexFile = swFALSE;
+    if (compareCoords && !*useIndexFile) {
+        /* An index file is needed unless the domain has the same grid */
+        *useIndexFile = (Bool) (isnull(domYVals) || isnull(domXVals) ||
+                                ySize != domYSize || xSize != domXSize);
 
-        determine_index_file_use(
-            domYVals,
-            domXVals,
-            *readinYVals,
-            *readinXVals,
-            numPoints,
-            numPoints,
-            spatialTol,
-            useIndexFile
-        );
+        for (point = 0; !*useIndexFile && point < numPoints; point++) {
+            row = point / xSize;
+            col = point % xSize;
+
+            *useIndexFile = (Bool) (!EQ_w_tol(
+                                        (*readinYVals)[point],
+                                        domYVals[(domIs2D) ? point : row],
+                                        spatialTol
+                                    ) ||
+                                    !EQ_w_tol(
+                                        (*readinXVals)[point],
+                                        domXVals[(domIs2D) ? point : col],
+                                        spatialTol
+                                    ));
+        }
     }
+
+freeMem:
+    free(varOrderVals);
 }
 
 /**
@@ -5485,6 +5655,8 @@ may not be the same as the coordinate variable)
 coordinates to the domain coordinates
 @param[in] inPrimCRSIsGeo Specifies if the input file has a primary
 CRS of geographical
+@param[in] domGeoCoordsAre2D Specifies if the geographic coordinates of the
+simulation domain are 2-D (projected gridded domain)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_input_coordinates(
@@ -5501,6 +5673,7 @@ static void get_input_coordinates(
     char *yDimName,
     Bool compareCoords,
     Bool inPrimCRSIsGeo,
+    Bool domGeoCoordsAre2D,
     LOG_INFO *LogInfo
 ) {
     const int numReadInDims = 2;
@@ -5526,6 +5699,7 @@ static void get_input_coordinates(
             "Programs domain does not provide geographic coordinates to "
             "use for geographic input domains."
         );
+        return; /* Exit function prematurely due to error */
     }
 
     if (*coordVarIs2D) {
@@ -5542,6 +5716,7 @@ static void get_input_coordinates(
             compareCoords,
             spatialTol,
             inPrimCRSIsGeo,
+            domGeoCoordsAre2D,
             LogInfo
         );
     } else {
@@ -5822,6 +5997,109 @@ static void get_startend_indices(
 }
 
 /**
+@brief Check that the weather input files of every active weather variable
+provide values until the last day of a year
+
+@param[in] SW_netCDFIn Constant netCDF input file information
+@param[in] SW_PathInputs Struct of type SW_PATH_INPUTS which
+holds basic information about input files and values
+@param[in] fileIndex Index of the weather input files that contain @p year
+@param[in] year Calendar year
+@param[in] fullYearDays Number of days in @p year (of the weather calendar)
+@param[in] system Unit system (udunits2)
+@param[out] LogInfo Holds information dealing with logfile output
+
+@return swTRUE if the time values of every active weather variable reach
+the last day of @p year; swFALSE otherwise
+*/
+static Bool weather_has_full_year(
+    SW_NETCDF_IN *SW_netCDFIn,
+    SW_PATH_INPUTS *SW_PathInputs,
+    unsigned int fileIndex,
+    TimeInt year,
+    TimeInt fullYearDays,
+    ut_system *system,
+    LOG_INFO *LogInfo
+) {
+    int weathVar;
+    int ncFileID = -1;
+    char *timeName;
+    char *timeUnit = NULL;
+    double *timeVals = NULL;
+    size_t timeSize = 0;
+    double valDoy1;
+    double valLastDoy;
+    char newCalUnit[MAX_FILENAMESIZE] = "\0";
+    Bool hasFullYear = swTRUE;
+
+    (void) snprintf(
+        newCalUnit, MAX_FILENAMESIZE, "days since %u-01-01 00:00:00", year
+    );
+
+    for (weathVar = 1; hasFullYear && weathVar < numVarsInKey[eSW_InWeather];
+         weathVar++) {
+        if (!SW_netCDFIn->readInVars[eSW_InWeather][weathVar + 1]) {
+            continue;
+        }
+
+        timeName = SW_netCDFIn->inVarInfo[eSW_InWeather][weathVar][INTAXIS];
+
+        SW_NC_open_mode(
+            SW_PathInputs->ncWeatherInFiles[weathVar][fileIndex],
+            NC_NOWRITE,
+            &ncFileID,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto freeMem;
+        }
+
+        SW_NC_get_str_att_val(ncFileID, timeName, "units", &timeUnit, LogInfo);
+        if (LogInfo->stopRun) {
+            goto freeMem;
+        }
+
+        get_temporal_vals(ncFileID, &timeVals, timeName, &timeSize, LogInfo);
+        if (LogInfo->stopRun) {
+            goto freeMem;
+        }
+
+        if (timeSize == 0) {
+            hasFullYear = swFALSE;
+        } else {
+            // NOLINTBEGIN(clang-analyzer-core.NullDereference)
+            // Same first-day convention as calc_temporal_weather_indices()
+            valDoy1 = conv_times(system, timeUnit, newCalUnit) +
+                      ((fmod(timeVals[timeSize - 1], 1.0) == 0.0) ? 0.0 : 0.5);
+            valLastDoy = valDoy1 + (double) (fullYearDays - 1);
+            hasFullYear = (Bool) GE(timeVals[timeSize - 1], valLastDoy);
+            // NOLINTEND(clang-analyzer-core.NullDereference)
+        }
+
+        free(timeVals);
+        timeVals = NULL;
+        nc_close(ncFileID);
+        ncFileID = -1;
+    }
+
+freeMem: {
+    if (!isnull(timeVals)) {
+        free(timeVals);
+    }
+
+    if (!isnull(timeUnit)) {
+        free((void *) timeUnit);
+    }
+
+    if (ncFileID > -1) {
+        nc_close(ncFileID);
+    }
+}
+
+    return (Bool) (hasFullYear && !LogInfo->stopRun);
+}
+
+/**
 @brief Similar to that of the spatial coordinates, the temporal information
 provided in weather input files will not be something that the program can
 understand, so this function will generate indices that we can understand
@@ -5854,6 +6132,8 @@ static void calc_temporal_weather_indices(
     char *fileName;
     double valDoy1 = 0.0;
     double valDoy1Add = 0.0;
+    TimeInt fullYearDays;
+    Bool hasFullYear;
 
     unsigned int numWeathFiles = SW_PathInputs->ncNumWeatherInFiles;
     char **weathInFiles = NULL;
@@ -5915,6 +6195,19 @@ static void calc_temporal_weather_indices(
 
         /* Increment file and reset all information for a new file */
         if (year > weatherEnd) {
+            if (fileIndex + 1 >= numWeathFiles) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "No weather input file covers the year %u "
+                    "(last file '%s' ends with %u).",
+                    year,
+                    weathInFiles[fileIndex],
+                    weatherEnd
+                );
+                goto freeMem;
+            }
+
             SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0] =
                 (unsigned int) tempStart;
             fileIndex++;
@@ -6004,6 +6297,32 @@ static void calc_temporal_weather_indices(
         SW_PathInputs->numDaysInYear[year - startYr] = num_nc_days_in_year(
             year, lastDoy, lastYear, calIsAllLeap, calIsNoLeap
         );
+
+        /* Read the full last year if the files of all weather variables
+           provide it (days after EndDoy are needed by annual predictors,
+           see fill_weather_blocks() of SW_Control.c);
+           otherwise, read until EndDoy */
+        if (lastYear) {
+            fullYearDays = num_nc_days_in_year(
+                year, lastDoy, swFALSE, calIsAllLeap, calIsNoLeap
+            );
+            hasFullYear = weather_has_full_year(
+                SW_netCDFIn,
+                SW_PathInputs,
+                fileIndex,
+                year,
+                fullYearDays,
+                system,
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                goto freeMem;
+            }
+
+            if (hasFullYear) {
+                SW_PathInputs->numDaysInYear[year - startYr] = fullYearDays;
+            }
+        }
         get_startend_indices(
             SW_PathInputs->ncWeatherStartEndIndices[fileIndex],
             timeVals,
@@ -6105,6 +6424,7 @@ static void get_weather_flags(
         SW_WeatherIn->use_cloudCoverMonthly,
         SW_WeatherIn->use_humidityMonthly,
         SW_WeatherIn->use_windSpeedMonthly,
+        SW_WeatherIn->use_shortWaveRadMonthly,
         SW_WeatherIn->dailyInputFlags,
         LogInfo
     );
@@ -6120,12 +6440,15 @@ being tested is the same as that of which the program understands
 @param[in] SW_PathInputs Struct of type SW_PATH_INPUTS which
 holds basic information about input files and values
 @param[in] spatialTol User-provided tolerance for comparing spatial coordinates
+@param[in] domGeoCoordsAre2D Specifies if the geographic coordinates of the
+simulation domain are 2-D (projected gridded domain)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void determine_indexfile_use(
     SW_NETCDF_IN *SW_netCDFIn,
     SW_PATH_INPUTS *SW_PathInputs,
     const double spatialTol,
+    Bool domGeoCoordsAre2D,
     LOG_INFO *LogInfo
 ) {
     int k;
@@ -6208,6 +6531,7 @@ static void determine_indexfile_use(
                 yDimName,
                 swTRUE,
                 inPrimCRSIsGeo,
+                domGeoCoordsAre2D,
                 LogInfo
             );
             if (LogInfo->stopRun) {
@@ -6283,7 +6607,6 @@ static void create_index_vars(
     int varNum;
     int attNum;
 
-    size_t chunkSizes[] = {1, 1};
     char *indexVarAttNames[] = {
         (char *) "long_name",
         (char *) "comment",
@@ -6300,8 +6623,7 @@ static void create_index_vars(
          NULL
         },
         {/* comment */
-         (char *) "Spatial index (base 0) between simulation domain and inputs "
-                  "of %s"
+         (char *) INDEX_COMMENT_PREFIX " of %s"
         },
         {/* units */
          (char *) "1"
@@ -6323,7 +6645,9 @@ static void create_index_vars(
             &templateID,
             NC_UINT,
             nDims,
-            chunkSizes,
+            /* Default chunk sizes: chunks of one value each need much
+               memory and time to read (HDF5 metadata per chunk) */
+            NULL,
             deflateLevel,
             LogInfo
         );
@@ -6388,14 +6712,179 @@ static void create_index_vars(
 }
 
 /**
+@brief Select the domain coordinates that are matched with the coordinates
+of an input file
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] inPrimCRSIsGeo Specifies if the primary CRS of the input file is
+geographic
+@param[out] domYCoords Latitude/y coordinates of the domain
+@param[out] domXCoords Longitude/x coordinates of the domain
+@param[out] domSizes Number of sites (twice), or number of rows and columns
+of the domain
+@param[out] domCoordsAre2D Specifies if the coordinates are 2-D (geographic
+coordinates of a projected gridded domain)
+@param[out] LogInfo Holds information on warnings and errors
+(error if the domain lacks these coordinates)
+*/
+static void get_index_domain_points(
+    SW_DOMAIN *SW_Domain,
+    Bool inPrimCRSIsGeo,
+    const double **domYCoords,
+    const double **domXCoords,
+    size_t domSizes[],
+    Bool *domCoordsAre2D,
+    LOG_INFO *LogInfo
+) {
+    SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+
+    *domCoordsAre2D =
+        (Bool) (inPrimCRSIsGeo &&
+                !SW_Domain->OutDom.netCDFOutput.primary_crs_is_geographic &&
+                !SW_Domain->isSimDomDiscrete);
+
+    if (inPrimCRSIsGeo) {
+        *domYCoords = SW_netCDFIn->domYCoordsGeo;
+        *domXCoords = SW_netCDFIn->domXCoordsGeo;
+        domSizes[0] = SW_netCDFIn->domYCoordGeoSize;
+        domSizes[1] = SW_netCDFIn->domXCoordGeoSize;
+    } else {
+        *domYCoords = SW_netCDFIn->domYCoordsProj;
+        *domXCoords = SW_netCDFIn->domXCoordsProj;
+        domSizes[0] = SW_netCDFIn->domYCoordProjSize;
+        domSizes[1] = SW_netCDFIn->domXCoordProjSize;
+    }
+
+    if (isnull(*domYCoords) || isnull(*domXCoords)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The simulation domain lacks the %s coordinates that are "
+            "needed to match it with an input that requires an index file.",
+            (inPrimCRSIsGeo) ? "geographic" : "projected"
+        );
+    }
+}
+
+/**
+@brief Coordinates of a site or grid cell of the simulation domain
+
+@param[in] domYCoords Latitude/y coordinates of the domain
+@param[in] domXCoords Longitude/x coordinates of the domain
+@param[in] domSizes Number of sites (twice), or number of rows and columns
+of the domain
+@param[in] isSimDomDiscrete Is simulation domain discrete (site-based)?
+    Otherwise, the simulation domain is gridded.
+@param[in] domCoordsAre2D Specifies if the coordinates are 2-D
+@param[in] point Site, or grid cell (row * number of columns + column)
+@param[out] queryCoords Latitude/y and longitude/x of the site or grid cell
+*/
+static void get_domain_point(
+    const double *domYCoords,
+    const double *domXCoords,
+    const size_t domSizes[],
+    Bool isSimDomDiscrete,
+    Bool domCoordsAre2D,
+    size_t point,
+    double queryCoords[]
+) {
+    size_t yPos = point;
+    size_t xPos = point;
+
+    if (!isSimDomDiscrete && !domCoordsAre2D) {
+        yPos = point / domSizes[1];
+        xPos = point % domSizes[1];
+    }
+
+    queryCoords[0] = domYCoords[yPos];
+    queryCoords[1] = domXCoords[xPos];
+}
+
+/**
+@brief Identify the active sites or grid cells of the simulation domain
+
+A site or grid cell is inactive (masked) if its value of the domain variable
+is the fill value; it is never simulated (see `fill_prog_status_netCDF_vals()`)
+and needs no index value. All points are active if the domain variable has
+no fill value.
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[out] isActive Array of size `nSUIDs` (allocated here, in the order of
+    the domain points); swTRUE for an active site or grid cell
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void get_domain_active_points(
+    SW_DOMAIN *SW_Domain, Bool **isActive, LOG_INFO *LogInfo
+) {
+    int domFileID = SW_Domain->SW_PathInputs.ncDomFileIDs[vNCdom];
+    int domVarID = SW_Domain->netCDFInput.ncDomVarIDs[vNCdom];
+    size_t nPoints = SW_Domain->nSUIDs;
+    Bool hasFill =
+        (Bool) (nc_inq_att(domFileID, domVarID, "_FillValue", NULL, NULL) ==
+                NC_NOERR);
+    long fillVal = 0;
+    long *domVals = NULL;
+    size_t point;
+
+    *isActive = (Bool *) Mem_Malloc(
+        nPoints * sizeof(Bool), "get_domain_active_points", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    for (point = 0; point < nPoints; point++) {
+        (*isActive)[point] = swTRUE;
+    }
+
+    if (!hasFill) {
+        return;
+    }
+
+    fillVal = get_dom_fill_value(domFileID, domVarID, LogInfo);
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    domVals = (long *) Mem_Malloc(
+        nPoints * sizeof(long), "get_domain_active_points", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    if (nc_get_var_long(domFileID, domVarID, domVals) != NC_NOERR) {
+        LogError(LogInfo, LOGERROR, "Could not read domain variable.");
+    } else {
+        for (point = 0; point < nPoints; point++) {
+            (*isActive)[point] = (Bool) (domVals[point] != fillVal);
+        }
+    }
+
+    free(domVals);
+}
+
+/**
 @brief Determine and write indices for the given input key, in other
 words, find and write out the translation index from what the programs
-domain knows to the closest spatial point that the input file(s) provide
+domain knows to the spatial point that the input file(s) provide
 
-@param[in] domYCoords Latitude/y domain coordinates pertaining
-@param[in] domXCoords Longitude/x domain coordinates pertaining
-@param[in] yDomSize Latitude/y domain dimension size
-@param[in] xDomSize Latitude/y domain dimension size
+A site of the simulation domain is matched with the input site whose
+coordinates are within the spatial tolerance; a site or grid cell is matched
+with the grid cell of a gridded input that contains it (or, for a 1x1 input,
+whose center is within the spatial tolerance); see `SW_DATA_queryTree()`.
+The function reports an error if an active site or grid cell has no match;
+inactive (masked) sites or grid cells get the fill value `NC_FILL_UINT`.
+
+@param[in] domYCoords Latitude/y domain coordinates
+@param[in] domXCoords Longitude/x domain coordinates
+@param[in] domSizes Number of sites (twice), or number of rows and columns
+of the domain
+@param[in] domCoordsAre2D Specifies if the domain coordinates are 2-D
+@param[in] isActive Specifies for each site or grid cell of the domain if it
+is active (see `get_domain_active_points()`)
 @param[in] yCoords Latitude/y coordinates read-in from the user-provided file
 @param[in] xCoords Longitude/x coordinates read-in from the user-provided file
 @param[in] isInDomDiscrete Is input domain discrete (site-based)?
@@ -6423,10 +6912,11 @@ file came from a 2-dimensional variable
 static void write_indices(
     const double *domYCoords,
     const double *domXCoords,
-    size_t yDomSize,
-    size_t xDomSize,
-    double *yCoords,
-    double *xCoords,
+    const size_t domSizes[],
+    Bool domCoordsAre2D,
+    const Bool *isActive,
+    const double *yCoords,
+    const double *xCoords,
     Bool isInDomDiscrete,
     Bool isSimDomDiscrete,
     Bool inPrimCRSIsGeo,
@@ -6440,20 +6930,22 @@ static void write_indices(
     sw_converter_t *yxConvs[],
     LOG_INFO *LogInfo
 ) {
-    SW_KD_NODE *treeRoot = NULL;
-    SW_KD_NODE *nearNeighbor = NULL;
+    SW_KD_TREE tree;
+    const SW_KD_NODE *match = NULL;
 
-    double bestDist;
-    double queryCoords[2] = {0};
+    const int numIndexVars = (isInDomDiscrete) ? 1 : 2;
+    const size_t nPoints =
+        (isSimDomDiscrete) ? domSizes[0] : domSizes[0] * domSizes[1];
+    size_t start[] = {0, 0};
+    size_t count[] = {domSizes[0], (isSimDomDiscrete) ? 0 : domSizes[1]};
 
-    size_t yIndex;
-    size_t xIndex;
-    size_t syWritePos[] = {0, 0};
-    size_t xWritePos[] = {0, 0};
-    size_t writeCount[] = {1, 0};
+    unsigned int *indexVals[2] = {NULL, NULL};
+    double queryCoords[2] = {0.};
+    size_t point;
+    int varNum;
 
     SW_DATA_create_tree(
-        &treeRoot,
+        &tree,
         yCoords,
         xCoords,
         *(inFileDimSizes[0]),
@@ -6461,115 +6953,94 @@ static void write_indices(
         isInDomDiscrete,
         has2DCoordVars,
         inPrimCRSIsGeo,
+        spatialTol,
         yxConvs,
+        swTRUE,
         LogInfo
     );
     if (LogInfo->stopRun) {
-        goto freeTree;
+        goto freeMem; /* Exit function prematurely due to error */
     }
 
-    writeCount[1] = (isInDomDiscrete) ? 0 : 1;
+    for (varNum = 0; varNum < numIndexVars; varNum++) {
+        indexVals[varNum] = (unsigned int *) Mem_Malloc(
+            sizeof(unsigned int) * nPoints, "write_indices", LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+    }
 
-    for (yIndex = 0UL; yIndex < yDomSize; yIndex++) {
-        queryCoords[0] = domYCoords[yIndex];
-        syWritePos[0] = xWritePos[0] = yIndex;
-
-        for (xIndex = 0UL; xIndex < xDomSize; xIndex++) {
-            queryCoords[1] =
-                (inPrimCRSIsGeo) ?
-                    fmod(180.0 + domXCoords[xIndex], 360.0) - 180.0 :
-                    domXCoords[xIndex];
-
-            bestDist = DBL_MAX;
-            nearNeighbor = NULL;
-
-            if (isSimDomDiscrete) {
-                queryCoords[0] = domYCoords[xIndex];
-                xWritePos[0] = syWritePos[0] = xIndex;
-            } else {
-                xWritePos[1] = syWritePos[1] = xIndex;
+    for (point = 0; point < nPoints; point++) {
+        if (!isActive[point]) {
+            for (varNum = 0; varNum < numIndexVars; varNum++) {
+                indexVals[varNum][point] = NC_FILL_UINT;
             }
+            continue;
+        }
 
-            SW_DATA_queryTree(
-                treeRoot,
-                queryCoords,
-                0,
-                inPrimCRSIsGeo,
-                &nearNeighbor,
-                &bestDist
-            );
+        get_domain_point(
+            domYCoords,
+            domXCoords,
+            domSizes,
+            isSimDomDiscrete,
+            domCoordsAre2D,
+            point,
+            queryCoords
+        );
 
-            if (!isnull(nearNeighbor)) {
-                SW_NC_write_vals(
-                    &indexVarIDs[0],
-                    templateID,
-                    indexVarName[0],
-                    &nearNeighbor->indices[0],
-                    syWritePos,
-                    writeCount,
-                    LogInfo
-                );
-                if (LogInfo->stopRun) {
-                    goto freeTree;
-                }
+        match = SW_DATA_queryTree(&tree, queryCoords);
 
-                if (!isInDomDiscrete) {
-                    SW_NC_write_vals(
-                        &indexVarIDs[1],
-                        templateID,
-                        indexVarName[1],
-                        &nearNeighbor->indices[1],
-                        xWritePos,
-                        writeCount,
-                        LogInfo
-                    );
-                    if (LogInfo->stopRun) {
-                        goto freeTree;
-                    }
-                }
-            } else {
+        if (isnull(match)) {
+            if (isInDomDiscrete || tree.nNodes == 1) {
                 LogError(
                     LogInfo,
                     LOGERROR,
-                    "Could not find a best match for the "
-                    "edge coordinates (%f, %f) when creating the "
-                    "index file '%s'.",
+                    "No input site/cell within SpatialTolerance of the "
+                    "simulation site/grid cell at [%f, %f] (index file "
+                    "'%s').",
                     queryCoords[0],
                     queryCoords[1],
                     indexFileName
                 );
-                goto freeTree;
+            } else {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "The simulation site/grid cell at [%f, %f] lies outside "
+                    "the input grid (index file '%s').",
+                    queryCoords[0],
+                    queryCoords[1],
+                    indexFileName
+                );
             }
-
-            if (isSimDomDiscrete && isInDomDiscrete) {
-                if (!EQ_w_tol(
-                        nearNeighbor->coords[0], queryCoords[0], spatialTol
-                    ) ||
-                    !EQ_w_tol(
-                        nearNeighbor->coords[1], queryCoords[1], spatialTol
-                    )) {
-
-                    LogError(
-                        LogInfo,
-                        LOGERROR,
-                        "Could not find a direct match within tolerance for "
-                        "site with the coordinates of [%f, %f].",
-                        queryCoords[0],
-                        queryCoords[1]
-                    );
-
-                    goto freeTree;
-                }
-            }
+            goto freeMem; /* Exit function prematurely due to error */
         }
 
-        if (isSimDomDiscrete) {
-            goto freeTree;
+        for (varNum = 0; varNum < numIndexVars; varNum++) {
+            indexVals[varNum][point] = match->indices[varNum];
         }
     }
 
-freeTree:
-    treeRoot = SW_DATA_destroyTree(treeRoot);
+    for (varNum = 0; varNum < numIndexVars; varNum++) {
+        SW_NC_write_vals(
+            &indexVarIDs[varNum],
+            templateID,
+            indexVarName[varNum],
+            indexVals[varNum],
+            start,
+            count,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+    }
+
+freeMem:
+    free(indexVals[0]);
+    free(indexVals[1]);
+    SW_DATA_destroyTree(&tree);
 }
 
 /**
@@ -6835,8 +7306,7 @@ static void check_input_file_against_index(
                                 "The value(s) for the attribute '%s' do not "
                                 "match between the input file and index "
                                 "file.",
-                                indexCRSName,
-                                testCRSName
+                                crsAttNames[att]
                             );
                             goto freeMem;
                         }
@@ -7232,13 +7702,9 @@ static void read_spatial_topo_climate_site_inputs(
                                 (!twoDSpat && !isInDomDiscrete));
 
             for (site = 0; site < numDomSites; site++) {
-                if (!runSims) {
-                    return;
-                }
-
                 siteIdx = keyInIdx[site];
 
-                double *values[][5] = {
+                double *values[][6] = {
                     /* must match possVarNames[eSW_InSpatial] */
                     {&SW_Runs[site].RunIn.ModelRunIn.latitude,
                      &SW_Runs[site].RunIn.ModelRunIn.longitude},
@@ -7253,7 +7719,8 @@ static void read_spatial_topo_climate_site_inputs(
                      SW_Runs[site].RunIn.SkyRunIn.windspeed,
                      SW_Runs[site].RunIn.SkyRunIn.r_humidity,
                      SW_Runs[site].RunIn.SkyRunIn.snow_density,
-                     SW_Runs[site].RunIn.SkyRunIn.n_rain_per_day},
+                     SW_Runs[site].RunIn.SkyRunIn.n_rain_per_day,
+                     SW_Runs[site].RunIn.SkyRunIn.shortWaveRad},
                     {&SW_Runs[site].RunIn.SiteRunIn.Tsoil_constant,
                      &SW_Runs[site].RunIn.SiteRunIn.alpha_soil_dry,
                      &SW_Runs[site].RunIn.SiteRunIn.alpha_soil_sat,
@@ -7345,6 +7812,17 @@ static void read_spatial_topo_climate_site_inputs(
     for (site = 0; site < numDomSites; site++) {
         SW_Runs[site].RunIn.ModelRunIn.isnorth =
             (Bool) (GT(SW_Runs[site].RunIn.ModelRunIn.latitude, 0.0));
+
+        SW_MDL_validate_spatial_info(
+            SW_Runs[site].RunIn.ModelRunIn.latitude,
+            SW_Runs[site].RunIn.ModelRunIn.elevation,
+            SW_Runs[site].RunIn.ModelRunIn.slope,
+            SW_Runs[site].RunIn.ModelRunIn.aspect,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
     }
 
 closeFile:
@@ -8143,10 +8621,6 @@ static void read_veg_inputs(
         stride = calc_read_offset(timeIndex, 4, count);
 
         for (site = 0; site < numSites; site++) {
-            if (!runSims) {
-                return; // Exit function prematurely due to error
-            }
-
             inIdx = actSiteIdx[site];
 
             /* Set values pointer to correct inputs.
@@ -8655,10 +9129,6 @@ static void read_soil_inputs(
             checkJumpToLabel(mainLogInfo->stopRun, freeMem);
         }
         for (site = 0; site < numSites; site++) {
-            if (!runSims) {
-                goto freeMem;
-            }
-
             inIdx = actSiteIdx[site];
             soils = (hasConstSoilDepths) ? &SW_Runs[site].RunIn.SoilRunIn :
                                            &newSoilBuff[site];
@@ -8922,20 +9392,15 @@ static void calc_const_cache_info(
     SW_RUN *SW_Runs
 ) {
     const TimeInt startSimYr = SW_Domain->startyr;
-    const TimeInt nOutFiles =
-        SW_Domain->SW_ConstInfo.SW_PathOutputs.numOutFiles;
 
     SW_DOMAIN_CONST *SW_ConstInfo = &SW_Domain->SW_ConstInfo;
     SW_RUN *targetRun;
-    size_t(*outTempStarts)[SW_OUTNPERIODS] =
-        SW_Domain->OutDom.netCDFOutput.outTempStart;
 
     TimeInt startDoy = SW_ConstInfo->ModelSim.doy;
     TimeInt restartYear = SW_ConstInfo->ModelSim.year;
     TimeInt startFirstDoy;
     TimeInt startLastDoy;
-    TimeInt currSeason = eSW_Winter;
-    TimeInt seasonIdx;
+    TimeInt currSeason;
     TimeInt currMonth;
 
     TimeInt calc_days_in_month[MAX_MONTHS] = {0};
@@ -8948,21 +9413,20 @@ static void calc_const_cache_info(
     TimeInt startShortIndex;
 
     size_t site;
-    size_t timeSize;
-    size_t currTSize;
-    size_t targetTimeSize;
-    TimeInt file;
-    int pd;
-    int key;
 
     Bool firstDoy;
     Bool adjLongIndex;
     Bool adjShortIndex;
 
-    startFirstDoy = (restartYear == startSimYr) ? SW_Domain->startstart : 1;
-    startLastDoy = (restartYear == SW_Domain->endyr) ?
-                       SW_Domain->endend :
-                       Time_get_lastdoy_y(restartYear);
+    Time_get_sim_doys(
+        restartYear,
+        startSimYr,
+        SW_Domain->endyr,
+        SW_Domain->firstSimDoy,
+        SW_Domain->endend,
+        &startFirstDoy,
+        &startLastDoy
+    );
     firstDoy = (Bool) (SW_ConstInfo->ModelSim.doy == startFirstDoy);
 
     Time_init_model(calc_days_in_month);
@@ -9002,14 +9466,7 @@ static void calc_const_cache_info(
     );
 
     currMonth = doy2month(startDoy, calc_cum_monthdays);
-
-    if (currMonth >= Mar && currMonth <= May) {
-        currSeason = eSW_Spring;
-    } else if (currMonth >= Jun && currMonth <= Aug) {
-        currSeason = eSW_Summer;
-    } else if (currMonth >= Sep && currMonth <= Nov) {
-        currSeason = eSW_Fall;
-    }
+    currSeason = SW_MDL_season_of_month(currMonth);
 
     for (site = 0; site < SW_Domain->nActiveSuidsProc; site++) {
         targetRun = &SW_Runs[site];
@@ -9019,53 +9476,59 @@ static void calc_const_cache_info(
         targetRun->ModelSim->season = currSeason;
     }
 
-    /* Seasonal output starts with the March-May season of the first year;
-       the December-February season is indexed by the year of its December;
-       incomplete January-February season of the first year is not output */
-    seasonIdx = MAX_SEASONS * startYearIdx;
-    if (currSeason != eSW_Winter || currMonth == Dec) {
-        seasonIdx += currSeason;
-    } else if (startYearIdx > 0) {
-        seasonIdx--; // January-February season started in previous December
-    }
+    // Output time step and file of the first write: see
+    // SW_NCOUT_init_write_positions()
+}
 
-    ForEachOutKey(key) {
-        outTempStarts[key][eSW_Day] = SW_Domain->startSimDay - 1;
-        outTempStarts[key][eSW_Week] =
-            SW_NCOUT_calc_weeks(startSimYr, startSimYr + startYearIdx) +
-            doy2week(startDoy);
-        outTempStarts[key][eSW_Month] = (MAX_MONTHS * startYearIdx) + currMonth;
-        outTempStarts[key][eSW_Season] = seasonIdx;
-        outTempStarts[key][eSW_Year] = startYearIdx;
-    }
+/**
+@brief Write domain setting information to cache file
 
-    // Get the starting file index and simplify the "outTempStarts" values
-    // to be local to said starting file
-    ForEachOutKey(key) {
-        if (!SW_Domain->OutDom.use[key]) {
-            continue;
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[in] cacheFileID Identifier of the open cache file
+@param[in] firstVar Index of the first setting in cacheSetVarNames[] to write
+    (all settings from there on are written)
+@param[out] LogInfo Holds information dealing with logfile output
+*/
+static void write_settings_to_cache(
+    SW_DOMAIN *SW_Domain, int cacheFileID, int firstVar, LOG_INFO *LogInfo
+) {
+    const char *nullName = NULL;
+
+    int var;
+    int varID = -1;
+
+    size_t start = 0;
+    size_t count = 1;
+
+    TimeInt setToCache[] = {
+        SW_Domain->startyr,
+        SW_Domain->endyr,
+        SW_Domain->startstart,
+        SW_Domain->endend,
+        SW_Domain->firstSimDoy,
+        SW_Domain->SW_SpinUp.lastYear
+    };
+
+    for (var = firstVar; var < nSetCacheVars; var++) {
+        SW_NC_get_var_identifier(
+            cacheFileID, cacheSetVarNames[var], &varID, LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return;
         }
 
-        ForEachOutPeriod(pd) {
-            if (SW_Domain->OutDom.netCDFOutput.outPdHasActVar[key][pd]) {
-                file = 0;
-                timeSize = currTSize = SW_Domain->SW_ConstInfo.SW_PathOutputs
-                                           .outTimeSizes[pd][file];
-                targetTimeSize = outTempStarts[key][pd];
-
-                while (file < nOutFiles - 1 && timeSize <= targetTimeSize) {
-                    file++;
-
-                    currTSize = SW_Domain->SW_ConstInfo.SW_PathOutputs
-                                    .outTimeSizes[pd][file];
-
-                    timeSize += currTSize;
-                }
-
-                SW_Domain->OutDom.netCDFOutput.runOutFileIndex[key][pd] = file;
-                outTempStarts[key][pd] =
-                    currTSize - (timeSize - targetTimeSize);
-            }
+        SW_NC_write_vals(
+            &varID,
+            cacheFileID,
+            nullName,
+            &setToCache[var],
+            &start,
+            &count,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return;
         }
     }
 }
@@ -9115,6 +9578,9 @@ void SW_NCIN_alloc_temp_instorage(
             "SW_NCIN_alloc_temp_instorage",
             LogInfo
         );
+        if (LogInfo->stopRun) {
+            return;
+        }
     }
 
     for (index = 0; index < maxTempVals; index++) {
@@ -9175,21 +9641,25 @@ void SW_NCIN_alloc_miss_vals(
                 (*doubleMissVals)[varNum - 1] = (double *) Mem_Malloc(
                     sizeof(double) * numVals, "SW_NCIN_alloc_miss_vals", LogInfo
                 );
-                (*doubleMissVals)[varNum - 1][0] = 0.0;
-                (*doubleMissVals)[varNum - 1][1] = 0.0;
             } else {
                 *doubleMissVals = (double **) Mem_Malloc(
                     sizeof(double *) * numVars,
                     "SW_NCIN_alloc_miss_vals",
                     LogInfo
                 );
+            }
+            if (LogInfo->stopRun) {
+                return;
+            }
+
+            if (varNum > 0) {
+                (*doubleMissVals)[varNum - 1][0] = 0.0;
+                (*doubleMissVals)[varNum - 1][1] = 0.0;
+            } else {
                 for (wkgVarNum = 0; wkgVarNum < numVars; wkgVarNum++) {
                     (*doubleMissVals)[wkgVarNum] = NULL;
                 }
             }
-        }
-        if (LogInfo->stopRun) {
-            return;
         }
     }
 }
@@ -9405,7 +9875,7 @@ void SW_NCIN_get_start_sim_day(
     checkReturn(LogInfo->stopRun);
 
     SW_NC_get_var_identifier(cacheFileID, CACHE_DAY, &cacheVarID, LogInfo);
-    checkReturn(LogInfo->stopRun);
+    checkJumpToLabel(LogInfo->stopRun, closeFile);
 
     SW_NC_get_vals(
         cacheFileID,
@@ -9424,11 +9894,91 @@ void SW_NCIN_get_start_sim_day(
         (*startDay)++;
     }
 
+closeFile:
     nc_close(cacheFileID);
 }
 
 /**
-@brief Create a progress netCDF file
+@brief Get the settings a previous run used from the cache file
+
+@param[in] cacheFileName Name of the program's generated cache file
+@param[out] prevStartYr The recorded start year of the previous program run
+@param[out] prevEndYr The recorded end year of the previous program run
+@param[out] prevStartDoy The recorded start doy used in the previous program run
+@param[out] prevEndDoy The recorded end doy used in the previous program run
+@param[out] prevFirstSimDoy The recorded first simulated day of the first
+    year used in the previous program run
+@param[out] prevSpinupLastYr The recorded last sampled spin-up year of the
+    previous program run (0 if none)
+@param[out] LogInfo Holds information dealing with logfile output
+*/
+void SW_NCIN_get_prev_settings(
+    char *cacheFileName,
+    TimeInt *prevStartYr,
+    TimeInt *prevEndYr,
+    TimeInt *prevStartDoy,
+    TimeInt *prevEndDoy,
+    TimeInt *prevFirstSimDoy,
+    TimeInt *prevSpinupLastYr,
+    LOG_INFO *LogInfo
+) {
+    const char *nullName = NULL;
+    const size_t *start = NULL;
+    const size_t *count = NULL;
+
+    int cacheFileID;
+    int cacheVarID;
+    int var;
+
+    TimeInt *valsToStore[] = {
+        prevStartYr,
+        prevEndYr,
+        prevStartDoy,
+        prevEndDoy,
+        prevFirstSimDoy,
+        prevSpinupLastYr
+    };
+
+    SW_NC_open_mode(cacheFileName, NC_NOWRITE, &cacheFileID, LogInfo);
+    checkReturn(LogInfo->stopRun);
+
+    for (var = 0; var < nSetCacheVars; var++) {
+        SW_NC_get_var_identifier(
+            cacheFileID, cacheSetVarNames[var], &cacheVarID, LogInfo
+        );
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
+
+        SW_NC_get_vals(
+            cacheFileID,
+            &cacheVarID,
+            nullName,
+            start,
+            count,
+            SW_NC_NO_CONV_TO_DOUBLE,
+            (void *) valsToStore[var],
+            LogInfo
+        );
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
+    }
+
+closeFile:
+    nc_close(cacheFileID);
+}
+
+/**
+@brief Create the progress variable if it does not exist yet
+
+If the progress file does not exist, it is created from the domain file as
+template. If the progress file exists without the progress variable (e.g.,
+the progress file is the domain file), the variable is added to a copy of the
+file. Either way, the file is written under a temporary name and receives its
+final name only when the variable and its values are complete (see
+`SW_NC_tmp_name()`): a kill, a crash, or a full disk does not leave a
+progress file without the variable or its values, and an existing file
+remains unchanged.
+
+An existing progress file with the progress variable is checked against the
+domain, unless it is the domain file (which the caller checks).
 
 @param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
     temporal/spatial information for a set of simulation runs
@@ -9450,98 +10000,123 @@ void SW_NCIN_create_progress(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     const char *domFileName = inDomFileNames[vNCdom];
     const char *progStatusFileName = inDomFileNames[vNCprogStatus];
     int *progStatusVarID = &SW_netCDFIn->ncDomVarIDs[vNCprogStatus];
-    const int openMode = NC_NOWRITE;
+    int checkFileID = -1;
+    int checkVarID = -1;
+    char *tmpProgFileName = NULL;
 
     Bool progStatusFileIsDom =
         (Bool) (strcmp(progStatusFileName, domFileName) == 0);
-    Bool progStatusFileExists = FileExists(progStatusFileName);
-
-    Bool progFileExists = progStatusFileExists;
-    Bool progVarExists =
-        (Bool) (progStatusFileExists &&
-                SW_NC_varExists(*progStatusFileID, progStatusName));
-    Bool createOrModFile = (Bool) (!progStatusFileExists ||
-                                   (progStatusFileIsDom && !progVarExists));
+    Bool progFileExists = FileExists(progStatusFileName);
+    Bool progVarExists = swFALSE;
 
     /* If SWMPI is not enabled, then this is not used in
        `SW_NC_create_template()` */
     const Bool openInPar = swFALSE;
 
+    if (progFileExists) {
+        SW_NC_open(progStatusFileName, NC_NOWRITE, &checkFileID, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        progVarExists =
+            (Bool) (nc_inq_varid(checkFileID, progStatusName, &checkVarID) ==
+                    NC_NOERR);
+
+        if (progVarExists && !progStatusFileIsDom) {
+            SW_NC_check(
+                SW_Domain,
+                &checkFileID,
+                progStatusFileName,
+                openInPar,
+                NC_NOWRITE,
+                LogInfo
+            );
+        }
+
+        nc_close(checkFileID);
+
+        if (progVarExists || LogInfo->stopRun) {
+            return; // Nothing to create (or exit prematurely due to error)
+        }
+    }
+
 #if defined(SOILWAT)
-    if (LogInfo->printProgressMsg && createOrModFile) {
+    if (LogInfo->printProgressMsg) {
         SW_MSG_ROOT("is creating progress tracker(s) ...", ROOT_PROC);
     }
 #endif
 
-    /*
-      If the progress file is not to be created or modified, check it
+    tmpProgFileName = SW_NC_tmp_name(progStatusFileName, LogInfo);
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
 
-      In addition to making sure the file(s) exists, make sure the progress
-      variable is present
-    */
-    if (!createOrModFile) {
-        SW_NC_check(
-            SW_Domain,
-            progStatusFileID,
-            progStatusFileName,
-            openInPar,
-            openMode,
-            LogInfo
-        );
+    // A temporary file left by an earlier killed run is overwritten
+    if (progFileExists) {
+        // Add the progress variable to a copy of the existing file
+        (void) CopyFile(progStatusFileName, tmpProgFileName, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
+
+        SW_NC_open(tmpProgFileName, NC_WRITE, progStatusFileID, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
+
+        nc_redef(*progStatusFileID);
     } else {
-        // No need for various information when creating the progress netCDF
-        // like start year, start time, base calendar year, layer depths
-        // and period
-        if (progFileExists) {
-            nc_open(progStatusFileName, NC_WRITE, progStatusFileID);
-            nc_redef(*progStatusFileID);
-        } else {
-            DirName(progStatusFileName, progDir);
+        DirName(progStatusFileName, progDir, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
 
-            if (!DirExists(progDir)) {
-                MkDir(progDir, LogInfo);
-                if (LogInfo->stopRun) {
-                    return;
-                }
-            }
-
-            SW_NC_create_template(
-                SW_Domain->isSimDomDiscrete,
-                domFileName,
-                progStatusFileName,
-                progStatusFileID,
-                swFALSE,
-                freq,
-                openInPar,
-                LogInfo
-            );
+        if (!DirExists(progDir)) {
+            MkDir(progDir, LogInfo);
             if (LogInfo->stopRun) {
                 goto closeFile;
             }
         }
 
-        create_prog_var(
-            SW_Domain,
+        // No need for various information when creating the progress netCDF
+        // like start year, start time, base calendar year, layer depths
+        // and period
+        SW_NC_create_template(
+            SW_Domain->isSimDomDiscrete,
+            domFileName,
+            tmpProgFileName,
             progStatusFileID,
-            progStatusVarID,
-            progStatusName,
-            progVarExists,
+            swFALSE,
+            freq,
+            openInPar,
             LogInfo
         );
         if (LogInfo->stopRun) {
             goto closeFile;
         }
-
-        nc_enddef(*progStatusFileID);
-
-        fill_prog_status_netCDF_vals(SW_Domain, LogInfo);
-
-    closeFile:
-        nc_close(*progStatusFileID);
-        if (LogInfo->stopRun) {
-            return;
-        }
     }
+
+    create_prog_var(
+        SW_Domain,
+        progStatusFileID,
+        progStatusVarID,
+        progStatusName,
+        swFALSE, // progVarExists
+        LogInfo
+    );
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
+
+    nc_enddef(*progStatusFileID);
+
+    fill_prog_status_netCDF_vals(SW_Domain, LogInfo);
+
+closeFile:
+    SW_NC_close_new_file(progStatusFileID, progStatusFileName, LogInfo);
+    SW_NC_commit_tmp(tmpProgFileName, progStatusFileName, LogInfo);
+    free(tmpProgFileName);
 }
 
 /**
@@ -9643,7 +10218,8 @@ void SW_NCIN_soilProfile(
             LogError(
                 LogInfo,
                 hasConsistentSoilLayerDepths ? LOGWARN : LOGERROR,
-                "Expected %d soil layers but nc-input '%s' has only %d layers.",
+                "Expected %d soil layers but nc-input '%s' has only %zu "
+                "layers.",
                 *nMaxSoilLayers,
                 possVarNames[eSW_InSoil][varNum],
                 numSoilVarLyrs[varNum]
@@ -9720,6 +10296,9 @@ void SW_NCIN_check_domain_dims(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 @param[in] fileName File name of the domain template netCDF file;
     if NULL, then use the default domain template file name.
 @param[out] LogInfo Holds information on warnings and errors
+
+The file is created under a temporary name and receives its final name only
+when it is complete (see `SW_NC_tmp_name()`); it is closed on return.
 */
 void SW_NCIN_create_domain_template(
     SW_DOMAIN *SW_Domain, char *fileName, LOG_INFO *LogInfo
@@ -9744,6 +10323,7 @@ void SW_NCIN_create_domain_template(
     int sVarID = 0;
     int YBndsID = 0;
     int XBndsID = 0;
+    char *tmpName = NULL;
 
     if (isnull(fileName)) {
         fileName = (char *) DOMAIN_TEMP;
@@ -9776,7 +10356,10 @@ void SW_NCIN_create_domain_template(
     }
 #endif
 
-    DirName(fileName, domDir);
+    DirName(fileName, domDir, LogInfo);
+    if (LogInfo->stopRun) {
+        return;
+    }
 
     if (!DirExists(domDir)) {
         MkDir(domDir, LogInfo);
@@ -9785,9 +10368,16 @@ void SW_NCIN_create_domain_template(
         }
     }
 
-    if (nc_create(fileName, NC_NETCDF4, domFileID) != NC_NOERR) {
+    tmpName = SW_NC_tmp_name(fileName, LogInfo);
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
+
+    // A temporary file left by an earlier killed run is overwritten
+    if (nc_create(tmpName, NC_NETCDF4 | NC_CLOBBER, domFileID) != NC_NOERR) {
+        *domFileID = -1;
         LogError(LogInfo, LOGERROR, "Failed to create new domain template.");
-        return; // Exit prematurely due to error
+        goto closeFile;
     }
 
     if (SW_Domain->isSimDomDiscrete) {
@@ -9806,8 +10396,7 @@ void SW_NCIN_create_domain_template(
         );
 
         if (LogInfo->stopRun) {
-            nc_close(*domFileID);
-            return; // Exit prematurely due to error
+            goto closeFile;
         }
 
         domDims[0] = sDimID;
@@ -9829,8 +10418,7 @@ void SW_NCIN_create_domain_template(
         );
 
         if (LogInfo->stopRun) {
-            nc_close(*domFileID);
-            return; // Exit prematurely due to error
+            goto closeFile;
         }
 
         domDims[0] = YDimID;
@@ -9853,8 +10441,7 @@ void SW_NCIN_create_domain_template(
         LogInfo
     );
     if (LogInfo->stopRun) {
-        nc_close(*domFileID);
-        return; // Exit function prematurely due to error
+        goto closeFile;
     }
 
     fill_netCDF_with_invariants(
@@ -9865,8 +10452,7 @@ void SW_NCIN_create_domain_template(
         LogInfo
     );
     if (LogInfo->stopRun) {
-        nc_close(*domFileID);
-        return; // Exit function prematurely due to error
+        goto closeFile;
     }
 
     nc_enddef(*domFileID);
@@ -9882,6 +10468,11 @@ void SW_NCIN_create_domain_template(
         XBndsID,
         LogInfo
     );
+
+closeFile:
+    SW_NC_close_new_file(domFileID, fileName, LogInfo);
+    SW_NC_commit_tmp(tmpName, fileName, LogInfo);
+    free(tmpName);
 }
 
 /**
@@ -9979,6 +10570,7 @@ static void read_weather_input(
     size_t writeIndex = 0;
     size_t inIdx;
     TimeInt startYr;
+    TimeInt firstUsedYrIdx;
     TimeInt yearIdx;
     Bool spinup = SW_Domain->SW_SpinUp.spinup;
     Bool useIndexFile = SW_Domain->netCDFInput.useIndexFile[eSW_InWeather];
@@ -10034,9 +10626,14 @@ static void read_weather_input(
 
         varName = inVarInfo[varNum][INNCVARNAME];
 
+        /* `weatherIndices[file][0]` is the position of the first day of the
+           first used year of the file; `numDaysInYears[]` is indexed by
+           simulation year (base0, relative to `SW_Domain->startyr`) */
         startYr = weathStartEndYrs[weathFileIndex][0];
+        firstUsedYrIdx =
+            (startYr > SW_Domain->startyr) ? startYr - SW_Domain->startyr : 0;
         start[timeIndex] = weatherIndices[weathFileIndex][0];
-        for (yearIdx = 0; yearIdx < year - startYr; yearIdx++) {
+        for (yearIdx = firstUsedYrIdx; yearIdx < yearIndex; yearIdx++) {
             start[timeIndex] += numDaysInYears[yearIdx];
         }
 
@@ -10097,10 +10694,6 @@ static void read_weather_input(
         stride = calc_read_offset(timeIndex, 3, count);
 
         for (site = 0; site < SW_Domain->nActiveSuidsProc; site++) {
-            if (!runSims) {
-                return;
-            }
-
             inIdx = actSiteIdx[site];
 
             if (!useIndexFile && lonIndex > -1 && lonIndex < latIndex) {
@@ -10159,6 +10752,7 @@ static void read_weather_input(
             nWeathYears,
             SW_WeatherIn->dailyInputFlags,
             SW_WeatherIn->fixWeatherData,
+            SW_WeatherIn->isRelHumidInputOverIce,
             tempWeatherHist,
             SW_Runs[site].RunIn.ModelRunIn.elevation,
             MAX_DAYS * site,
@@ -10169,6 +10763,56 @@ static void read_weather_input(
 
 freeMem:
     deallocate_temp_weather(nWeathYears, &tempWeatherHist);
+}
+
+/**
+@brief Validate the cache file the user is providing to make sure
+it is compatible with the expected version
+
+Call this before any value is read from an existing cache file, because the
+variables of a cache file depend on its version
+(see `SW_DOM_SimSet()`).
+
+@param[in] cacheFileName Name of the cache file the program is reading
+@param[out] LogInfo Holds information dealing with logfile output
+*/
+void SW_NCIN_validate_cache_version(
+    const char *cacheFileName, LOG_INFO *LogInfo
+) {
+    IntU cacheVersion = 0;
+
+    int cacheID;
+
+    SW_NC_open(cacheFileName, NC_NOWRITE, &cacheID, LogInfo);
+    if (LogInfo->stopRun) {
+        return;
+    }
+
+    if (nc_get_att_uint(
+            cacheID, NC_GLOBAL, CACHE_VERSION_NAME, &cacheVersion
+        ) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cache file '%s' does not contain a version number.",
+            cacheFileName
+        );
+        goto closeFile;
+    }
+
+    if (cacheVersion != CACHE_VERSION) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cache file '%s' has version %u but needs version %u.",
+            cacheFileName,
+            cacheVersion,
+            CACHE_VERSION
+        );
+    }
+
+closeFile:
+    nc_close(cacheID);
 }
 
 /**
@@ -10220,6 +10864,9 @@ void SW_NCIN_alloc_weather_indices_years(
         "SW_NCIN_alloc_weather_indices_years",
         LogInfo
     );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
 
     for (index = 0; index < numYears; index++) {
         (*numDaysInYear)[index] = 0;
@@ -10257,11 +10904,8 @@ void SW_NCIN_read_inputs(
     const Bool useWeathGenOnly =
         SW_Domain->SW_ConstInfo.WeatherIn.use_weathergenerator_only;
     const size_t yearIdx = SW_Domain->SW_ConstInfo.ModelSim.yearIdx;
-    const size_t numSites = SW_Domain->nActiveSuidsProc;
-    const TimeInt nYears = 1;
     Bool **readInputs = SW_Domain->netCDFInput.readInVars;
     sw_converter_t ***convs = SW_Domain->netCDFInput.uconv;
-    size_t input;
     Bool readSpatial = readInputs[eSW_InSpatial][0];
     Bool readClimate = readInputs[eSW_InClimate][0];
     Bool readTopo = readInputs[eSW_InTopo][0];
@@ -10270,70 +10914,24 @@ void SW_NCIN_read_inputs(
     Bool readSoil = readInputs[eSW_InSoil][0];
     Bool readSite = readInputs[eSW_InSite][0];
     size_t inIndex = 0;
-    TimeInt year;
     Bool fatalError = swTRUE;
     Bool setWeathUsingClimate =
         (Bool) (SW_Domain->SW_ConstInfo.WeatherIn.use_cloudCoverMonthly ||
                 SW_Domain->SW_ConstInfo.WeatherIn.use_humidityMonthly ||
                 SW_Domain->SW_ConstInfo.WeatherIn.use_windSpeedMonthly);
 
-    if (!runSims) {
-        return;
-    }
-
-    if (!readConstInfo && setWeathUsingClimate) {
+    if (!readConstInfo && readWeather) {
+        /* Daily weather of the current year (in the same order as in txt mode,
+           see readAllWeather()): reset to missing because
+           `weathRunAllHist[0]` is reused every year, then set monthly climate
+           values (if used), then read daily inputs (unless all daily weather
+           is generated) */
         for (inIndex = 0; inIndex < nActiveSites; inIndex++) {
-            SW_WTH_setWeathUsingClimate(
-                &SW_Runs[inIndex].RunIn.weathRunAllHist[0],
-                SW_Domain->SW_ConstInfo.ModelSim.year,
-                SW_Domain->SW_ConstInfo.WeatherIn.use_cloudCoverMonthly,
-                SW_Domain->SW_ConstInfo.WeatherIn.use_humidityMonthly,
-                SW_Domain->SW_ConstInfo.WeatherIn.use_windSpeedMonthly,
-                SW_Domain->SW_ConstInfo.ModelSim.cum_monthdays,
-                SW_Domain->SW_ConstInfo.ModelSim.days_in_month,
-                SW_Runs[inIndex].RunIn.SkyRunIn.cloudcov,
-                SW_Runs[inIndex].RunIn.SkyRunIn.windspeed,
-                SW_Runs[inIndex].RunIn.SkyRunIn.r_humidity
+            clear_hist_weather(
+                1, &SW_Runs[inIndex].RunIn.weathRunAllHist[0], NULL
             );
-        }
-    }
 
-    /* Read all activated inputs */
-    if (!readConstInfo && readWeather && !useWeathGenOnly) {
-        read_weather_input(
-            SW_Domain,
-            &SW_Domain->SW_ConstInfo.WeatherIn,
-            convs[eSW_InWeather],
-            yearIdx,
-            tempVals,
-            siteLogs,
-            SW_Runs,
-            mainLogInfo
-        );
-    } else {
-        if (readWeather) {
-            for (year = 0; year < nYears; year++) {
-                for (input = 0; input < numSites; input++) {
-                    clear_hist_weather(
-                        1, &SW_Runs[input].RunIn.weathRunAllHist[year], NULL
-                    );
-                }
-            }
-        }
-
-        if (runSims && (readSpatial || readTopo || readClimate || readSite)) {
-            read_spatial_topo_climate_site_inputs(
-                SW_Domain,
-                SW_Domain->domStartIndex,
-                SW_Domain->domCounts,
-                convs,
-                tempVals,
-                SW_Runs,
-                mainLogInfo
-            );
-            checkJumpToLabel(mainLogInfo->stopRun, handleLogs);
-
-            for (inIndex = 0; inIndex < nActiveSites; inIndex++) {
+            if (setWeathUsingClimate) {
                 SW_WTH_setWeathUsingClimate(
                     &SW_Runs[inIndex].RunIn.weathRunAllHist[0],
                     SW_Domain->SW_ConstInfo.ModelSim.year,
@@ -10349,14 +10947,43 @@ void SW_NCIN_read_inputs(
             }
         }
 
-        if (runSims && readVeg) {
+        if (!useWeathGenOnly) {
+            read_weather_input(
+                SW_Domain,
+                &SW_Domain->SW_ConstInfo.WeatherIn,
+                convs[eSW_InWeather],
+                yearIdx,
+                tempVals,
+                siteLogs,
+                SW_Runs,
+                mainLogInfo
+            );
+        }
+    }
+
+    if (readConstInfo) {
+        /* Inputs that are constant across time */
+        if (readSpatial || readTopo || readClimate || readSite) {
+            read_spatial_topo_climate_site_inputs(
+                SW_Domain,
+                SW_Domain->domStartIndex,
+                SW_Domain->domCounts,
+                convs,
+                tempVals,
+                SW_Runs,
+                mainLogInfo
+            );
+            checkJumpToLabel(mainLogInfo->stopRun, handleLogs);
+        }
+
+        if (readVeg) {
             read_veg_inputs(
                 SW_Domain, convs[eSW_InVeg], tempVals, SW_Runs, mainLogInfo
             );
             checkJumpToLabel(mainLogInfo->stopRun, handleLogs);
         }
 
-        if (runSims && readSoil) {
+        if (readSoil) {
             read_soil_inputs(
                 SW_Domain,
                 SW_Domain->hasConsistentSoilLayerDepths,
@@ -10572,6 +11199,17 @@ void SW_NCIN_open_dom_prog_files(
 #endif
 
         if (fileExists) {
+            // Close a file opened earlier (see `SW_NCIN_open_dom_temp()`)
+            if (*fileID > -1) {
+                nc_close(*fileID);
+                *fileID = -1;
+            }
+
+            if (fileNum == vNCdom && progStatusDom) {
+                // Opened once below as the progress file
+                continue;
+            }
+
             openType =
                 ((fileNum == vNCdom && progStatusDom) || fileNum > vNCdom) ?
                     NC_WRITE :
@@ -10589,26 +11227,31 @@ void SW_NCIN_open_dom_prog_files(
             checkReturn(LogInfo->stopRun);
 
             /*
-              Get the ID for the domain variable and the progress variable(s)
+              Get the ID for the domain variable and the progress variable
+              (`SW_NCIN_create_progress()` created the progress variable
+              if it was missing); a missing variable is an error
             */
-            if (fileNum == vNCdom || SW_NC_varExists(*fileID, varName)) {
-                SW_NC_get_var_identifier(
-                    *fileID,
-                    varName,
-                    &SW_netCDFIn->ncDomVarIDs[fileNum],
-                    LogInfo
-                );
-                checkReturn(LogInfo->stopRun);
-            }
+            SW_NC_get_var_identifier(
+                *fileID, varName, &SW_netCDFIn->ncDomVarIDs[fileNum], LogInfo
+            );
+            checkReturn(LogInfo->stopRun);
         }
     }
 
-    // If the progress variable is contained in the domain netCDF, then
-    // close the (redundant) progress file identifier
-    // and use instead the (equivalent) domain file identifier
+    /* If the progress variable is contained in the domain netCDF, then
+       the file is opened once (as the progress file: for writing and, with
+       SWMPI, for parallel access by all processes) and the domain uses
+       the same identifier; opening the file twice fails (or, with SWMPI,
+       hangs) */
     if (progStatusDom) {
-        nc_close(ncDomFileIDs[vNCprogStatus]);
-        ncDomFileIDs[vNCprogStatus] = ncDomFileIDs[vNCdom];
+        ncDomFileIDs[vNCdom] = ncDomFileIDs[vNCprogStatus];
+
+        SW_NC_get_var_identifier(
+            ncDomFileIDs[vNCdom],
+            inDomVarInfo[vNCdom][INNCVARNAME],
+            &SW_netCDFIn->ncDomVarIDs[vNCdom],
+            LogInfo
+        );
     }
 }
 
@@ -10849,9 +11492,37 @@ void SW_NCIN_deepCopy(
     int numVars;
     int varNum;
     int atNum;
+    int dimNum;
+    int coord;
+    size_t nCoord;
     size_t site;
 
+    const int nCoords = 4;
+
+    double **allocDomInfoSrc[] = {
+        &source_input->domYCoordsGeo,
+        &source_input->domXCoordsGeo,
+        &source_input->domYCoordsProj,
+        &source_input->domXCoordsProj
+    };
+
+    double **allocDomInfoDest[] = {
+        &dest_input->domYCoordsGeo,
+        &dest_input->domXCoordsGeo,
+        &dest_input->domYCoordsProj,
+        &dest_input->domXCoordsProj
+    };
+
+    size_t allocDomInfoSizes[] = {
+        source_input->domYCoordGeoSize,
+        source_input->domXCoordGeoSize,
+        source_input->domYCoordProjSize,
+        source_input->domXCoordProjSize
+    };
+
     memcpy(dest_input, source_input, sizeof(*dest_input));
+
+    SW_NCIN_init_ptrs(dest_input);
 
     if (!isnull(source_input->progVals)) {
         dest_input->progVals = (signed char *) Mem_Malloc(
@@ -10866,14 +11537,54 @@ void SW_NCIN_deepCopy(
         }
     }
 
+    for (coord = 0; coord < nCoords; coord++) {
+        if (!isnull(*(allocDomInfoSrc[coord]))) {
+            *(allocDomInfoDest[coord]) = (double *) Mem_Malloc(
+                sizeof(double) * allocDomInfoSizes[coord],
+                "SW_NCIN_deepCopy",
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return;
+            }
+
+            for (nCoord = 0; nCoord < allocDomInfoSizes[coord]; nCoord++) {
+                (*(allocDomInfoDest[coord]))[nCoord] =
+                    (*(allocDomInfoSrc[coord]))[nCoord];
+            }
+        }
+    }
+
     ForEachNCInKey(k) {
+        numVars = numVarsInKey[k];
+
         SW_NCIN_alloc_inputkey_var_info(dest_input, k, LogInfo);
         if (LogInfo->stopRun) {
             return; /* Exit function prematurely due to error */
         }
-        if (!isnull(source_input->inVarInfo[k])) {
-            numVars = numVarsInKey[k];
 
+        SW_NCIN_allocDimVar(numVars, &dest_input->dimOrderInVar[k], LogInfo);
+        if (LogInfo->stopRun) {
+            return; /* Exit function prematurely due to error */
+        }
+
+        if (k == eSW_InWeather) {
+            if (!isnull(source_input->weathCalOverride)) {
+                for (varNum = 0; varNum < numVars; varNum++) {
+                    if (!isnull(source_input->weathCalOverride[varNum])) {
+                        dest_input->weathCalOverride[varNum] = Str_Dup(
+                            source_input->weathCalOverride[varNum], LogInfo
+                        );
+
+                        if (LogInfo->stopRun) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!isnull(source_input->inVarInfo[k])) {
             dest_input->readInVars[k][0] = source_input->readInVars[k][0];
 
             for (varNum = 0; varNum < numVars; varNum++) {
@@ -10908,7 +11619,23 @@ void SW_NCIN_deepCopy(
                 }
             }
         }
+
+        if (!isnull(source_input->dimOrderInVar[k])) {
+            for (varNum = 0; varNum < numVars; varNum++) {
+                if (!isnull(source_input->dimOrderInVar[k][varNum])) {
+                    for (dimNum = 0; dimNum < MAX_NDIMS; dimNum++) {
+                        dest_input->dimOrderInVar[k][varNum][dimNum] =
+                            source_input->dimOrderInVar[k][varNum][dimNum];
+                    }
+                }
+            }
+        }
     }
+    if (LogInfo->stopRun) {
+        return;
+    }
+
+    SW_NCIN_create_units_converters(dest_input, LogInfo);
 }
 
 /*
@@ -10950,7 +11677,7 @@ void SW_NCIN_read_input_vars(
         "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t"
         "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t"
         "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t"
-        "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]";
+        "%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]\t%255[^\t]";
 
 #if defined(SWDEBUG)
     /* 9 = length of each `%255[^\t]\t` specifier in readLineFormat */
@@ -10972,9 +11699,10 @@ void SW_NCIN_read_input_vars(
        the default value so we can tell that the value hasn't been set yet
 
        0: number of years within a stride
-       1: stride start year */
-    int inWeathStrideInfo[2] = {-2, -2};
-    int tempStrideInfo[2];
+       1: stride start year
+       2: stride end year (last year of the weather data set) */
+    int inWeathStrideInfo[SW_NSTRIDEINFO] = {-2, -2, -2};
+    int tempStrideInfo[SW_NSTRIDEINFO];
 
     const int keyInd = 0;
     const int SWVarNameInd = 1;
@@ -10995,10 +11723,11 @@ void SW_NCIN_read_input_vars(
     const int ncTAxisInd = 16;
     const int ncStYrInd = 17;
     const int ncStStartInd = 18;
-    const int ncStPatInd = 19;
-    const int ncCalendarInd = 20;
-    const int ncVAxisInd = 21;
-    const int userComInd = 22;
+    const int ncStEndInd = 19;
+    const int ncStPatInd = 20;
+    const int ncCalendarInd = 21;
+    const int ncVAxisInd = 22;
+    const int userComInd = 23;
 
     int inKey = -1;
     int inVarNum = -1;
@@ -11010,9 +11739,9 @@ void SW_NCIN_read_input_vars(
     Bool isIndexFile = swFALSE;
     Bool isAllVegVar = swFALSE;
 
-    /* Acceptable non-numerical values for stride year and stride start,
-       respectively */
-    const char *accStrVal[] = {"Inf", "NA"};
+    /* Acceptable non-numerical values for stride year, stride start, and
+       stride end, respectively */
+    const char *accStrVal[SW_NSTRIDEINFO] = {"Inf", "NA", "NA"};
     char **varInfoPtr = NULL;
 
     MyFileName = SW_PathInputs->txtInFiles[eNCIn];
@@ -11026,7 +11755,7 @@ void SW_NCIN_read_input_vars(
         return; /* Exit function prematurely due to error */
     }
 
-    while (GetALine(f, inbuf, MAX_FILENAMESIZE)) {
+    while (GetALine(f, inbuf, LARGE_VALUE, LogInfo)) {
         scanRes = sscanf(
             inbuf,
             readLineFormat,
@@ -11049,6 +11778,7 @@ void SW_NCIN_read_input_vars(
             input[ncTAxisInd],
             input[ncStYrInd],
             input[ncStStartInd],
+            input[ncStEndInd],
             input[ncStPatInd],
             input[ncCalendarInd],
             input[ncVAxisInd],
@@ -11174,8 +11904,9 @@ void SW_NCIN_read_input_vars(
                 if (inKey == eSW_InWeather && !isIndexFile) {
                     strInfoInd = SW_INSTRIDEYR;
 
-                    /* Copy stride number of years and stride start year*/
-                    for (index = ncStYrInd; index <= ncStStartInd; index++) {
+                    /* Copy stride number of years, stride start year, and
+                       stride end year */
+                    for (index = ncStYrInd; index <= ncStEndInd; index++) {
                         if (strcmp(input[index], accStrVal[strInfoInd]) == 0) {
                             tempStrideInfo[strInfoInd] = -1;
                         } else {
@@ -11204,20 +11935,25 @@ void SW_NCIN_read_input_vars(
                     /* If the stride informatoin has never been set before,
                        set it; once it's set, check to make sure that the
                        succeeding weather input variables have the same
-                       stride start/number of years */
+                       stride start/end/number of years */
                     if (inWeathStrideInfo[0] == -2) {
-                        inWeathStrideInfo[0] = tempStrideInfo[0];
-                        inWeathStrideInfo[1] = tempStrideInfo[1];
+                        for (index = 0; index < SW_NSTRIDEINFO; index++) {
+                            inWeathStrideInfo[index] = tempStrideInfo[index];
+                        }
                     } else {
-                        if (inWeathStrideInfo[0] != tempStrideInfo[0] ||
-                            inWeathStrideInfo[1] != tempStrideInfo[1]) {
+                        if (inWeathStrideInfo[SW_INSTRIDEYR] !=
+                                tempStrideInfo[SW_INSTRIDEYR] ||
+                            inWeathStrideInfo[SW_INSTRIDESTART] !=
+                                tempStrideInfo[SW_INSTRIDESTART] ||
+                            inWeathStrideInfo[SW_INSTRIDEEND] !=
+                                tempStrideInfo[SW_INSTRIDEEND]) {
 
                             LogError(
                                 LogInfo,
                                 LOGERROR,
                                 "Weather variable '%s' does not have the same "
-                                "stride start year and/or length as the "
-                                "other weather variable(s).",
+                                "stride start year, end year, and/or length "
+                                "as the other weather variable(s).",
                                 input[ncVarNameInd]
                             );
 
@@ -11281,6 +12017,7 @@ void SW_NCIN_read_input_vars(
                     copyInfo = (Bool) (infoIndex != doInputInd &&
                                        infoIndex != ncStYrInd &&
                                        infoIndex != ncStStartInd &&
+                                       infoIndex != ncStEndInd &&
                                        infoIndex != ncCalendarInd &&
                                        infoIndex != ncFileNameInd);
 
@@ -11345,6 +12082,9 @@ void SW_NCIN_read_input_vars(
         }
 
         lineno++;
+    }
+    if (LogInfo->stopRun) {
+        goto closeFile;
     }
 
     check_for_input_domain(SW_netCDFIn->readInVars[eSW_InDomain], LogInfo);
@@ -11540,9 +12280,11 @@ void SW_NCIN_create_units_converters(
                     system, SW_netCDFIn->units_sw[key][varIndex], UT_UTF8
                 );
 
-                /* If the input variable is shortwave radiation or
-                   swrcp, the internal units should be NA */
+                /* If the input variable is shortwave radiation (daily or
+                   mean monthly) or swrcp, the internal units should be NA */
                 if (!((key == eSW_InWeather && varIndex == eiv_shortWaveRad) ||
+                      (key == eSW_InClimate &&
+                       varIndex == eiv_monthlyShortWaveRad) ||
                       (key == eSW_InSoil && varIndex >= eiv_swrcpMS[0] &&
                        varIndex <= eiv_swrcpMS[SWRC_PARAM_NMAX - 1]))) {
 
@@ -11590,6 +12332,7 @@ void SW_NCIN_create_units_converters(
             }
 
             (void) eiv_shortWaveRad;
+            (void) eiv_monthlyShortWaveRad;
 #endif
 
             if (LogInfo->stopRun) {
@@ -11655,7 +12398,7 @@ void SW_NCIN_allocate_startEndYrs(
     if (isnull(*ncWeatherInStartEndYrs)) {
         (*ncWeatherInStartEndYrs) = (unsigned int **) Mem_Malloc(
             sizeof(unsigned int *) * numWeathIn,
-            "SW_NCIN_alloc_weath_input_info",
+            "SW_NCIN_allocate_startEndYrs",
             LogInfo
         );
         if (LogInfo->stopRun) {
@@ -11669,9 +12412,12 @@ void SW_NCIN_allocate_startEndYrs(
         for (inFileNum = 0; inFileNum < numWeathIn; inFileNum++) {
             (*ncWeatherInStartEndYrs)[inFileNum] = (unsigned int *) Mem_Malloc(
                 sizeof(unsigned int) * 2,
-                "SW_NCIN_alloc_weath_input_info",
+                "SW_NCIN_allocate_startEndYrs",
                 LogInfo
             );
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
         }
 
         for (inFileNum = 0; inFileNum < numWeathIn; inFileNum++) {
@@ -11698,6 +12444,7 @@ void SW_NCIN_precalc_lookups(
 ) {
 
     SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+    const Bool *climateVarFlags = NULL;
 
     int domFileID = SW_Domain->SW_PathInputs.ncDomFileIDs[vNCdom];
     Bool primCRSIsGeo =
@@ -11727,8 +12474,28 @@ void SW_NCIN_precalc_lookups(
             SW_netCDFIn,
             &SW_Domain->SW_PathInputs,
             SW_Domain->spatialTol,
+            (Bool) (!primCRSIsGeo && !SW_Domain->isSimDomDiscrete),
             LogInfo
         );
+        if (LogInfo->stopRun) {
+            goto checkForFail; /* Exit prematurely due to error */
+        }
+
+        /* Mean monthly shortwave radiation not from nc: all sites use the
+           (single) value set from the text input `climate.in` */
+        climateVarFlags = SW_netCDFIn->readInVars[eSW_InClimate];
+
+        if (SW_WeatherIn->use_shortWaveRadMonthly &&
+            !(climateVarFlags[0] && climateVarFlags[eiv_monthlyShortWaveRad + 1]
+            )) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Mean monthly shortwave radiation is used, but variable "
+                "'shortWaveRad' of input group 'inClimate' is not read from "
+                "netCDF; all sites use the values from 'climate.in'."
+            );
+        }
     }
 
 checkForFail:
@@ -11772,6 +12539,11 @@ checkForFail:
 #endif
     }
 
+    // Daily input flags are final (txt-based or nc-based weather inputs)
+    if (SW_Domain->rank == ROOT_PROC) {
+        SW_WTH_check_cloudCover_shortWaveRad(SW_WeatherIn, LogInfo);
+    }
+
     get_invar_information(SW_netCDFIn, &SW_Domain->SW_PathInputs, LogInfo);
     checkReturn(LogInfo->stopRun);
 
@@ -11785,6 +12557,725 @@ checkForFail:
     checkReturn(LogInfo->stopRun);
 
     SW_NCIN_check_input_files(SW_Domain, LogInfo);
+}
+
+/**
+@brief Identify the first active input file of an input key and the
+information needed to read its spatial coordinates
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] k Input key (e.g., weather, `eSW_InWeather`)
+@param[out] fIndex Position of the first active input variable of the key
+in `inVarInfo[k]` (the index file is at position 0)
+@param[out] fileName Name of the first active input file of the key
+@param[out] yxVarNames Names of the latitude/y and longitude/x coordinate
+variables of the input file
+@param[out] yDimName Name of the y-dimension of the input file
+@param[out] inPrimCRSIsGeo Specifies if the primary CRS of the input file is
+geographic
+*/
+static void get_first_infile_coord_info(
+    SW_DOMAIN *SW_Domain,
+    int k,
+    int *fIndex,
+    char **fileName,
+    char *yxVarNames[],
+    char **yDimName,
+    Bool *inPrimCRSIsGeo
+) {
+    SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+    char **varInfo;
+
+    /* Find the first input file within the key */
+    *fIndex = 1;
+    while (!SW_netCDFIn->readInVars[k][*fIndex + 1]) {
+        (*fIndex)++;
+    }
+
+    varInfo = SW_netCDFIn->inVarInfo[k][*fIndex];
+
+    yxVarNames[0] = varInfo[INYAXIS];
+    yxVarNames[1] = varInfo[INXAXIS];
+    *yDimName = varInfo[INYDIM];
+
+    if (strcmp(*yDimName, "NA") == 0) {
+        *yDimName = yxVarNames[0];
+    }
+
+    if (k == eSW_InWeather) {
+        *fileName =
+            SW_Domain->SW_PathInputs
+                .ncWeatherInFiles[*fIndex]
+                                 [SW_Domain->SW_PathInputs.weathStartFileIndex];
+    } else {
+        *fileName = SW_Domain->SW_PathInputs.ncInFiles[k][*fIndex];
+    }
+
+    *inPrimCRSIsGeo =
+        (Bool) (strcmp(varInfo[INGRIDMAPPING], "latitude_longitude") == 0);
+}
+
+/**
+@brief Select the domain coordinates that are used to compute the indices
+of an input file
+
+Indices of an input file with a geographic primary CRS are computed from
+the geographic domain coordinates, i.e., latitude/longitude (primary
+or auxiliary coordinates of the domain); otherwise, from the projected
+domain coordinates, i.e., y/x.
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] inPrimCRSIsGeo Specifies if the primary CRS of the input file is
+geographic
+@param[out] coordNames Names of the latitude/y and longitude/x domain
+coordinate variables
+@param[out] coordVals Values of the latitude/y and longitude/x domain
+coordinates (NULL if the domain does not provide them)
+@param[out] numCoordVals Number of values of each of the two domain
+coordinate variables
+*/
+static void get_index_domain_coords(
+    SW_DOMAIN *SW_Domain,
+    Bool inPrimCRSIsGeo,
+    char *coordNames[],
+    const double *coordVals[],
+    size_t numCoordVals[]
+) {
+    SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+    SW_NETCDF_OUT *SW_netCDFOut = &SW_Domain->OutDom.netCDFOutput;
+
+    /* Geographic coordinates are 2-D (auxiliary) if the domain is gridded
+       and its primary CRS is projected */
+    Bool geoCoordsAre2D = (Bool) (!SW_netCDFOut->primary_crs_is_geographic &&
+                                  !SW_Domain->isSimDomDiscrete);
+
+    if (inPrimCRSIsGeo) {
+        coordNames[0] = SW_netCDFOut->geo_YAxisName;
+        coordNames[1] = SW_netCDFOut->geo_XAxisName;
+        coordVals[0] = SW_netCDFIn->domYCoordsGeo;
+        coordVals[1] = SW_netCDFIn->domXCoordsGeo;
+
+        if (geoCoordsAre2D) {
+            numCoordVals[0] = numCoordVals[1] =
+                SW_netCDFIn->domYCoordGeoSize * SW_netCDFIn->domXCoordGeoSize;
+        } else {
+            numCoordVals[0] = SW_netCDFIn->domYCoordGeoSize;
+            numCoordVals[1] = SW_netCDFIn->domXCoordGeoSize;
+        }
+    } else {
+        coordNames[0] = SW_netCDFOut->proj_YAxisName;
+        coordNames[1] = SW_netCDFOut->proj_XAxisName;
+        coordVals[0] = SW_netCDFIn->domYCoordsProj;
+        coordVals[1] = SW_netCDFIn->domXCoordsProj;
+        numCoordVals[0] = SW_netCDFIn->domYCoordProjSize;
+        numCoordVals[1] = SW_netCDFIn->domXCoordProjSize;
+    }
+}
+
+/**
+@brief Check that an existing index file was created for the current
+simulation domain
+
+An index file created by SOILWAT2 is a copy of the domain file
+(see `SW_NC_create_template()`) with added index variables; thus, it
+contains the domain coordinates that were used to compute the indices.
+If the domain changed after the index file was created, then the
+indices point to wrong sites/grid cells of the input file.
+
+Coordinate values are compared within the spatial tolerance of the domain
+(as are the coordinates of input files).
+An index file that is not made by SOILWAT2 may lack the domain coordinates;
+such a file cannot be checked and is used with a warning.
+
+@param[in] indexFileID Identifier of the open index file
+@param[in] indexName Name of the index file (used for messages)
+@param[in] coordNames Names of the latitude/y and longitude/x domain
+coordinate variables that were used to compute the indices
+@param[in] coordVals Values of the latitude/y and longitude/x domain
+coordinates (a NULL entry is not checked)
+@param[in] numCoordVals Number of values of each of the two domain
+coordinate variables
+@param[in] spatialTol User-provided tolerance for comparing spatial
+coordinates
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_index_domain_coords(
+    int indexFileID,
+    const char *indexName,
+    char *coordNames[],
+    const double *coordVals[],
+    const size_t numCoordVals[],
+    double spatialTol,
+    LOG_INFO *LogInfo
+) {
+    const int numCoordVars = 2;
+    const int maxCoordDims = 2;
+    int coordNum;
+    int varID = -1;
+    int nDims = 0;
+    int dimIDs[2] = {-1, -1};
+    int dimNum;
+    size_t dimLen = 0;
+    size_t numIndexVals;
+    size_t valNum;
+    Bool isMatch;
+    double *indexVals = NULL;
+
+    for (coordNum = 0; coordNum < numCoordVars; coordNum++) {
+        if (isnull(coordVals[coordNum])) {
+            continue;
+        }
+
+        if (nc_inq_varid(indexFileID, coordNames[coordNum], &varID) !=
+            NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Index file '%s' lacks the domain coordinate '%s' and "
+                "cannot be checked against the domain.",
+                indexName,
+                coordNames[coordNum]
+            );
+            continue;
+        }
+
+        /* Number of values of the coordinate variable in the index file */
+        isMatch =
+            (Bool) (nc_inq_varndims(indexFileID, varID, &nDims) == NC_NOERR &&
+                    nDims >= 1 && nDims <= maxCoordDims &&
+                    nc_inq_vardimid(indexFileID, varID, dimIDs) == NC_NOERR);
+
+        numIndexVals = 1;
+        for (dimNum = 0; isMatch && dimNum < nDims; dimNum++) {
+            SW_NC_get_dimlen_from_dimid(
+                indexFileID, dimIDs[dimNum], &dimLen, LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
+            numIndexVals *= dimLen;
+        }
+
+        isMatch = (Bool) (isMatch && numIndexVals == numCoordVals[coordNum]);
+
+        /* Values of the coordinate variable in the index file */
+        if (isMatch) {
+            indexVals = (double *) Mem_Malloc(
+                sizeof(double) * numIndexVals,
+                "check_index_domain_coords",
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
+
+            SW_NC_get_vals(
+                indexFileID,
+                &varID,
+                coordNames[coordNum],
+                NULL,
+                NULL,
+                SW_NC_CONV_TO_DOUBLE,
+                indexVals,
+                LogInfo
+            );
+
+            for (valNum = 0;
+                 !LogInfo->stopRun && isMatch && valNum < numIndexVals;
+                 valNum++) {
+                isMatch = (Bool) EQ_w_tol(
+                    indexVals[valNum], coordVals[coordNum][valNum], spatialTol
+                );
+            }
+
+            free(indexVals);
+            indexVals = NULL;
+
+            if (LogInfo->stopRun) {
+                return; /* Exit function prematurely due to error */
+            }
+        }
+
+        if (!isMatch) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Index file '%s' is outdated: its domain coordinate '%s' "
+                "differs from the domain file. Delete the index file to "
+                "recreate it.",
+                indexName,
+                coordNames[coordNum]
+            );
+            return; /* Exit function prematurely due to error */
+        }
+    }
+}
+
+/**
+@brief Read the values of an index variable of an existing index file
+
+@param[in] indexFileID Identifier of the open index file
+@param[in] indexName Name of the index file (used for messages)
+@param[in] varName Name of the index variable
+@param[in] domSizes Number of sites, or number of rows and columns of the
+simulation domain (the index variable must have these dimension lengths,
+in this order)
+@param[in] nDomDims Number of dimensions of the simulation domain
+(1 for sites, 2 for grid cells)
+@param[out] indexVals Index values (allocated here, one per site or grid cell)
+@param[out] madeBySOILWAT2 Specifies if SOILWAT2 created the index variable
+(i.e., its attribute "comment" starts with `INDEX_COMMENT_PREFIX`)
+@param[out] customMapping Specifies if the index variable declares a custom
+mapping (i.e., its text attribute `INDEX_CUSTOM_MAPPING_ATT` is "yes")
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void read_index_var(
+    int indexFileID,
+    const char *indexName,
+    const char *varName,
+    const size_t domSizes[],
+    int nDomDims,
+    unsigned int **indexVals,
+    Bool *madeBySOILWAT2,
+    Bool *customMapping,
+    LOG_INFO *LogInfo
+) {
+    const size_t prefixLen = strlen(INDEX_COMMENT_PREFIX);
+
+    int varID = -1;
+    nc_type varType = NC_NAT;
+    int nDims = 0;
+    int dimIDs[2] = {-1, -1};
+    int dimNum;
+    const size_t start[2] = {0, 0};
+    size_t dimLen = 0;
+    size_t nVals = 1;
+    size_t attLen = 0;
+    nc_type attType = NC_NAT;
+    char comment[MAX_FILENAMESIZE] = "\0";
+    char customVal[5] = "\0";
+    Bool isOK;
+
+    if (nc_inq_varid(indexFileID, varName, &varID) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Index file '%s' lacks the index variable '%s'.",
+            indexName,
+            varName
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* Index values must be integers (they are read as unsigned int) */
+    isOK = (Bool) (nc_inq_vartype(indexFileID, varID, &varType) == NC_NOERR &&
+                   (varType == NC_BYTE || varType == NC_UBYTE ||
+                    varType == NC_SHORT || varType == NC_USHORT ||
+                    varType == NC_INT || varType == NC_UINT ||
+                    varType == NC_INT64 || varType == NC_UINT64));
+
+    if (!isOK) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The index variable '%s' of index file '%s' must be of an "
+            "integer type.",
+            varName,
+            indexName
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* Index values must have the dimension lengths of the simulation domain,
+       in its order, as they are read later (check before allocating and
+       reading) */
+    isOK = (Bool) (nc_inq_varndims(indexFileID, varID, &nDims) == NC_NOERR &&
+                   nDims == nDomDims &&
+                   nc_inq_vardimid(indexFileID, varID, dimIDs) == NC_NOERR);
+
+    for (dimNum = 0; isOK && dimNum < nDims; dimNum++) {
+        isOK = (Bool) (nc_inq_dimlen(indexFileID, dimIDs[dimNum], &dimLen) ==
+                           NC_NOERR &&
+                       dimLen == domSizes[dimNum]);
+        nVals *= dimLen;
+    }
+
+    if (!isOK) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The index variable '%s' of index file '%s' does not have the "
+            "dimensions (lengths and order) of the simulation domain.",
+            varName,
+            indexName
+        );
+        return; /* Exit function prematurely due to error */
+    }
+
+    *indexVals = (unsigned int *) Mem_Malloc(
+        sizeof(unsigned int) * nVals, "read_index_var", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* Values that unsigned int cannot represent become `NC_FILL_UINT`
+       (e.g., negative fill values of inactive sites or grid cells) */
+    SW_NC_get_index_vals(
+        indexFileID, varName, start, domSizes, nVals, *indexVals, LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    *madeBySOILWAT2 =
+        (Bool) (nc_inq_attlen(indexFileID, varID, "comment", &attLen) ==
+                    NC_NOERR &&
+                attLen < MAX_FILENAMESIZE &&
+                nc_get_att_text(indexFileID, varID, "comment", comment) ==
+                    NC_NOERR);
+
+    if (*madeBySOILWAT2) {
+        comment[attLen] = '\0';
+        *madeBySOILWAT2 =
+            (Bool) (strncmp(comment, INDEX_COMMENT_PREFIX, prefixLen) == 0);
+    }
+
+    /* Value "yes" (a trailing null character is accepted) */
+    *customMapping =
+        (Bool) (nc_inq_att(
+                    indexFileID,
+                    varID,
+                    INDEX_CUSTOM_MAPPING_ATT,
+                    &attType,
+                    &attLen
+                ) == NC_NOERR &&
+                attType == NC_CHAR && attLen >= 3 &&
+                attLen < sizeof customVal &&
+                nc_get_att_text(
+                    indexFileID, varID, INDEX_CUSTOM_MAPPING_ATT, customVal
+                ) == NC_NOERR);
+
+    if (*customMapping) {
+        customVal[attLen] = '\0';
+        *customMapping = (Bool) (strcmp(customVal, "yes") == 0);
+    }
+}
+
+/**
+@brief Check the index values of an existing index file against the
+simulation domain and the input file
+
+Index values of active sites or grid cells must lie within the input, and
+the input site or grid cell that they point to must match the site or grid
+cell of the simulation domain (see `SW_DATA_isMatch()`); values of inactive
+(masked) sites or grid cells are not checked. The check accepts the values
+that SOILWAT2 creates; for a 2-D (curvilinear) geographic grid, it may also
+accept a neighboring cell of a point near a cell corner.
+A mismatch is an error, e.g., for an index file that SOILWAT2 created
+(by an earlier version, or for a changed domain or input file), or for an
+index file that a user provided with an unintended mapping; it is a warning
+only if the index variables declare a custom mapping (text attribute
+`INDEX_CUSTOM_MAPPING_ATT` with value "yes").
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] k Input key (e.g., weather, `eSW_InWeather`)
+@param[in] isActive Specifies for each site or grid cell of the domain if it
+is active (see `get_domain_active_points()`)
+@param[in] indexFileID Identifier of the open index file
+@param[in] indexName Name of the index file (used for messages)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_index_values(
+    SW_DOMAIN *SW_Domain,
+    int k,
+    const Bool *isActive,
+    int indexFileID,
+    const char *indexName,
+    LOG_INFO *LogInfo
+) {
+    SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
+    const int numCoordVars = 2;
+
+    int fIndex;
+    char *fileName;
+    char *yxVarNames[2];
+    char *yDimName;
+    Bool inPrimCRSIsGeo;
+    Bool isInDomDiscrete;
+    const char *indexVarNames[2] = {"y_index", "x_index"};
+    int numIndexVars;
+    int varNum;
+    Bool madeBySOILWAT2 = swFALSE;
+    Bool varMadeBySOILWAT2 = swFALSE;
+    Bool customMapping = swFALSE;
+    Bool varCustomMapping = swFALSE;
+    const char *provenance;
+    const char *hint;
+
+    const double *domYCoords;
+    const double *domXCoords;
+    size_t domSizes[2];
+    Bool domCoordsAre2D;
+    size_t nPoints;
+    size_t point;
+
+    unsigned int *indexVals[2] = {NULL, NULL};
+    unsigned int indices[2] = {0, 0};
+    double queryCoords[2] = {0., 0.};
+    double firstMismatch[2] = {0., 0.};
+    size_t nOutside = 0;
+    size_t nMismatch = 0;
+
+    int ncFileID = -1;
+    size_t ySize = 0UL;
+    size_t xSize = 0UL;
+    size_t *dimSizes[] = {&ySize, &xSize};
+    Bool has2DCoordVars = swFALSE;
+    double *inputYVals = NULL;
+    double *inputXVals = NULL;
+    double **freeArr[] = {&inputYVals, &inputXVals};
+    SW_KD_TREE tree;
+    Bool hasTree = swFALSE;
+
+    get_first_infile_coord_info(
+        SW_Domain, k, &fIndex, &fileName, yxVarNames, &yDimName, &inPrimCRSIsGeo
+    );
+
+    isInDomDiscrete =
+        (Bool) (strcmp(SW_netCDFIn->inVarInfo[k][fIndex][INDOMTYPE], "s") == 0);
+    if (isInDomDiscrete) {
+        indexVarNames[0] = "site_index";
+    }
+    numIndexVars = (isInDomDiscrete) ? 1 : 2;
+
+    get_index_domain_points(
+        SW_Domain,
+        inPrimCRSIsGeo,
+        &domYCoords,
+        &domXCoords,
+        domSizes,
+        &domCoordsAre2D,
+        LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    nPoints =
+        (SW_Domain->isSimDomDiscrete) ? domSizes[0] : domSizes[0] * domSizes[1];
+
+    for (varNum = 0; varNum < numIndexVars; varNum++) {
+        read_index_var(
+            indexFileID,
+            indexName,
+            indexVarNames[varNum],
+            domSizes,
+            (SW_Domain->isSimDomDiscrete) ? 1 : 2,
+            &indexVals[varNum],
+            &varMadeBySOILWAT2,
+            &varCustomMapping,
+            LogInfo
+        );
+        if (LogInfo->stopRun || isnull(indexVals[varNum])) {
+            goto freeMem; /* Exit function prematurely due to error */
+        }
+
+        madeBySOILWAT2 = (Bool) (madeBySOILWAT2 || varMadeBySOILWAT2);
+        customMapping = (Bool) (customMapping || varCustomMapping);
+    }
+
+    get_input_coordinates(
+        SW_netCDFIn,
+        &ncFileID,
+        fileName,
+        dimSizes,
+        &has2DCoordVars,
+        k,
+        SW_Domain->spatialTol,
+        &inputYVals,
+        &inputXVals,
+        yxVarNames,
+        yDimName,
+        swFALSE,
+        inPrimCRSIsGeo,
+        domCoordsAre2D,
+        LogInfo
+    );
+    if (LogInfo->stopRun) {
+        goto freeMem; /* Exit function prematurely due to error */
+    }
+
+    SW_DATA_create_tree(
+        &tree,
+        inputYVals,
+        inputXVals,
+        ySize,
+        xSize,
+        isInDomDiscrete,
+        has2DCoordVars,
+        inPrimCRSIsGeo,
+        SW_Domain->spatialTol,
+        SW_netCDFIn->projCoordConvs[k],
+        swFALSE,
+        LogInfo
+    );
+    hasTree = swTRUE;
+    if (LogInfo->stopRun) {
+        goto freeMem; /* Exit function prematurely due to error */
+    }
+
+    for (point = 0; point < nPoints; point++) {
+        if (!isActive[point]) {
+            continue;
+        }
+
+        indices[0] = indexVals[0][point];
+        indices[1] = (isInDomDiscrete) ? 0 : indexVals[1][point];
+
+        if (indices[0] >= tree.ySize ||
+            (!isInDomDiscrete && indices[1] >= tree.xSize)) {
+            nOutside++;
+            continue;
+        }
+
+        get_domain_point(
+            domYCoords,
+            domXCoords,
+            domSizes,
+            SW_Domain->isSimDomDiscrete,
+            domCoordsAre2D,
+            point,
+            queryCoords
+        );
+
+        if (!SW_DATA_isMatch(&tree, indices, queryCoords)) {
+            if (nMismatch == 0) {
+                firstMismatch[0] = queryCoords[0];
+                firstMismatch[1] = queryCoords[1];
+            }
+            nMismatch++;
+        }
+    }
+
+    if (nOutside > 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Index file '%s' is invalid: %zu of %zu index values lie outside "
+            "the input (e.g., fill values).",
+            indexName,
+            nOutside,
+            nPoints
+        );
+    } else if (nMismatch > 0) {
+        if (customMapping) {
+            provenance = " (custom mapping)";
+            hint = "";
+        } else if (madeBySOILWAT2) {
+            provenance = " is outdated";
+            hint = " Delete the index file to recreate it.";
+        } else {
+            provenance = " (not created by SOILWAT2)";
+            hint = " Set attribute '" INDEX_CUSTOM_MAPPING_ATT
+                   "' to \"yes\" if intended.";
+        }
+
+        LogError(
+            LogInfo,
+            (customMapping) ? LOGWARN : LOGERROR,
+            "Index file '%s'%s: %zu of %zu sites/grid cells (e.g., [%f, %f]) "
+            "do not match their input site/cell.%s",
+            indexName,
+            provenance,
+            nMismatch,
+            nPoints,
+            firstMismatch[0],
+            firstMismatch[1],
+            hint
+        );
+    }
+
+freeMem:
+    if (hasTree) {
+        SW_DATA_destroyTree(&tree);
+    }
+
+    free(indexVals[0]);
+    free(indexVals[1]);
+    free_tempcoords_close_files(freeArr, numCoordVars);
+
+    if (ncFileID > -1) {
+        nc_close(ncFileID);
+    }
+}
+
+/**
+@brief Check that an existing index file matches the current simulation
+domain and input file
+
+Checks the domain coordinates of the index file
+(see `check_index_domain_coords()`) and its index values
+(see `check_index_values()`).
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+temporal/spatial information for a set of simulation runs
+@param[in] k Input key (e.g., weather, `eSW_InWeather`)
+@param[in] isActive Specifies for each site or grid cell of the domain if it
+is active (see `get_domain_active_points()`)
+@param[in] indexName Name of the existing index file
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_existing_index_file(
+    SW_DOMAIN *SW_Domain,
+    int k,
+    const Bool *isActive,
+    char *indexName,
+    LOG_INFO *LogInfo
+) {
+    int fIndex;
+    int indexFileID = -1;
+    char *fileName;
+    char *yxVarNames[2];
+    char *yDimName;
+    Bool inPrimCRSIsGeo;
+    char *domCoordNames[2];
+    const double *domCoordVals[2];
+    size_t numDomCoordVals[2];
+
+    get_first_infile_coord_info(
+        SW_Domain, k, &fIndex, &fileName, yxVarNames, &yDimName, &inPrimCRSIsGeo
+    );
+
+    get_index_domain_coords(
+        SW_Domain, inPrimCRSIsGeo, domCoordNames, domCoordVals, numDomCoordVals
+    );
+
+    SW_NC_open(indexName, NC_NOWRITE, &indexFileID, LogInfo);
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    check_index_domain_coords(
+        indexFileID,
+        indexName,
+        domCoordNames,
+        domCoordVals,
+        numDomCoordVals,
+        SW_Domain->spatialTol,
+        LogInfo
+    );
+
+    if (!LogInfo->stopRun) {
+        check_index_values(
+            SW_Domain, k, isActive, indexFileID, indexName, LogInfo
+        );
+    }
+
+    nc_close(indexFileID);
 }
 
 /**
@@ -11815,19 +13306,16 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     size_t ySize = 0UL;
     size_t xSize = 0UL;
     size_t *dimSizes[] = {&ySize, &xSize};
-    size_t domYSize;
-    size_t domXSize;
 
     int fIndex;
     int templateID = -1;
+    char *tmpIndexName = NULL;
     int ncFileID = -1;
     char *frequency = (char *) "fx";
     const char *domFile =
         SW_Domain->SW_PathInputs.ncInFiles[eSW_InDomain][vNCdom];
     char *domVarName =
         SW_Domain->netCDFInput.inVarInfo[eSW_InDomain][0][INNCVARNAME];
-    unsigned int weatherFileIndex =
-        SW_Domain->SW_PathInputs.weathStartFileIndex;
     int indexVarNDims = 0;
     int numVarsToWrite = 0;
     Bool has2DCoordVars;
@@ -11835,13 +13323,16 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     char *yxVarNames[2];
     double *inputYVals = NULL;
     double *inputXVals = NULL;
-    double *useDomYVals;
-    double *useDomXVals;
+    const double *useDomYVals;
+    const double *useDomXVals;
+    size_t domSizes[2];
+    Bool domCoordsAre2D;
 
     double **freeArr[] = {&inputYVals, &inputXVals};
     const int numCoordVars = 2;
 
     char ***varInfo = NULL;
+    Bool *isActive = NULL;
 
     /* If SWMPI is not enabled, then this is not used in
        `SW_NC_create_template()`; do not open index files for parallel
@@ -11856,59 +13347,62 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 
     ForEachNCInKey(k) {
         if (SW_netCDFIn->readInVars[k][0] && SW_netCDFIn->useIndexFile[k]) {
-            fIndex = 1;
             indexVarNames[0] = indexVarNames[1] = NULL;
             has2DCoordVars = swFALSE;
             varIDs[0] = varIDs[1] = -1;
 
             indexName = SW_Domain->SW_PathInputs.ncInFiles[k][0];
 
-            if (!FileExists(indexName)) {
-                /* Find the first input file within the key */
-                while (!SW_netCDFIn->readInVars[k][fIndex + 1]) {
-                    fIndex++;
+            if (isnull(isActive)) {
+                get_domain_active_points(SW_Domain, &isActive, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto freeMem;
                 }
+            }
+
+            if (FileExists(indexName)) {
+                /* Reuse the index file if it matches the domain */
+                check_existing_index_file(
+                    SW_Domain, k, isActive, indexName, LogInfo
+                );
+                if (LogInfo->stopRun) {
+                    goto freeMem;
+                }
+            } else {
+                get_first_infile_coord_info(
+                    SW_Domain,
+                    k,
+                    &fIndex,
+                    &fileName,
+                    yxVarNames,
+                    &yDimName,
+                    &inPrimCRSIsGeo
+                );
 
                 varInfo = SW_netCDFIn->inVarInfo[k];
 
-                yxVarNames[0] = varInfo[fIndex][INYAXIS];
-                yxVarNames[1] = varInfo[fIndex][INXAXIS];
-                yDimName = SW_netCDFIn->inVarInfo[k][fIndex][INYDIM];
-
-                if (strcmp(yDimName, "NA") == 0) {
-                    yDimName = yxVarNames[0];
+                get_index_domain_points(
+                    SW_Domain,
+                    inPrimCRSIsGeo,
+                    &useDomYVals,
+                    &useDomXVals,
+                    domSizes,
+                    &domCoordsAre2D,
+                    LogInfo
+                );
+                if (LogInfo->stopRun) {
+                    goto freeMem;
                 }
 
-                if (k == eSW_InWeather) {
-                    fileName = SW_Domain->SW_PathInputs
-                                   .ncWeatherInFiles[fIndex][weatherFileIndex];
-                } else {
-                    fileName = SW_Domain->SW_PathInputs.ncInFiles[k][fIndex];
+                DirName(fileName, indexDir, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto freeMem;
                 }
-
-                inPrimCRSIsGeo = (Bool) (strcmp(
-                                             varInfo[fIndex][INGRIDMAPPING],
-                                             "latitude_longitude"
-                                         ) == 0);
-
-                if (inPrimCRSIsGeo) {
-                    useDomYVals = SW_netCDFIn->domYCoordsGeo;
-                    useDomXVals = SW_netCDFIn->domXCoordsGeo;
-                    domYSize = SW_netCDFIn->domYCoordGeoSize;
-                    domXSize = SW_netCDFIn->domXCoordGeoSize;
-                } else {
-                    useDomYVals = SW_netCDFIn->domYCoordsProj;
-                    useDomXVals = SW_netCDFIn->domXCoordsProj;
-                    domYSize = SW_netCDFIn->domYCoordProjSize;
-                    domXSize = SW_netCDFIn->domXCoordProjSize;
-                }
-
-                DirName(fileName, indexDir);
 
                 if (!DirExists(indexDir)) {
                     MkDir(indexDir, LogInfo);
                     if (LogInfo->stopRun) {
-                        return;
+                        goto freeMem;
                     }
                 }
 
@@ -11917,10 +13411,20 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     goto freeMem;
                 }
 
+                /* Create the index file under a temporary name and rename it
+                   when complete: a kill, a crash, or a full disk does not
+                   leave an incomplete index file under the final name;
+                   a temporary file left by an earlier killed run is
+                   overwritten */
+                tmpIndexName = SW_NC_tmp_name(indexName, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto freeMem;
+                }
+
                 SW_NC_create_template(
                     SW_Domain->isSimDomDiscrete,
                     domFile,
-                    indexName,
+                    tmpIndexName,
                     &templateID,
                     swTRUE,
                     frequency,
@@ -11928,7 +13432,7 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     LogInfo
                 );
                 if (LogInfo->stopRun) {
-                    return; /* Exit function prematurely due to error */
+                    goto freeMem;
                 }
 
                 isInDomDiscrete =
@@ -11949,7 +13453,7 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     LogInfo
                 );
                 if (LogInfo->stopRun) {
-                    return;
+                    goto freeMem;
                 }
 
                 create_index_vars(
@@ -11986,6 +13490,7 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     yDimName,
                     swFALSE,
                     inPrimCRSIsGeo,
+                    domCoordsAre2D,
                     LogInfo
                 );
                 if (LogInfo->stopRun) {
@@ -12001,8 +13506,9 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                 write_indices(
                     useDomYVals,
                     useDomXVals,
-                    domYSize,
-                    domXSize,
+                    domSizes,
+                    domCoordsAre2D,
+                    isActive,
                     inputYVals,
                     inputXVals,
                     isInDomDiscrete,
@@ -12019,8 +13525,10 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                     LogInfo
                 );
 
-                nc_close(templateID);
-                templateID = -1;
+                SW_NC_close_new_file(&templateID, indexName, LogInfo);
+                SW_NC_commit_tmp(tmpIndexName, indexName, LogInfo);
+                free(tmpIndexName);
+                tmpIndexName = NULL;
 
                 if (LogInfo->stopRun) {
                     goto freeMem;
@@ -12033,9 +13541,20 @@ void SW_NCIN_create_indices(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
 
 freeMem:
     free_tempcoords_close_files(freeArr, numCoordVars);
+    free(isActive);
 
     if (ncFileID > -1) {
         nc_close(ncFileID);
+    }
+
+    // Only after an error: remove an incomplete temporary index file
+    if (templateID > -1) {
+        nc_close(templateID);
+    }
+
+    if (!isnull(tmpIndexName)) {
+        (void) remove(tmpIndexName);
+        free(tmpIndexName);
     }
 }
 
@@ -12210,7 +13729,6 @@ void SW_NCIN_create_cache_file(
 
     char progTimeDate[MAX_FILENAMESIZE] = "\0";
 
-    const int maxTimeIdx = 2;
     const Bool simDomDiscrete = SW_Domain->isSimDomDiscrete;
     const IntU vegEstabCount = sw_template->VegEstabIn.count;
     const char *freq = "fx";
@@ -12237,9 +13755,11 @@ void SW_NCIN_create_cache_file(
     TimeInt days_in_month[MAX_MONTHS];
     TimeInt cum_days_in_month[MAX_MONTHS];
     TimeInt month = 0;
-    TimeInt doy = SW_Domain->startstart;
+    TimeInt doy = SW_Domain->firstSimDoy;
 
-    int cacheDimIDs[] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    IntU cacheVersion = CACHE_VERSION;
+
+    int cacheDimIDs[] = {-1, -1, -1, -1, -1, -1, -1};
     int dim;
     int category;
     int nVars;
@@ -12265,14 +13785,24 @@ void SW_NCIN_create_cache_file(
     int localDimIdx;
     int globalDimIdx;
     int att;
-    const int deflateLevel = 0;
     int cacheFileID = -1;
+    char *tmpCacheName = NULL;
 
     int varID = -1;
 
     char *cacheFileName = SW_Domain->SW_PathInputs.txtInFiles[eNCCache];
 
+    /* Deflate level 1: the cache variables have fixed maximum sizes (e.g.,
+       MAX_LAYERS, MAX_NSPECIES) and cover inactive sites (fill values), which
+       compress well; the size of the cache file largely determines how long
+       caching takes at the end of a stopped run */
+    const int deflateLevel = 1;
+
     if (FileExists(cacheFileName)) {
+        /* Backup check: SW_DOM_SimSet() checks the version before it
+           reads from the cache file */
+        SW_NCIN_validate_cache_version(cacheFileName, main_LogInfo);
+
         return;
     }
 
@@ -12303,7 +13833,10 @@ void SW_NCIN_create_cache_file(
     varChunks[0] = SW_Domain->spaceChunk[0];
     varChunks[1] = simDomDiscrete ? 0 : SW_Domain->spaceChunk[1];
 
-    DirName(cacheName, cacheDir);
+    DirName(cacheName, cacheDir, main_LogInfo);
+    if (main_LogInfo->stopRun) {
+        return;
+    }
 
     if (!DirExists(cacheDir)) {
         MkDir(cacheDir, main_LogInfo);
@@ -12312,10 +13845,19 @@ void SW_NCIN_create_cache_file(
         }
     }
 
+    /* Create the cache file under a temporary name and rename it when
+       complete: a kill, a crash, or a full disk does not leave an incomplete
+       cache file under the final name; a temporary file left by an earlier
+       killed run is overwritten */
+    tmpCacheName = SW_NC_tmp_name(cacheFileName, main_LogInfo);
+    if (main_LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
+
     SW_NC_create_template(
         SW_Domain->isSimDomDiscrete,
         domFile,
-        SW_Domain->SW_PathInputs.txtInFiles[eNCCache],
+        tmpCacheName,
         &cacheFileID,
         isInput,
         freq,
@@ -12323,6 +13865,32 @@ void SW_NCIN_create_cache_file(
         main_LogInfo
     );
     if (main_LogInfo->stopRun) {
+        goto closeFile;
+    }
+
+    if (nc_del_att(cacheFileID, NC_GLOBAL, "Conventions") != NC_NOERR) {
+        LogError(
+            main_LogInfo,
+            LOGERROR,
+            "Could not delete 'Conventions' attribute from cache file."
+        );
+        goto closeFile;
+    }
+
+    if (nc_put_att_uint(
+            cacheFileID,
+            NC_GLOBAL,
+            CACHE_VERSION_NAME,
+            NC_UINT,
+            1,
+            &cacheVersion
+        ) != NC_NOERR) {
+        LogError(
+            main_LogInfo,
+            LOGERROR,
+            "Could not write '%s' attribute to cache file.",
+            CACHE_VERSION_NAME
+        );
         goto closeFile;
     }
 
@@ -12353,7 +13921,7 @@ void SW_NCIN_create_cache_file(
 
     for (dim = 0; dim < nCacheDims; dim++) {
         dimSize = cacheDimSizes[dim];
-        if (cacheDimSizes[dim] == 0 && dim != maxTimeIdx) {
+        if (cacheDimSizes[dim] == 0) {
             dimSize =
                 (dim == eiv_long_dyn) ?
                     n_cache_dyn_years(
@@ -12389,10 +13957,14 @@ void SW_NCIN_create_cache_file(
                      sw_template->VegEstabIn.use));
 
         nVars = nCacheVarsInCats[category];
-        nVars = (category == vegProdSimCat && maxDepthTemp && !dynVegProd) ?
-                    1 :
-                    nVars;
         for (var = 0; var < nVars && handleCat; var++) {
+            if (category == vegProdSimCat &&
+                !cache_vegprodsim_var_selected(
+                    cacheVarNames[category][var], dynVegProd, maxDepthTemp
+                )) {
+                continue;
+            }
+
             dimIdx = startDimIdx;
             globalDimIdx = 0;
 
@@ -12439,7 +14011,7 @@ void SW_NCIN_create_cache_file(
                         main_LogInfo
                     );
                     if (main_LogInfo->stopRun) {
-                        return;
+                        goto closeFile;
                     }
                 }
 
@@ -12455,7 +14027,7 @@ void SW_NCIN_create_cache_file(
                     main_LogInfo
                 );
                 if (main_LogInfo->stopRun) {
-                    return;
+                    goto closeFile;
                 }
 
                 nc_redef(cacheFileID);
@@ -12463,8 +14035,30 @@ void SW_NCIN_create_cache_file(
         }
     }
 
+    /** Previous/current run information to compare to next run if necessary */
+    for (var = 0; var < nSetCacheVars; var++) {
+        SW_NC_create_netCDF_var(
+            &varID,
+            cacheSetVarNames[var],
+            NULL, // no dimensions
+            &cacheFileID,
+            cacheSetVarTypes[var],
+            0,    // no dimensions
+            NULL, // no chunks
+            deflateLevel,
+            main_LogInfo
+        );
+        if (main_LogInfo->stopRun) {
+            goto closeFile;
+        }
+    }
+
+    write_settings_to_cache(SW_Domain, cacheFileID, 0, main_LogInfo);
+
 closeFile:
-    nc_close(cacheFileID);
+    SW_NC_close_new_file(&cacheFileID, cacheFileName, main_LogInfo);
+    SW_NC_commit_tmp(tmpCacheName, cacheFileName, main_LogInfo);
+    free(tmpCacheName);
 }
 
 /**
@@ -12478,6 +14072,18 @@ values at the cost of having to reset values within said arrays for each read.
 To make it more time-efficent, `reset_temp_vals()` will only reset
 inactive sites within the arrays to fill values, where the values controlled
 by active sites are guarenteed to be overwritten.
+
+A stop request (see SW_CTL_stop_requested()) ends the reading early, between
+variables, without an error: the values of the simulation runs are then
+incomplete, and the caller must not simulate a day with them (the next call of
+SW_CTL_stop_requested() returns swTRUE as well).
+
+Writing goes to a copy of the cache file (name with suffix `.tmp`), which
+replaces the cache file with `rename()` only after all variables have been
+written and the copy has been closed. A kill during the write (SIGKILL after
+a too-short grace period, crash, full disk) therefore leaves the cache file
+of the previous complete write; a leftover temporary file is overwritten by
+the next write. The write needs disk space for the second copy of the file.
 
 @param[in] read Specifies if the function is to read inputs (swTRUE) or write
 cache values to file (swFALSE)
@@ -12499,7 +14105,6 @@ void SW_NCIN_handle_cache_vals(
     LOG_INFO *siteLogs,
     LOG_INFO *main_LogInfo
 ) {
-    const int timeDimIdx = 2;
     const int progDayCat = 0;
     const Bool allocate = swTRUE;
     const Bool deallocate = swFALSE;
@@ -12524,12 +14129,11 @@ void SW_NCIN_handle_cache_vals(
     uint64_t *tempIntU64 = NULL;
     TimeInt endProgDay;
     Bool progDayCatSel;
-    size_t tempNYears = 0;
-    size_t n_years =
-        (size_t) ((size_t) SW_Domain->endyr - SW_Domain->startyr + 1);
     /* Annual vegetation history arrays hold spinup and simulation years
        of the current run (see `SW_VPD_init_run_mem()`) */
-    const size_t nYearsDynHist = n_years + SW_Domain->SW_SpinUp.duration;
+    const size_t nYearsDynHist = (size_t) SW_Domain->endyr -
+                                 SW_Domain->startyr + 1 +
+                                 SW_Domain->SW_SpinUp.duration;
     size_t vegReadWrite = 0;
     size_t site;
 
@@ -12552,6 +14156,12 @@ void SW_NCIN_handle_cache_vals(
 
     void *writePtr = NULL;
 
+    /* Writing goes to a temporary copy that replaces the cache file only
+       after a complete write: a kill during the write leaves the cache file
+       of the previous complete write (see SW_NCIN_handle_cache_vals()) */
+    char *tmpCacheName = NULL;
+    const char *openCacheName = cacheFileName;
+
 #if defined(SOILWAT)
     if (main_LogInfo->printProgressMsg) {
         if (read) {
@@ -12566,18 +14176,31 @@ void SW_NCIN_handle_cache_vals(
     }
 #endif
 
-    SW_NC_open_mode(cacheFileName, NC_WRITE, &cacheFileID, main_LogInfo);
-    checkReturn(main_LogInfo->stopRun);
+    if (!read) {
+        tmpCacheName = SW_NC_tmp_name(cacheFileName, main_LogInfo);
+        checkReturn(main_LogInfo->stopRun);
 
-    SW_NC_get_dimlen_from_dimname(
-        cacheFileID, cacheDimNames[timeDimIdx], &tempNYears, main_LogInfo
-    );
+        // A temporary file left by an earlier killed run is overwritten
+        if (SW_Domain->rank == ROOT_PROC) {
+            (void) CopyFile(cacheFileName, tmpCacheName, main_LogInfo);
+        }
+        checkJumpToLabel(main_LogInfo->stopRun, removeTmp);
+
+        openCacheName = tmpCacheName;
+    }
+
+    SW_NC_open_mode(openCacheName, NC_WRITE, &cacheFileID, main_LogInfo);
     checkJumpToLabel(main_LogInfo->stopRun, freeMem);
 
-    n_years = (read) ? tempNYears : n_years;
+    if (!read) {
+        // Spin-up ran after the cache file was created
+        write_settings_to_cache(
+            SW_Domain, cacheFileID, cacheSetVarSpinupLastYr, main_LogInfo
+        );
+        checkJumpToLabel(main_LogInfo->stopRun, freeMem);
+    }
 
     find_largest_type_size(
-        n_years,
         vegEstabCount,
         SW_Domain->SW_ConstInfo.VegProdIn.nYearsDynamicLong,
         SW_Domain->nSitesInSubDom,
@@ -12628,15 +14251,27 @@ void SW_NCIN_handle_cache_vals(
                      vegEstabCount > 0));
 
         nCacheVars = nCacheVarsInCats[cacheCat];
-        nCacheVars =
-            (cacheCat == vegProdSimCat && maxDepthTemp && !dynVegProd) ?
-                1 :
-                nCacheVars;
         for (cacheVar = 0; cacheVar < nCacheVars && handleCat; cacheVar++) {
+            if (cacheCat == vegProdSimCat &&
+                !cache_vegprodsim_var_selected(
+                    cacheVarNames[cacheCat][cacheVar], dynVegProd, maxDepthTemp
+                )) {
+                continue;
+            }
+
             size_t start[MAX_NUM_DIMS] = {0};
             size_t count[MAX_NUM_DIMS] = {0};
             startNDims = 1;
             cacheVarID = -1;
+
+            /* A stop request ends the reading between variables (with SWMPI,
+               all processes check at the same variable); the simulation then
+               stops before its first day, which leaves the cache file
+               unchanged (see SW_NCIN_write_cache()); writing is never
+               interrupted */
+            if (read && SW_CTL_stop_requested()) {
+                goto freeMem;
+            }
 
             varType = cacheVarTypes[cacheCat][cacheVar];
             varName = (char *) cacheVarNames[cacheCat][cacheVar];
@@ -12684,7 +14319,6 @@ void SW_NCIN_handle_cache_vals(
                 startNDims,
                 cacheCat,
                 cacheVar,
-                n_years,
                 vegEstabCount,
                 SW_Domain->SW_ConstInfo.VegProdIn.nYearsDynamicLong,
                 &hasPd,
@@ -12713,7 +14347,6 @@ void SW_NCIN_handle_cache_vals(
                     siteLogs,
                     cacheCat,
                     cacheVar,
-                    n_years,
                     finishedYear,
                     vegReadWrite,
                     nYearsDynHist,
@@ -12746,6 +14379,12 @@ void SW_NCIN_handle_cache_vals(
                     main_LogInfo
                 );
 
+                /* Sync after every write (as for output files): without it,
+                   HDF5 metadata of many variables accumulate until HDF5
+                   flushes them within a collective write, in which some
+                   processes then wait in MPI-IO and others in a barrier
+                   (deadlock); called by all processes, also after an error
+                   of this process */
                 nc_sync(cacheFileID);
 
                 checkJumpToLabel(main_LogInfo->stopRun, freeMem);
@@ -12767,7 +14406,31 @@ freeMem:
         main_LogInfo
     );
 
-    nc_close(cacheFileID);
+    if (read) {
+        if (cacheFileID >= 0) {
+            nc_close(cacheFileID);
+        }
+    } else {
+        SW_NC_close_new_file(&cacheFileID, tmpCacheName, main_LogInfo);
+
+        /* All processes have closed the temporary file (collective);
+           replace the cache file only if all processes wrote their values */
+        checkJumpToLabel(main_LogInfo->stopRun, removeTmp);
+
+        if (SW_Domain->rank == ROOT_PROC) {
+            SW_NC_commit_tmp(tmpCacheName, cacheFileName, main_LogInfo);
+        }
+        checkJumpToLabel(main_LogInfo->stopRun, removeTmp);
+    }
+
+removeTmp:
+    if (!isnull(tmpCacheName)) {
+        if (SW_Domain->rank == ROOT_PROC) {
+            // Fails (ignored) after a successful rename: nothing to remove
+            (void) remove(tmpCacheName);
+        }
+        free((void *) tmpCacheName);
+    }
 }
 
 /**
@@ -12783,6 +14446,17 @@ This is all or nothing, meaning if a single process writes out cache values,
 then all processes with participate, but if no processes have anything to
 store, then no writing will be done
 
+After a program-level error during the simulation, SW_CTL_RunSimSet() does
+not call this function: the cache file stays as it was at the start of the
+run (SW_NCIN_handle_cache_vals() requires that `stopRun` is not set).
+
+A run that simulated no day (e.g., a stop request during setup, spin-up, or
+the reading of the cache file) does not write the cache file, which is still
+valid: a restart continues from the state that it read from the cache file,
+and a fresh run (no day simulated before) starts again with the spin-up
+(see SW_CTL_run_spinup()). This saves the time of the writing, which
+dominates the time from a stop request to the end of the program.
+
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
 temporal/spatial information for a set of simulation runs
 @param[in] sw_template Template SW_RUN for the function to use as a
@@ -12793,6 +14467,10 @@ will be used for holding all information for the simulation
 be returned with any site-specific errors/warnings
 @param[in] cacheAtEnd Specifies if the program made it to the running of
 simulations portion of the program
+@param[in] failedBeforeSim Specifies if the program failed before running
+simulations
+@param[in] simulatedDays Specifies if the run simulated at least one day
+(the same on all processes)
 @param[out] main_LogInfo The main LOG_INFO instance for the program
 */
 void SW_NCIN_write_cache(
@@ -12801,6 +14479,8 @@ void SW_NCIN_write_cache(
     SW_RUN *SW_Runs,
     LOG_INFO *siteLogs,
     Bool cacheAtEnd,
+    Bool failedBeforeSim,
+    Bool simulatedDays,
     LOG_INFO *main_LogInfo
 ) {
     const Bool readCache = swFALSE;
@@ -12811,6 +14491,7 @@ void SW_NCIN_write_cache(
     Bool simComplete;
     size_t site = 0;
     IntU nFailedSites = 0;
+    Bool progRestarted = SW_ConstInfo->ModelSim.progRestarted;
 
 #if defined(SWMPI)
     const int numReduceElem = 1;
@@ -12840,11 +14521,19 @@ void SW_NCIN_write_cache(
     cacheAtEnd = allCache;
 #endif
 
-    if (cacheAtEnd) {
-        SW_NCIN_handle_cache_vals(
-            readCache, SW_Domain, sw_template, SW_Runs, siteLogs, main_LogInfo
-        );
-    } else {
+    if (cacheAtEnd && !failedBeforeSim) {
+        if (simulatedDays) {
+            SW_NCIN_handle_cache_vals(
+                readCache,
+                SW_Domain,
+                sw_template,
+                SW_Runs,
+                siteLogs,
+                main_LogInfo
+            );
+        }
+    } else if (SW_Domain->rank == ROOT_PROC &&
+               (!failedBeforeSim || !progRestarted)) {
         (void) remove(SW_Domain->SW_PathInputs.txtInFiles[eNCCache]);
     }
 }
@@ -12861,7 +14550,10 @@ values to state the site is complete
 void SW_NCIN_update_progress_status(
     SW_DOMAIN *SW_Domain, Bool setComp, LOG_INFO *main_LogInfo
 ) {
-    const size_t nDaysLastYr = Time_get_lastdoy_y(SW_Domain->endyr);
+    const TimeInt lastDoy = SW_Domain->endend;
+    const size_t nDaysInLastYr = Time_get_lastdoy_y(SW_Domain->endyr);
+    const size_t nDaysLastYr =
+        (lastDoy < nDaysInLastYr) ? lastDoy : nDaysInLastYr;
     const size_t nTotSites = SW_Domain->nSitesInSubDom;
 
     const char *nullVarName = NULL;
@@ -12939,6 +14631,7 @@ holds basic information about input files and values
 @param[in] nSites Total number of active sites within the process'
 subdomain
 @param[in] n_years Number of years in simulation
+@param[in] startDoy First output day of the first year (StartDoy)
 
 @return Calculated total dynamically-allocated storage used by
 SW_NETCDF_IN
@@ -12947,7 +14640,8 @@ size_t SW_NCIN_calc_dyn_mem(
     SW_NETCDF_IN *netCDFInputs,
     SW_PATH_INPUTS *SW_PathInputs,
     size_t nSites,
-    TimeInt n_years
+    TimeInt n_years,
+    TimeInt startDoy
 ) {
     const IntU nDomCoords = 4;
     const IntU nWeathFiles = SW_PathInputs->ncNumWeatherInFiles;
@@ -12955,11 +14649,11 @@ size_t SW_NCIN_calc_dyn_mem(
     size_t totNCInSize = 0;
     size_t strLen;
 
-    size_t domCoordSizes[] = {
-        netCDFInputs->domYCoordGeoSize,
-        netCDFInputs->domXCoordGeoSize,
-        netCDFInputs->domYCoordProjSize,
-        netCDFInputs->domXCoordProjSize
+    size_t *domCoordSizes[] = {
+        &netCDFInputs->domYCoordGeoSize,
+        &netCDFInputs->domXCoordGeoSize,
+        &netCDFInputs->domYCoordProjSize,
+        &netCDFInputs->domXCoordProjSize
     };
 
     char ***weathFileNames = SW_PathInputs->ncWeatherInFiles;
@@ -13044,8 +14738,17 @@ size_t SW_NCIN_calc_dyn_mem(
 
     // Domain coordinate variable names
     for (domCoord = 0; domCoord < nDomCoords; domCoord++) {
-        if (domCoordSizes[domCoord] > 0) {
-            totNCInSize += (domCoordSizes[domCoord] * sizeof(double));
+#if defined(SWMPI)
+        SW_MPI_Bcast(
+            MPI_UNSIGNED_LONG,
+            domCoordSizes[domCoord],
+            1,
+            ROOT_PROC,
+            MPI_COMM_WORLD
+        );
+#endif
+        if (*(domCoordSizes[domCoord]) > 0) {
+            totNCInSize += (*(domCoordSizes[domCoord]) * sizeof(double));
         }
     }
 
@@ -13123,6 +14826,13 @@ size_t SW_NCIN_calc_dyn_mem(
                 }
             }
         }
+    }
+
+    /* Temporary copy of one year of weather per site while weather of days
+       before StartDoy is filled from netCDF
+       (see fill_weather_blocks() of SW_Control.c) */
+    if (netCDFInputs->readInVars[eSW_InWeather][0] && startDoy > 1) {
+        totNCInSize += (nSites * sizeof(SW_WEATHER_HIST));
     }
 
     return totNCInSize;

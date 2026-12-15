@@ -6,6 +6,7 @@
 #include "include/SW_Main_lib.h"    // for sw_fail_on_error, sw_init_logs
 #include "include/SW_Weather.h"     // for SW_WTH_allocateAllWeather
 #include "gtest/gtest.h"            // for Test
+#include <cmath>                    // for std::isfinite
 #include <string.h>                 // for memcpy, NULL
 
 
@@ -17,8 +18,16 @@ extern SW_DOMAIN template_SW_Domain;
 #define sw_length(array) (sizeof(array) / sizeof(*(array)))
 
 static const double tol0 = 1e-0, tol1 = 1e-1, tol2 = 1e-2, tol3 = 1e-3,
-                    tol6 = 1e-6, tol9 = 1e-9;
+                    tol6 = 1e-6, tol9 = 1e-9, tol12 = 1e-12;
 
+/* Number of years simulated by tests that do not need the full example
+   period (see swtest_shorten_simulation()):
+   first year 1980 is a leap year, followed by a change from leap to non-leap
+   year (1981) and a pair of non-leap years (1981-1982); three years are
+   sufficient for the same line and branch coverage as all example years
+   (1980-2010) except where a test requires more years (e.g., spinup scope or
+   window length of running means) */
+static const TimeInt swtest_nYearsShort = 3;
 
 /* SOILWAT2's macro `missing` uses `isfinite` which is C99; however,
    unit tests are compiled with C++ and the corresponding
@@ -35,11 +44,11 @@ static const double tol0 = 1e-0, tol1 = 1e-1, tol2 = 1e-2, tol3 = 1e-3,
 void create_test_soillayers(
     unsigned int nlayers,
     SW_VEGPROD_INPUTS *SW_VegProdIn,
+    SW_VEGPROD_SIM *SW_VegProdSim,
     SW_SITE_INPUTS *SW_SiteIn,
     SW_SITE_RUN_INPUTS *SW_SiteRunIn,
     SW_SITE_SIM *SW_SiteSim,
     SW_SOIL_RUN_INPUTS *SW_SoilRunIn,
-    VegTypeIn veg[],
     LOG_INFO *LogInfo
 );
 
@@ -50,6 +59,11 @@ void setup_SW_Site_for_tests(
 );
 
 void swtest_init_args(int argc, char **argv, int *printVersionOnly);
+void swtest_set_simulation_years(
+    SW_DOMAIN *SW_Domain, TimeInt startyr, TimeInt endyr
+);
+
+TimeInt swtest_shorten_simulation(SW_DOMAIN *SW_Domain, TimeInt nYears);
 void swtest_deepCopy(
     SW_DOMAIN *SW_Domain,
     SW_RUN *src,
@@ -96,7 +110,7 @@ class AllTestFixture : public ::testing::Test {
         sw_init_logs(NULL, &LogInfo);
 
         SW_DOM_deepCopy(&template_SW_Domain, &SW_Domain, &LogInfo);
-        sw_fail_on_error(&LogInfo);
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
         n_years = template_SW_Domain.endyr - template_SW_Domain.startyr + 1;
 
 #if defined(SWNETCDF)
@@ -112,15 +126,15 @@ class AllTestFixture : public ::testing::Test {
         SW_RUN_deepCopy(
             &template_SW_Run, &SW_Run_Template, swTRUE, n_years, &LogInfo
         );
-        sw_fail_on_error(&LogInfo);
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         SW_RUN_deepCopy(&template_SW_Run, &SW_Run, swTRUE, n_years, &LogInfo);
-        sw_fail_on_error(&LogInfo);
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         swtest_deepCopy(
             &SW_Domain, &template_SW_Run, &SW_Run, &SW_Run_Template, &LogInfo
         );
-        sw_fail_on_error(&LogInfo);
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
     // Free allocated memory in test fixture local variables

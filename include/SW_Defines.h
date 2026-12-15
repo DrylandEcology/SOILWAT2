@@ -83,25 +83,22 @@ extern "C" {
 /* M_PI and M_PI_2 from <math.h> if implementation conforms to POSIX extension
    but may not be defined for any implementation that conforms to the C standard
 */
-#ifdef M_PI
+#if defined(M_PI) && defined(M_PI_2)
 #define swPI M_PI
+#define swPI_half M_PI_2
 #else
 #define swPI 3.141592653589793238462643383279502884197169399375
+#define swPI_half 1.57079632679489661923132169163975144
 #endif
 
 #define swPI2 6.28318530717958647692528676655900577
 
-#ifdef M_PI_2
-#define swPI_half M_PI_2
-#else
-#define swPI_half 1.57079632679489661923132169163975144
-#endif
 
 /** Convert arc-degrees to radians, i.e., x * deg_to_rad with deg_to_rad = pi /
- * 180 */
-#define deg_to_rad 0.0174532925199433
+ * 180 (17 significant digits, i.e., the double closest to pi / 180) */
+#define deg_to_rad 0.017453292519943295
 /** Convert radians to arc-degrees, i.e., x * rad_to_deg with rad_to_deg = 180 /
- * pi */
+ * pi (the double closest to 180 / pi) */
 #define rad_to_deg 57.29577951308232
 
 /** the # of seconds in a day... (24 hrs * 60 mins/hr * 60 sec/min = 86400
@@ -213,6 +210,20 @@ Compilation: `make CPPFLAGS="-DSW_WEEKDAYS=\'P\'"` */
 #define ACTUAL_VP 12
 #define SHORT_WR 13
 
+/** Number of user options that describe shortwave radiation inputs
+(values 0, 1, 2), see #SW_WEATHER_INPUTS.desc_rsds and solar_radiation() */
+#define N_DESC_RSDS 3
+
+/** Description of shortwave radiation values that represent the
+clearness index (internal use only; not a user option),
+see solar_radiation() */
+#define DESC_RSDS_CLEARNESSINDEX 3
+
+/** Minimum mean daily extraterrestrial horizontal irradiation of a month
+[MJ m-2 d-1] for which a mean monthly clearness index is calculated from
+mean monthly shortwave radiation, see clearnessindex_monthly() */
+#define MIN_HOH_CLEARNESSINDEX 1.
+
 
 /** Count of options that fix daily weather inputs, see #FixWeatherType */
 #define NFIXWEATHER 3
@@ -284,7 +295,8 @@ typedef unsigned short OutPeriod;
 */
 #define SW_OUTNKEYS 35
 
-#define SW_OUTNMAXVARS 8 // maximum number of output variables per OutKey
+// maximum number of output variables per OutKey
+#define SW_OUTNMAXVARS MAX_NSPECIES
 
 /** Number of keys that will be read-in for input netCDFs */
 #define SW_NINKEYSNC 8
@@ -397,6 +409,16 @@ typedef cv_converter sw_converter_t; /* udunits unit converter */
 #else
 typedef int sw_converter_t;
 #endif
+
+/**
+ * @brief Exit status of SOILWAT2 if a stop request (signal) ended the run
+ * before the end of the requested simulation
+ *
+ * A complete run ends with `EXIT_SUCCESS` (0) and a run that stops because
+ * of an error with `EXIT_FAILURE` (1). In nc and mpi mode, the next run
+ * continues the simulation from the cache file.
+ */
+#define SW_EXIT_STOPPED 3
 
 /* =================================================== */
 /*                   Parallel Support                  */

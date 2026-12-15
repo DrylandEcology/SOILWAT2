@@ -5,16 +5,18 @@
 #include "include/filefuncs.h"          // for LogError, FileExists, sw_strtod
 #include "include/generic.h"            // for swFALSE, swTRUE, Bool, isnull
 #include "include/myMemory.h"           // for Str_Dup, Mem_Malloc, sw_memc...
+#include "include/SW_Control.h"         // for SW_CTL_stop_requested
 #include "include/SW_datastructs.h"     // for LOG_INFO, eSW_Estab, SW_NETC...
 #include "include/SW_Defines.h"         // for MAX_FILENAMESIZE, OutPeriod
 #include "include/SW_Files.h"           // for eNCInAtt, eNCOutVars
+#include "include/SW_Model.h"           // for SW_MDL_season_of_month
 #include "include/SW_netCDF_General.h"  // for SW_NC_write_vals, SW_NC_crea...
 #include "include/SW_Output.h"          // for ForEachOutKey, SW_ESTAB, pd2...
 #include "include/SW_Output_outarray.h" // for iOUTnc
 #include "include/SW_VegProd.h"         // for key2veg
 #include "include/Times.h"              // for isleapyear, Time_get_lastdoy_y
 #include <ctype.h>                      // for tolower
-#include <math.h>                       // for NAN, ceil, isnan
+#include <math.h>                       // for NAN, ceil, isnan, nearbyint
 #include <netcdf.h>                     // for NC_NOERR, nc_close, NC_DOUBLE
 #include <stdio.h>                      // for size_t, NULL, snprintf, sscanf
 #include <stdlib.h>                     // for free, strtod
@@ -62,12 +64,8 @@
 /** Relative position of coordinate values at right boundary of cells */
 #define COORDS_AT_RIGHTBOUND 1
 
-/*
-    Short fill value = -2^(16 - 1), signed
-    Integer fill value = -2^(32 - 1), signed
-*/
-#define SW_NC_SHORT_PACK_FILL ((short) -32768)
-#define SW_NC_INT_PACK_FILL ((int) -2147483648)
+/** Number of string members of `SW_NETCDF_OUT` (see `get_str_members()`) */
+#define NUM_NCOUT_STRS 20
 
 const unsigned int outTimes[] = {
     MAX_DAYS - 1, MAX_WEEKS, MAX_MONTHS, MAX_SEASONS, 1
@@ -129,10 +127,10 @@ static const char *const SWVarUnits[SW_OUTNKEYS][SW_OUTNMAXVARS] = {
     {"1", "1", "g m-2", "g m-2", "g m-2", "g m-2", "g m-2", "m m-2"},
 
     /* DERIVEDSUM */
-    {"cm", "degC day", "degC day"},
+    {"cm", "degC day", "degC day", "degC day", "degC day", "days"},
 
     /* DERIVEDAVG */
-    {"cm", "cm"},
+    {"cm", "cm", "cm", "cm", "cm"},
 
     /* ENERGYAVG */
     {"1"}
@@ -229,10 +227,17 @@ static const char *const possKeys[SW_OUTNKEYS][SW_OUTNMAXVARS] = {
      "BIOMASS__LAI"},
 
     {"DERIVEDSUM__cwd",
+     "DERIVEDSUM__ddd5C0SWE30bar000to100cm",
+     "DERIVEDSUM__wdd5C0SWE15bar000to100cm",
      "DERIVEDSUM__ddd5C30bar000to100cm",
-     "DERIVEDSUM__wdd5C15bar000to100cm"},
+     "DERIVEDSUM__wdd5C15bar000to100cm",
+     "DERIVEDSUM__wet15bar000to100cm"},
 
-    {"DERIVEDAVG__swa30bar000to100cm", "DERIVEDAVG__swa39bar000to100cm"},
+    {"DERIVEDAVG__swa30bar000to020cm",
+     "DERIVEDAVG__swa30bar020to060cm",
+     "DERIVEDAVG__swa30bar060toMAXcm",
+     "DERIVEDAVG__swa30bar000to100cm",
+     "DERIVEDAVG__swa39bar000to100cm"},
 
     {"ENERGYAVG__surfaceAlbedo"}
 };
@@ -240,6 +245,47 @@ static const char *const possKeys[SW_OUTNKEYS][SW_OUTNMAXVARS] = {
 /* =================================================== */
 /*             Local Function Definitions              */
 /* --------------------------------------------------- */
+
+/**
+@brief Collect the addresses of all string members of `SW_NETCDF_OUT`
+
+This is the single list of these members used to initialize,
+deconstruct, and copy them; a new string member must be added here
+(and #NUM_NCOUT_STRS increased).
+
+@param[in] SW_netCDFOut Constant netCDF output file information
+@param[out] strMembers Addresses of the #NUM_NCOUT_STRS string members
+*/
+static void get_str_members(
+    SW_NETCDF_OUT *SW_netCDFOut, char **strMembers[NUM_NCOUT_STRS]
+) {
+    int index = 0;
+
+    strMembers[index++] = &SW_netCDFOut->title;
+    strMembers[index++] = &SW_netCDFOut->author;
+    strMembers[index++] = &SW_netCDFOut->institution;
+    strMembers[index++] = &SW_netCDFOut->comment;
+    strMembers[index++] = &SW_netCDFOut->coordinate_system;
+
+    // geogsc does not use datum and units
+    strMembers[index++] = &SW_netCDFOut->crs_geogsc.long_name;
+    strMembers[index++] = &SW_netCDFOut->crs_geogsc.grid_mapping_name;
+    strMembers[index++] = &SW_netCDFOut->crs_geogsc.crs_wkt;
+    strMembers[index++] = &SW_netCDFOut->crs_geogsc.crs_name;
+
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.long_name;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.grid_mapping_name;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.crs_wkt;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.datum;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.units;
+    strMembers[index++] = &SW_netCDFOut->crs_projsc.crs_name;
+
+    strMembers[index++] = &SW_netCDFOut->geo_XAxisName;
+    strMembers[index++] = &SW_netCDFOut->geo_YAxisName;
+    strMembers[index++] = &SW_netCDFOut->proj_XAxisName;
+    strMembers[index++] = &SW_netCDFOut->proj_YAxisName;
+    strMembers[index] = &SW_netCDFOut->siteName;
+}
 
 /**
 @brief Convert a read-in key (<OUTKEY>__<SW2 Variable Name>) into
@@ -838,7 +884,7 @@ to know which files to write out to
 to know which output file to write to for a set time size
 @param[in] periodIndices Array of size SW_OUTNPERIODS holding the starting
 indices for each output period
-@param[in] nrow_OUT Number of output rows for each output period
+@param[in] nrow_OUT Number of output rows (time steps) to write
 @param[out] numFiles Number of output files to write to in order to write
 all outputs for this output call for every output period
 @param[out] newStartIndices A list of size SW_OUTNPERIODS specifying the
@@ -883,7 +929,12 @@ static Bool get_num_out_files(
     } else {
         *newStartIndices = pdOutTimeSizes[file] - (totFileSizes - nrow_OUT);
     }
-    *newStartIndices %= pdOutTimeSizes[file];
+
+    if (pdOutTimeSizes[file] > 0) {
+        *newStartIndices %= pdOutTimeSizes[file];
+    } else {
+        *newStartIndices = 0;
+    }
 
     return swFALSE;
 }
@@ -1043,7 +1094,8 @@ static void check_counts_against_vardim(
 
             if (possSizes[possSizeIdx] != ccheckSize &&
                 (possSizeIdx != timeIdx ||
-                 (expandSim && possSizes[possSizeIdx] > ccheckSize))) {
+                 (!expandSim ||
+                  (expandSim && possSizes[possSizeIdx] > ccheckSize)))) {
 
                 if (nc_inq_dimname(ncFileID, dimidsp[dimIndex], dimname) !=
                     NC_NOERR) {
@@ -1063,8 +1115,8 @@ static void check_counts_against_vardim(
                     LogInfo,
                     LOGERROR,
                     "%s / variable = %s: "
-                    "provided value (%d) does not match expected "
-                    "size of dimension '%s' (%d).",
+                    "provided value (%zu) does not match expected "
+                    "size of dimension '%s' (%zu).",
                     fileName,
                     varName,
                     possSizes[possSizeIdx],
@@ -1080,8 +1132,148 @@ static void check_counts_against_vardim(
 }
 
 /**
+@brief NetCDF type of an output variable
+
+@param[in] typeStr Type of output variable as specified in
+    `SW2_netCDF_output_variables.tsv` ("short", "integer", or "double")
+
+@return `NC_SHORT`, `NC_INT`, or `NC_DOUBLE`
+*/
+static nc_type get_outvar_nctype(const char *typeStr) {
+    if (Str_CompareI((char *) typeStr, (char *) "short") == 0) {
+        return NC_SHORT;
+    }
+
+    if (Str_CompareI((char *) typeStr, (char *) "integer") == 0) {
+        return NC_INT;
+    }
+
+    return NC_DOUBLE;
+}
+
+/**
+@brief Check that packing of an existing output variable matches the
+current settings
+
+Type, `_FillValue`, and (for packed types) `scale_factor` and `add_offset`
+of the existing variable must match what would be written for a new file;
+otherwise, values written by this run would be unpacked incorrectly by readers.
+Reports an error if they differ.
+
+@param[in] fileName Name of existing output file (used in messages)
+@param[in] varName Name of output variable (used in messages)
+@param[in] ncFileID Identifier of existing output file (opened for reading)
+@param[in] varID Identifier of the variable within the file
+@param[in] expType Expected netCDF type of the variable
+@param[in] expScale Expected value of `scale_factor` (packed types only)
+@param[in] expOffset Expected value of `add_offset` (packed types only)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_outvar_packing(
+    const char *fileName,
+    const char *varName,
+    int ncFileID,
+    int varID,
+    nc_type expType,
+    double expScale,
+    double expOffset,
+    LOG_INFO *LogInfo
+) {
+    const double relTol = 1e-12;
+
+    nc_type fileType = NC_NAT;
+    short fillShort = 0;
+    int fillInt = 0;
+    double fillDouble = 0.;
+    double scale = 0.;
+    double offset = 0.;
+    Bool isSame = swTRUE;
+
+    if (nc_inq_vartype(ncFileID, varID, &fileType) != NC_NOERR) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not read the type of variable '%s' in file '%s'.",
+            varName,
+            fileName
+        );
+        return; // Exit function prematurely due to error
+    }
+
+    if (fileType != expType) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Variable '%s' in existing file '%s' has a different type than "
+            "requested; packing must not change when a run is continued or "
+            "extended.",
+            varName,
+            fileName
+        );
+        return; // Exit function prematurely due to error
+    }
+
+    switch (expType) {
+    case NC_SHORT:
+        isSame = (nc_get_att_short(ncFileID, varID, "_FillValue", &fillShort) ==
+                      NC_NOERR &&
+                  fillShort == SW_NC_PACKED_FILL_SHORT) ?
+                     swTRUE :
+                     swFALSE;
+        break;
+
+    case NC_INT:
+        isSame = (nc_get_att_int(ncFileID, varID, "_FillValue", &fillInt) ==
+                      NC_NOERR &&
+                  fillInt == SW_NC_PACKED_FILL_INT) ?
+                     swTRUE :
+                     swFALSE;
+        break;
+
+    default:
+        isSame =
+            (nc_get_att_double(ncFileID, varID, "_FillValue", &fillDouble) ==
+                 NC_NOERR &&
+             EQ(fillDouble, NC_FILL_DOUBLE)) ?
+                swTRUE :
+                swFALSE;
+        break;
+    }
+
+    if (isSame && expType != NC_DOUBLE) {
+        isSame = (nc_get_att_double(ncFileID, varID, "scale_factor", &scale) ==
+                      NC_NOERR &&
+                  nc_get_att_double(ncFileID, varID, "add_offset", &offset) ==
+                      NC_NOERR &&
+                  fabs(scale - expScale) <= relTol * fabs(expScale) &&
+                  fabs(offset - expOffset) <=
+                      relTol * fmax(fabs(expOffset), fabs(expScale))) ?
+                     swTRUE :
+                     swFALSE;
+    }
+
+    if (!isSame) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Packing attributes ('_FillValue', 'scale_factor', 'add_offset') "
+            "of variable '%s' in existing file '%s' differ from the current "
+            "settings (SW2_netCDF_output_variables.tsv); they must not change "
+            "when a run is continued or extended.",
+            varName,
+            fileName
+        );
+    }
+}
+
+/**
 @brief Wrapper function to check within netCDF output files that all
 variable dimensions are as expected
+
+All files must be checked because the positions at which values are written
+depend on the time sizes of all earlier files (see
+SW_NCOUT_init_write_positions()). Files with an expected time size of 0 are
+skipped because they are not created.
 
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
 temporal/spatial information for a set of simulation runs
@@ -1127,57 +1319,67 @@ static void check_output_file_vars(
 
     size_t expectedTimeSize;
 
-    for (var = 0; var < OutDom->nvar_OUT[outKey]; var++) {
-        for (file = 0; file < lastFile; file++) {
-            rangeEnd = rangeStart + yearOffset;
-            rangeEnd = (rangeEnd > endyr && trimOutput) ? endyr + 1 : rangeEnd;
+    for (file = 0; file < lastFile; file++) {
+        rangeEnd = rangeStart + yearOffset;
+        rangeEnd = (rangeEnd > endyr && trimOutput) ? endyr + 1 : rangeEnd;
 
-            expectedTimeSize = SW_NCOUT_calc_timeSize(
-                SW_Domain,
-                rangeStart,
-                rangeEnd,
-                baseTime,
-                SW_Domain->OutDom.netCDFOutput.trimOutToSimTime,
-                outPd,
-                numDaysInMonth,
-                cumDaysInMonth
-            );
+        expectedTimeSize = SW_NCOUT_calc_timeSize(
+            SW_Domain,
+            rangeStart,
+            rangeEnd,
+            baseTime,
+            SW_Domain->OutDom.netCDFOutput.trimOutToSimTime,
+            outPd,
+            numDaysInMonth,
+            cumDaysInMonth
+        );
 
-            for (var = 0; var < OutDom->nvar_OUT[outKey]; var++) {
-                if (OutDom->netCDFOutput.reqOutputVars[outKey][var] &&
-                    OutDom->netCDFOutput.activeOutPeriod[outKey][var][outPd]) {
+        for (var = 0; var < OutDom->nvar_OUT[outKey] && expectedTimeSize > 0;
+             var++) {
+            if (OutDom->netCDFOutput.reqOutputVars[outKey][var] &&
+                OutDom->netCDFOutput.activeOutPeriod[outKey][var][outPd]) {
 
-                    varInfo = OutDom->netCDFOutput.outputVarInfo[outKey];
+                varInfo = OutDom->netCDFOutput.outputVarInfo[outKey];
 
-                    SW_NC_open_mode(
-                        SW_PathOutputs->ncOutFiles[outKey][outPd][file],
-                        NC_NOWRITE,
-                        &ncFileID,
-                        LogInfo
-                    );
-                    checkReturn(LogInfo->stopRun);
+                SW_NC_open_mode(
+                    SW_PathOutputs->ncOutFiles[outKey][outPd][file],
+                    NC_NOWRITE,
+                    &ncFileID,
+                    LogInfo
+                );
+                checkReturn(LogInfo->stopRun);
 
-                    check_counts_against_vardim(
-                        SW_PathOutputs->ncOutFiles[outKey][outPd][file],
-                        varInfo[var][VARNAME_INDEX],
-                        ncFileID,
-                        SW_PathOutputs->ncOutVarIDs[outKey][var][outPd],
-                        SW_Domain->OutDom.netCDFOutput.expandFromPrevRun,
-                        expectedTimeSize,
-                        SW_Domain->OutDom.npft_OUT[outKey][var],
-                        SW_Domain->OutDom.nsl_OUT[outKey][var],
-                        LogInfo
-                    );
+                check_counts_against_vardim(
+                    SW_PathOutputs->ncOutFiles[outKey][outPd][file],
+                    varInfo[var][VARNAME_INDEX],
+                    ncFileID,
+                    SW_PathOutputs->ncOutVarIDs[outKey][var][outPd],
+                    SW_Domain->OutDom.netCDFOutput.expandFromPrevRun,
+                    expectedTimeSize,
+                    SW_Domain->OutDom.npft_OUT[outKey][var],
+                    SW_Domain->OutDom.nsl_OUT[outKey][var],
+                    LogInfo
+                );
+                checkJumpToLabel(LogInfo->stopRun, closeFile);
 
-                    nc_close(ncFileID);
-                    ncFileID = -1;
+                check_outvar_packing(
+                    SW_PathOutputs->ncOutFiles[outKey][outPd][file],
+                    varInfo[var][VARNAME_INDEX],
+                    ncFileID,
+                    SW_PathOutputs->ncOutVarIDs[outKey][var][outPd],
+                    get_outvar_nctype(varInfo[var][OUTPUT_TYPE]),
+                    OutDom->netCDFOutput.scaleFactors[outKey][var],
+                    OutDom->netCDFOutput.addOffsets[outKey][var],
+                    LogInfo
+                );
+                checkJumpToLabel(LogInfo->stopRun, closeFile);
 
-                    checkJumpToLabel(LogInfo->stopRun, closeFile);
-                }
+                nc_close(ncFileID);
+                ncFileID = -1;
             }
-
-            rangeStart = rangeEnd;
         }
+
+        rangeStart = rangeEnd;
     }
 
 closeFile:
@@ -1231,6 +1433,69 @@ static void get_outvar_ids(
 closeFile:
     if (fileID > -1) {
         nc_close(fileID);
+    }
+}
+
+/**
+@brief Get the size of the time and space chunks of an existing output file
+
+All variables of an output file are created with the same time and space chunks;
+this uses the first requested variable. "time" is the first dimension of
+output variables and the space dimensions are the last ones.
+
+@param[in] fileID Identifier of the open output netCDF file
+@param[in] OutDom Struct of type SW_OUT_DOM that holds output
+    information that do not change throughout simulation runs
+@param[in] key Output key
+@param[in] pd Output period
+@param[in] nSpaceDims Number of space dimensions: 1 (sites) or 2 (grid)
+@param[out] fileChunks Size of the chunks (array of length 1 + NC_DIMS): time
+    and sites, or time, latitude/y, and longitude/x; 0 if not used, if the
+    file is not chunked, or if the variable is missing (missing variables are an
+    error, see check_output_file_vars())
+*/
+static void get_file_chunks(
+    int fileID,
+    const SW_OUT_DOM *OutDom,
+    int key,
+    OutPeriod pd,
+    int nSpaceDims,
+    size_t fileChunks[]
+) {
+    size_t chunkSizes[MAX_NUM_DIMS] = {0};
+    char **varInfo;
+    int varID = -1;
+    int nDims = 0;
+    int storage = NC_CONTIGUOUS;
+    int var;
+    int dim;
+
+    for (dim = 0; dim < 1 + NC_DIMS; dim++) {
+        fileChunks[dim] = 0;
+    }
+
+    for (var = 0; var < OutDom->nvar_OUT[key]; var++) {
+        if (OutDom->netCDFOutput.reqOutputVars[key][var] &&
+            OutDom->netCDFOutput.activeOutPeriod[key][var][pd]) {
+
+            varInfo = OutDom->netCDFOutput.outputVarInfo[key][var];
+
+            if (nc_inq_varid(fileID, varInfo[VARNAME_INDEX], &varID) ==
+                    NC_NOERR &&
+                nc_inq_varndims(fileID, varID, &nDims) == NC_NOERR &&
+                nDims > nSpaceDims && nDims <= MAX_NUM_DIMS &&
+                nc_inq_var_chunking(fileID, varID, &storage, chunkSizes) ==
+                    NC_NOERR &&
+                storage == NC_CHUNKED) {
+
+                fileChunks[0] = chunkSizes[0];
+                for (dim = 0; dim < nSpaceDims; dim++) {
+                    fileChunks[1 + dim] = chunkSizes[nDims - nSpaceDims + dim];
+                }
+            }
+
+            return;
+        }
     }
 }
 
@@ -1324,7 +1589,6 @@ static void create_output_file(
 
     int numAtts = 0;
     nc_type varType;
-    char *typeStr;
     const int nameAtt = 0;
     const int coordAttInd = 5;
     double scaleFactor;
@@ -1374,14 +1638,9 @@ static void create_output_file(
                 return; // Exit function prematurely due to error
             }
 
-            typeStr =
-                OutDom->netCDFOutput.outputVarInfo[key][index][OUTPUT_TYPE];
-            varType = NC_DOUBLE;
-            if (Str_CompareI(typeStr, (char *) "short") == 0) {
-                varType = NC_SHORT;
-            } else if (Str_CompareI(typeStr, (char *) "integer") == 0) {
-                varType = NC_INT;
-            }
+            varType = get_outvar_nctype(
+                OutDom->netCDFOutput.outputVarInfo[key][index][OUTPUT_TYPE]
+            );
 
             scaleFactor = OutDom->netCDFOutput.scaleFactors[key][index];
             addOffset = OutDom->netCDFOutput.addOffsets[key][index];
@@ -1541,7 +1800,10 @@ enabled) type (short or integer)
 
 Note: If a value (type double) is outside the valid representation of
 the destination type (short or integer) i.e., without wrap around, set
-the output value to be the fill value for the respective output type
+the output value to be the fill value for the respective output type.
+The fill value is the minimum of the destination type
+(#SW_NC_PACKED_FILL_SHORT, #SW_NC_PACKED_FILL_INT);
+thus, the range of valid packed values starts one above the fill value.
 
 @param[in] type Target type to convert to (short or integer)
 @param[in] nVals Number of values to convert
@@ -1560,10 +1822,11 @@ static void pack_output_values(
     short *shortVals,
     int *intVals
 ) {
-    const double minShort = (double) NC_MIN_SHORT;
-    const double maxShort = (double) NC_MAX_SHORT;
-    const double minInt = (double) NC_MIN_INT;
-    const double maxInt = (double) NC_MAX_INT;
+    // Range of valid packed values excludes the fill value
+    const double minValidShort = (double) SW_NC_PACKED_FILL_SHORT + 1.;
+    const double maxValidShort = (double) NC_MAX_SHORT;
+    const double minValidInt = (double) SW_NC_PACKED_FILL_INT + 1.;
+    const double maxValidInt = (double) NC_MAX_INT;
 
     size_t index;
     double valToPack;
@@ -1572,14 +1835,16 @@ static void pack_output_values(
 
     if (Str_CompareI(type, (char *) "short") == 0) {
         for (index = 0; index < nVals; index++) {
-            shortVals[index] = SW_NC_SHORT_PACK_FILL;
+            shortVals[index] = SW_NC_PACKED_FILL_SHORT;
 
             if (!EQ(doubleVals[index], NC_FILL_DOUBLE)) {
                 valToPack = (doubleVals[index] - add_offset) / scale_factor;
                 nearInt = nearbyint(valToPack);
 
+                // nearInt is integer-valued: compare exactly
                 valOutOfBnds =
-                    (Bool) (LT(nearInt, minShort) || GT(nearInt, maxShort));
+                    (Bool) (nearInt < minValidShort ||
+                            nearInt > maxValidShort || isnan(nearInt));
 
                 shortVals[index] =
                     (short) (!valOutOfBnds ? nearInt : shortVals[index]);
@@ -1587,14 +1852,15 @@ static void pack_output_values(
         }
     } else if (Str_CompareI(type, (char *) "integer") == 0) {
         for (index = 0; index < nVals; index++) {
-            intVals[index] = SW_NC_INT_PACK_FILL;
+            intVals[index] = SW_NC_PACKED_FILL_INT;
 
             if (!EQ(doubleVals[index], NC_FILL_DOUBLE)) {
                 valToPack = (doubleVals[index] - add_offset) / scale_factor;
                 nearInt = nearbyint(valToPack);
 
-                valOutOfBnds =
-                    (Bool) (LT(nearInt, minInt) || GT(nearInt, maxInt));
+                // nearInt is integer-valued: compare exactly
+                valOutOfBnds = (Bool) (nearInt < minValidInt ||
+                                       nearInt > maxValidInt || isnan(nearInt));
 
                 intVals[index] =
                     (int) (!valOutOfBnds ? nearInt : intVals[index]);
@@ -1736,6 +2002,11 @@ static void set_active_out_periods(
     "time_bnds" variables that exist within an output file with an
     unlimited(NC_UNLIMITED) time dimension
 
+The number of existing time steps is determined for each file: if a previous
+run was stopped while it extended output files, then only some of the files
+contain the additional time steps. The new time values are the same for all
+files of an output period and are calculated only once.
+
 @param[in] ncFileID NetCDF file ID we will expand the "time"/"time_bnds"
     values of
 @param[in] pd Current output period for output files being modified
@@ -1743,15 +2014,12 @@ static void set_active_out_periods(
 @param[in] posTimeInBnds Position of time coordinate values relative to bounds
 @param[in,out] startTime Start number of days when dealing with
     years between netCDF files (returns updated value)
-@param[in] numDaysToSim Total number of days to simulate based on
-    new end date compared to a previous run
 @param[in] timeSize Total time size for the output period being added to
-@param[out] newTimeVals Array of size "timeSize" holding the new time
-    values to add to the output file
-@param[out] newTimeBndsVals Array of size "timeSize * 2" holding the new time
-    bounds values to add to the output file
-@param[out] timeDimSize Pointer to the size of the time dimension for the
-specific output period being added to
+@param[in,out] newTimeVals Array of size "timeSize" holding the new time
+    values to add to the output file; allocated and calculated if NULL
+@param[in,out] newTimeBndsVals Array of size "timeSize * 2" holding the new
+    time bounds values to add to the output file; allocated and calculated if
+    `newTimeVals` is NULL
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void add_new_temp_to_unlimited(
@@ -1760,11 +2028,9 @@ static void add_new_temp_to_unlimited(
     unsigned int startYr,
     int posTimeInBnds,
     double startTime,
-    size_t numDaysToSim,
     size_t timeSize,
     double **newTimeVals,
     double **newTimeBndsVals,
-    size_t *timeDimSize,
     LOG_INFO *LogInfo
 ) {
     const char *nullName = NULL;
@@ -1772,7 +2038,7 @@ static void add_new_temp_to_unlimited(
     const Bool calcTimeBeforeSim = swFALSE;
     int timeID = -1;
     int timeBndsID = -1;
-    Bool precalculatedInfo = (Bool) !isnull(*newTimeVals);
+    size_t timeDimSize = 0;
 
     size_t start[] = {0, 0};
     size_t count[] = {0, 0};
@@ -1791,24 +2057,22 @@ static void add_new_temp_to_unlimited(
     checkReturn(LogInfo->stopRun);
 #endif
 
-    if (!precalculatedInfo) {
-        SW_NC_get_dimlen_from_dimname(ncFileID, "time", timeDimSize, LogInfo);
-        checkReturn(LogInfo->stopRun);
+    SW_NC_get_dimlen_from_dimname(ncFileID, "time", &timeDimSize, LogInfo);
+    checkReturn(LogInfo->stopRun);
 
-        if (pd == eSW_Day && *timeDimSize > timeSize) {
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "Restarting from cache file has less time steps to simulate "
-                "than previous run (before: %zu | now: %zu).",
-                *timeDimSize,
-                numDaysToSim
-            );
-            return;
-        }
+    if (timeDimSize > timeSize) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Restarting from cache file has fewer time steps to simulate "
+            "than previous run (before: %zu | now: %zu).",
+            timeDimSize,
+            timeSize
+        );
+        return;
     }
 
-    if (!precalculatedInfo) {
+    if (isnull(*newTimeVals)) {
         *newTimeVals = (double *) Mem_Malloc(
             sizeof(double) * timeSize, "add_new_temp_to_unlimited", LogInfo
         );
@@ -1833,13 +2097,13 @@ static void add_new_temp_to_unlimited(
         );
     }
 
-    start[0] = *timeDimSize;
-    count[0] = timeSize - *timeDimSize;
+    start[0] = timeDimSize;
+    count[0] = timeSize - timeDimSize;
     SW_NC_write_vals(
         &timeID,
         ncFileID,
         nullName,
-        &(*newTimeVals)[*timeDimSize],
+        &(*newTimeVals)[timeDimSize],
         start,
         count,
         LogInfo
@@ -1851,11 +2115,59 @@ static void add_new_temp_to_unlimited(
         &timeBndsID,
         ncFileID,
         nullName,
-        &(*newTimeBndsVals)[*timeDimSize * nBndsPerTime],
+        &(*newTimeBndsVals)[timeDimSize * nBndsPerTime],
         start,
         count,
         LogInfo
     );
+}
+
+/**
+@brief Check that the time axis of an existing output file starts at the
+expected time
+
+Values are written by position; thus, a time axis that starts at another time
+(e.g., a different base calendar year) would assign wrong dates to them.
+Reports an error if the start times differ.
+
+@param[in] fileName Name of existing output file (used in messages)
+@param[in] ncFileID Identifier of existing output file
+@param[in] expStartTime Expected start of the first time step
+    [days since January 1 of the base calendar year]
+@param[in] baseCalendarYear First year of the entire simulation
+    (used in messages)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_output_file_startTime(
+    const char *fileName,
+    int ncFileID,
+    double expStartTime,
+    int baseCalendarYear,
+    LOG_INFO *LogInfo
+) {
+    const size_t firstBound[] = {0, 0};
+    int varID = -1;
+    double fileStartTime = 0.;
+
+    SW_NC_get_single_val(
+        ncFileID, &varID, "time_bnds", firstBound, &fileStartTime, LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
+
+    if (!EQ(fileStartTime, expStartTime)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Time axis starts at %.1f instead of %.1f days since %d-01-01 "
+            "in existing output file '%s'.",
+            fileStartTime,
+            expStartTime,
+            baseCalendarYear,
+            fileName
+        );
+    }
 }
 
 /* =================================================== */
@@ -1954,6 +2266,392 @@ TimeInt SW_NCOUT_calc_weeks(TimeInt rangeStart, TimeInt rangeEnd) {
 }
 
 /**
+@brief Index of the first output time step at or after the current day
+
+Time steps are counted from the start of the time axis of the first output
+file: 1 January of the first simulation year for days, weeks, months, and
+years; the March-May season of the first year for seasons.
+The first time step is the one of the period that contains the later of the
+current day and the first output day; if that period started before the
+first output day (incomplete period), the next period is the first one
+(see SW_MDL_is_output_period()).
+
+@param[in] pd Output period
+@param[in] startYr First year of the simulation
+@param[in] firstOutDoy First output day of the first year (StartDoy)
+@param[in] year Calendar year of the current day
+@param[in] doy Current day of the year (base1)
+
+@return Index of the first time step to be written (base0)
+*/
+static TimeInt calc_first_out_timestep(
+    OutPeriod pd,
+    TimeInt startYr,
+    TimeInt firstOutDoy,
+    TimeInt year,
+    TimeInt doy
+) {
+    const TimeInt nMonthsPerSeason = 3;
+
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    TimeInt month;
+    TimeInt season;
+    TimeInt yearIdx;
+    TimeInt periodStart;
+    int index = 0;
+    Bool incomplete;
+
+    // Later of current day and first output day
+    if (year == startYr && doy < firstOutDoy) {
+        doy = firstOutDoy;
+    }
+    yearIdx = year - startYr;
+
+    Time_init_model(days_in_month);
+    Time_new_year(year, days_in_month, cum_monthdays);
+    month = doy2month(doy, cum_monthdays);
+
+    switch (pd) {
+    case eSW_Day:
+        index = (int) (doy - 1);
+        if (yearIdx > 0) {
+            index += (int) Time_years_to_days(
+                startYr, year - 1, 1, Time_get_lastdoy_y(year - 1)
+            );
+        }
+        incomplete = swFALSE;
+        break;
+
+    case eSW_Week:
+        index = (int) (SW_NCOUT_calc_weeks(startYr, year) + doy2week(doy));
+        periodStart = (doy2week(doy) * WKDAYS) + 1;
+        incomplete = (Bool) (yearIdx == 0 && periodStart < firstOutDoy);
+        break;
+
+    case eSW_Month:
+        index = (int) ((MAX_MONTHS * yearIdx) + month);
+        periodStart = (month == Jan) ? 1 : cum_monthdays[month - 1] + 1;
+        incomplete = (Bool) (yearIdx == 0 && periodStart < firstOutDoy);
+        break;
+
+    case eSW_Season:
+        // December-February is indexed by the year of its December;
+        // index 0 is March-May of the first year
+        season = SW_MDL_season_of_month(month);
+        index = (int) ((MAX_SEASONS * yearIdx) + season);
+        if (month <= Feb) {
+            index -= MAX_SEASONS; // season started in the previous year
+            incomplete = (Bool) (yearIdx <= 1);
+            if (yearIdx == 1) {
+                // December of the first year: incomplete if before first day
+                incomplete =
+                    (Bool) (Time_get_lastdoy_y(startYr) - 30 < firstOutDoy);
+            }
+        } else {
+            // first month of the season: Mar, Jun, Sep, or Dec
+            periodStart =
+                cum_monthdays[month - ((month - Mar) % nMonthsPerSeason) - 1] +
+                1;
+            incomplete = (Bool) (yearIdx == 0 && periodStart < firstOutDoy);
+        }
+        break;
+
+    default: // eSW_Year
+        index = (int) yearIdx;
+        incomplete = (Bool) (yearIdx == 0 && firstOutDoy > 1);
+        break;
+    }
+
+    return (TimeInt) (index + (incomplete ? 1 : 0));
+}
+
+/**
+@brief Check that a nc-output file that does not exist is not expected to
+contain output of a previous run
+
+Reports an error if a simulation continues from a cache file and the previous
+run already wrote at least one time step that belongs to the missing file.
+Otherwise, a new file with fill values for these time steps would be created.
+This occurs if the end year is changed before a simulation is complete (names
+of output files that contain the last simulated year may change) or if an output
+file was removed.
+
+Files without such a time step are missing for valid reasons, e.g., a file
+of years that are added by an extension of the simulation.
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[in] fileName Name of the missing output file (used in messages)
+@param[in] pd Output period
+@param[in] rangeStart Start year of the output file
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void check_missing_output_file(
+    const SW_DOMAIN *SW_Domain,
+    const char *fileName,
+    OutPeriod pd,
+    TimeInt rangeStart,
+    LOG_INFO *LogInfo
+) {
+    // Day of the year that belongs to the first time step of a file:
+    // time axes start with January 1 or (seasons) with March-May
+    const TimeInt firstFileDoy = (pd == eSW_Season) ? 75 : 1;
+
+    TimeInt year;
+    TimeInt doy;
+    TimeInt firstFileStep;
+    TimeInt nextStep;
+
+    // Next simulation day
+    Time_sim_day_to_date(
+        SW_Domain->startyr,
+        SW_Domain->firstSimDoy,
+        SW_Domain->startSimDay,
+        &year,
+        &doy
+    );
+
+    // First time step with output in the missing file and
+    // first time step that was not yet written by a previous run
+    firstFileStep = calc_first_out_timestep(
+        pd, SW_Domain->startyr, SW_Domain->startstart, rangeStart, firstFileDoy
+    );
+    nextStep = calc_first_out_timestep(
+        pd, SW_Domain->startyr, SW_Domain->startstart, year, doy
+    );
+
+    if (firstFileStep < nextStep) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cannot continue the simulation in year %u: output of a previous "
+            "run is expected in a missing file (was EndYear changed before "
+            "the simulation was complete or the file removed?): '%s'.",
+            year,
+            fileName
+        );
+    }
+}
+
+/**
+@brief Warn if an existing output file has chunks that may slow down the output
+of this run
+
+Chunks are set when a file is created and depend on the available memory, the
+domain, and the number of processes of the run that created the file. Output
+values are not affected, but a run that writes only a part of a chunk at once is
+slower:
+
+    - time: the output buffer is shorter than the chunks of the file
+      (a longer buffer is fine, see SW_NCOUT_set_block_size());
+    - space: chunks differ from the subdomains of the processes.
+
+Each of the two warnings is issued once, i.e., only if the corresponding
+mismatch was not found before.
+
+@param[in] fileName Name of the output file (used in messages)
+@param[in] fileChunks Size of the chunks of the file (array of length
+    1 + NC_DIMS), see get_file_chunks(); 0 if unknown or unused
+@param[in] runSizes Corresponding sizes of this run: number of time steps of
+    the output buffer and chunk sizes in space; 0 if unused
+@param[in] checkSpace Specifies if chunks are compared in space; not useful
+    for a single process because it always writes the entire domain
+@param[in] report Specifies if this process issues the warnings
+@param[in,out] timeMismatch Was a mismatch in time found?
+@param[in,out] spaceMismatch Was a mismatch in space found?
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_NCOUT_check_chunks(
+    const char *fileName,
+    const size_t fileChunks[],
+    const size_t runSizes[],
+    Bool checkSpace,
+    Bool report,
+    Bool *timeMismatch,
+    Bool *spaceMismatch,
+    LOG_INFO *LogInfo
+) {
+    if (!*timeMismatch && fileChunks[0] > runSizes[0]) {
+        *timeMismatch = swTRUE;
+
+        if (report) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Output may be slow: this run writes at most %zu time steps at "
+                "once but chunks of '%s' have %zu. Use the same AvailableMem "
+                "and number of processes as the run that created the output "
+                "files or start with new output files.",
+                runSizes[0],
+                BaseName(fileName),
+                fileChunks[0]
+            );
+        }
+    }
+
+    if (checkSpace && !*spaceMismatch && fileChunks[1] > 0 &&
+        (fileChunks[1] != runSizes[1] || fileChunks[2] != runSizes[2])) {
+        *spaceMismatch = swTRUE;
+
+        if (report) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Output may be slow: processes divide the domain differently "
+                "than the chunks of '%s'. Use the same mode and number of "
+                "processes as the run that created the output files or start "
+                "with new output files.",
+                BaseName(fileName)
+            );
+        }
+    }
+}
+
+/**
+@brief Set the number of time steps of the next output block
+
+Output is collected in a buffer and written in blocks of time steps. A write
+that covers only a part of a chunk of an output file is slow because the
+chunk is read, decompressed, changed, compressed, and written again. Therefore,
+a block ends at
+
+    - the end of the output file, if the buffer can hold all remaining time
+      steps of the file; otherwise,
+    - the last chunk boundary that the buffer can reach; otherwise,
+    - the end of the buffer (the buffer is shorter than a chunk, or the length
+      of the chunks is unknown).
+
+Consequently, only the first block after a restart may start within a chunk
+(unless the buffer is shorter than a chunk) and a block does not continue in
+the next file.
+
+Uses the position of the next write, i.e., `runOutFileIndex` and
+`outTempStart`.
+
+@param[in,out] netCDFOutput Constant netCDF output file information;
+    returns with updated `nBlockRows`
+@param[in] key Output key
+@param[in] pd Output period
+@param[in] nrow_OUT Number of time steps that the output buffer can hold
+@param[in] numFiles Number of output files
+@param[in] timeSizes Number of time steps of each output file
+@param[in] timeChunks Length of the time chunks of each output file;
+    0 if unknown
+*/
+void SW_NCOUT_set_block_size(
+    SW_NETCDF_OUT *netCDFOutput,
+    int key,
+    OutPeriod pd,
+    size_t nrow_OUT,
+    unsigned int numFiles,
+    const size_t timeSizes[],
+    const size_t timeChunks[]
+) {
+    const IntU file = netCDFOutput->runOutFileIndex[key][pd];
+    const size_t start = netCDFOutput->outTempStart[key][pd];
+
+    size_t nRows = nrow_OUT;
+    size_t chunk;
+    size_t lastBoundary;
+
+    // Nothing is left to write if past the last file or at the end of a file
+    if (file < numFiles && start < timeSizes[file]) {
+        chunk = timeChunks[file];
+
+        if (timeSizes[file] - start <= nrow_OUT) {
+            nRows = timeSizes[file] - start;
+
+        } else if (chunk > 0) {
+            lastBoundary = ((start + nrow_OUT) / chunk) * chunk;
+            if (lastBoundary > start) {
+                nRows = lastBoundary - start;
+            }
+        }
+    }
+
+    netCDFOutput->nBlockRows[key][pd] = nRows;
+}
+
+/**
+@brief Set the time step and file of the first write of each output key
+and period, for a fresh or a continued (resumed) simulation
+
+Uses the current simulation day (\ref SW_MODEL_SIM.year, \ref
+SW_MODEL_SIM.doy). Only complete periods are output; on a resume within a
+period, the accumulators of that period are restored from the cache, i.e.,
+the current period is written if it started on or after the first output day.
+
+Also sets the length of the first output block, see SW_NCOUT_set_block_size().
+
+@param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+*/
+void SW_NCOUT_init_write_positions(SW_DOMAIN *SW_Domain) {
+    const TimeInt nOutFiles =
+        SW_Domain->SW_ConstInfo.SW_PathOutputs.numOutFiles;
+    SW_NETCDF_OUT *netCDFOutput = &SW_Domain->OutDom.netCDFOutput;
+    size_t *const *outTimeSizes =
+        SW_Domain->SW_ConstInfo.SW_PathOutputs.outTimeSizes;
+
+    int key;
+    OutPeriod pd;
+    TimeInt file;
+    size_t timeSize;
+    size_t currTSize;
+    size_t targetTimeSize;
+
+    ForEachOutKey(key) {
+        ForEachOutPeriod(pd) {
+            netCDFOutput->runOutFileIndex[key][pd] = 0;
+            netCDFOutput->outTempStart[key][pd] = 0;
+
+            if (!SW_Domain->OutDom.use[key] ||
+                !netCDFOutput->outPdHasActVar[key][pd]) {
+                continue;
+            }
+
+            targetTimeSize = calc_first_out_timestep(
+                pd,
+                SW_Domain->startyr,
+                SW_Domain->startstart,
+                SW_Domain->SW_ConstInfo.ModelSim.year,
+                SW_Domain->SW_ConstInfo.ModelSim.doy
+            );
+
+            // File that contains the time step and position within that file
+            file = 0;
+            timeSize = currTSize = outTimeSizes[pd][file];
+            while (file < nOutFiles - 1 && timeSize <= targetTimeSize) {
+                file++;
+                currTSize = outTimeSizes[pd][file];
+                timeSize += currTSize;
+            }
+
+            if (timeSize <= targetTimeSize) {
+                // No time step left to write (e.g., no complete year):
+                // index past the last file, see get_num_out_files()
+                netCDFOutput->runOutFileIndex[key][pd] = nOutFiles;
+            } else {
+                netCDFOutput->runOutFileIndex[key][pd] = file;
+                netCDFOutput->outTempStart[key][pd] =
+                    currTSize - (timeSize - targetTimeSize);
+            }
+
+            SW_NCOUT_set_block_size(
+                netCDFOutput,
+                key,
+                pd,
+                SW_Domain->OutDom.nrow_OUT[key][pd],
+                nOutFiles,
+                outTimeSizes[pd],
+                SW_Domain->SW_ConstInfo.SW_PathOutputs.outTimeChunks[key][pd]
+            );
+        }
+    }
+}
+
+/**
 @brief Calculate the number of days within a given time size
 
 Time steps of the seasonal period start with spring, i.e., on March 1;
@@ -1974,6 +2672,7 @@ the simulation start year
     if we are calculating the number of days from the base calendar year
 @param[out] dimVarVals Values of the "time" dimension; can be NULL
     if we are calculating the number of days from the base calendar year
+    (requires `bndsVals`)
 @param[in,out] startTime Start number of days when dealing with
     years between netCDF files
 */
@@ -2062,7 +2761,7 @@ void SW_NCOUT_calc_numTimeDays(
             bndsVals[index * 2 + 1] = *startTime + numDays;
         }
 
-        if (!isnull(dimVarVals)) {
+        if (!isnull(bndsVals) && !isnull(dimVarVals)) {
             switch (posTimeInBnds) {
 
             case COORDS_AT_LEFTBOUND:
@@ -2088,6 +2787,47 @@ void SW_NCOUT_calc_numTimeDays(
 }
 
 /**
+@brief Calculate the start of the time axis of an output file
+
+The start depends only on the first year of the file and not on other output
+files (which may have been created by a previous run).
+
+@param[in] pd Current output netCDF period
+@param[in] baseCalendarYear First year of the entire simulation;
+    must not be larger than `rangeStart`
+@param[in] rangeStart Start year of the output file
+
+@return Number of days between January 1 of the base calendar year and the
+    start of the first time step of the output file, i.e., January 1
+    (seasonal period: March 1) of `rangeStart` [days]
+*/
+double SW_NCOUT_calc_file_startTime(
+    OutPeriod pd, TimeInt baseCalendarYear, TimeInt rangeStart
+) {
+    const Bool calcTimeBeforeSim = swTRUE;
+    double startTime = 0.;
+    TimeInt year;
+
+    for (year = baseCalendarYear; year < rangeStart; year++) {
+        startTime += (double) Time_get_lastdoy_y(year);
+    }
+
+    // Add January and February of the first year if seasonal period
+    SW_NCOUT_calc_numTimeDays(
+        0, // no time steps: whole years were added above
+        pd,
+        rangeStart,
+        0, // unused
+        calcTimeBeforeSim,
+        NULL, // unused
+        NULL, // unused
+        &startTime
+    );
+
+    return startTime;
+}
+
+/**
 @brief Calculate time size in days
 
 The count includes only days of complete output periods
@@ -2100,8 +2840,13 @@ For example, a simulation with 300 as the last day of year produces a
 monthly output that does not contain November (incomplete) and December
 in the last year.
 
-This function ignores a delayed simulation start
-(after January 1 of the first year) unless only one year is simulated.
+A winter season (December to February) belongs to the year of its December;
+if the simulation ends before the end of February, then the incomplete winter
+is removed from the file that contains the year before the last year.
+
+Time axes start on January 1 of the first year (seasons: March 1) also with
+a delayed simulation start; time steps before the first output day hold fill
+values (see SW_NCOUT_init_write_positions()).
 
 No output file is created for a time size of 0.
 
@@ -2111,8 +2856,8 @@ No output file is created for a time size of 0.
 @param[in] rangeEnd End year for the current output file
 @param[in] baseTime Base number of output periods in a year
     (e.g., 60 months in 5 years, or 731 days in 1980-1981)
-@param[in] trimTime Flag specifying if we are expanding to a whole
-    stride length rather than trimming it to only be what the program needs
+@param[in] trimTime Trim the time size to the simulated period
+    (swTRUE) or use the full stride length (swFALSE)
 @param[in] pd Current output netCDF period
 @param[in] numDaysInMonth Number of days in each month of the last
 year of the simulation
@@ -2132,65 +2877,60 @@ unsigned int SW_NCOUT_calc_timeSize(
     TimeInt cumDaysInMonth[]
 ) {
     const TimeInt endYr = SW_Domain->endyr;
-    const TimeInt lastMonSeason[] = {May, Aug, Nov, Feb};
+    // Last month of spring, summer, and autumn
+    const TimeInt lastMonSeason[] = {May, Aug, Nov};
     const TimeInt nLastMonSeasons = 3;
     unsigned int numPdInDays = 0;
 
     unsigned int timeSize = baseTime * (rangeEnd - rangeStart);
-    unsigned int year;
+    TimeInt lastYr;
     TimeInt nWeeks;
+    Bool singleYr;
     Bool fullTStep;
     Bool fullLastWeek;
     TimeInt lastDoy;
     TimeInt nUnusedSeasons = 0;
-    TimeInt month;
-    TimeInt monSeason = 0;
-    TimeInt endMon;
+    TimeInt monSeason;
 
     if (pd == eSW_Day) {
-        if (SW_Domain->startyr == SW_Domain->endyr &&
-            rangeStart == SW_Domain->startyr) {
+        singleYr = (Bool) (SW_Domain->startyr == endYr && rangeStart == endYr);
 
-            timeSize = SW_Domain->endend - SW_Domain->startstart + 1;
-        } else {
-            timeSize = 0;
-            for (year = rangeStart; year < rangeEnd; year++) {
-                if (year < endYr || !trimTime) {
-                    timeSize += Time_get_lastdoy_y(year);
-                } else if (year == endYr) {
-                    timeSize += SW_Domain->endend;
-                }
-            }
-        }
-    } else if (rangeEnd - 1 == endYr && trimTime) {
+        // The last year is trimmed to the simulated days if requested
+        lastYr = (trimTime && (singleYr || rangeEnd - 1 > endYr)) ?
+                     endYr :
+                     rangeEnd - 1;
+        lastDoy = (lastYr == endYr && trimTime) ? SW_Domain->endend :
+                                                  Time_get_lastdoy_y(lastYr);
+
+        // The time axis starts on 1 January (also with a delayed start)
+        timeSize = Time_years_to_days(rangeStart, lastYr, 1, lastDoy);
+    } else if (trimTime && (rangeEnd - 1 == endYr ||
+                            (pd == eSW_Season && rangeEnd == endYr))) {
+        // The file contains the last year,
+        // or (seasons) the year before the last year
         if (pd == eSW_Season) {
-            nUnusedSeasons++;
-
             Time_init_model(numDaysInMonth);
             Time_new_year(endYr, numDaysInMonth, cumDaysInMonth);
 
-            month = doy2month(SW_Domain->endend, cumDaysInMonth);
-
-            if (month <= Feb) {
-                // Last year's Spring through Winter is not simulated
-                // plus the winter going into the last year is not
-                // completed
-                nUnusedSeasons += (SW_Domain->endend < cumDaysInMonth[Feb]) ?
-                                      (TimeInt) MAX_SEASONS :
-                                      nLastMonSeasons;
-            } else {
-                monSeason = nLastMonSeasons - 1;
-                while (monSeason > 0 && month < lastMonSeason[monSeason]) {
-                    monSeason--;
-                    nUnusedSeasons++;
+            if (rangeEnd - 1 == endYr) {
+                // Seasons of the last year: winter (December to February of
+                // the next year) is never complete; spring, summer, and
+                // autumn are complete if the last day reaches the end of
+                // May, August, and November, respectively
+                nUnusedSeasons = MAX_SEASONS;
+                for (monSeason = 0; monSeason < nLastMonSeasons; monSeason++) {
+                    if (SW_Domain->endend >=
+                        cumDaysInMonth[lastMonSeason[monSeason]]) {
+                        nUnusedSeasons--;
+                    }
                 }
+            }
 
-                endMon = lastMonSeason[monSeason];
-                if ((month == endMon || monSeason == 0) &&
-                    SW_Domain->endend < cumDaysInMonth[endMon]) {
-
-                    nUnusedSeasons++;
-                }
+            if (rangeStart < endYr && SW_Domain->endend < cumDaysInMonth[Feb]) {
+                // The winter that ends in the last year is incomplete;
+                // it belongs to the year of its December, i.e., to the file
+                // that contains the year before the last year
+                nUnusedSeasons++;
             }
 
             numPdInDays = nUnusedSeasons;
@@ -2228,18 +2968,17 @@ unsigned int SW_NCOUT_calc_timeSize(
                 numPdInDays -= nWeeks;
                 break;
             case eSW_Month:
-                numPdInDays = MAX_MONTHS;
                 Time_init_model(numDaysInMonth);
                 Time_new_year(endYr, numDaysInMonth, cumDaysInMonth);
-                while (numPdInDays - 1 > 0 &&
-                       cumDaysInMonth[numPdInDays - 1] > SW_Domain->endend) {
 
-                    numPdInDays--;
+                // Count complete months of the last year
+                numPdInDays = 0;
+                while (numPdInDays < MAX_MONTHS &&
+                       cumDaysInMonth[numPdInDays] <= SW_Domain->endend) {
+
+                    numPdInDays++;
                 }
 
-                fullTStep = (Bool) (SW_Domain->endend ==
-                                    cumDaysInMonth[numPdInDays - 1]);
-                numPdInDays -= (numPdInDays - 1 == 0 && !fullTStep) ? 1 : 0;
                 numPdInDays = MAX_MONTHS - numPdInDays;
                 break;
 
@@ -2307,12 +3046,13 @@ void SW_NCOUT_reset_failed_sites(
 
             for (time = 0; time < OutDom->nrow_OUT[key][pd]; time++) {
                 for (var = 0; var < OutDom->nvar_OUT[key]; var++) {
-                    if (!OutDom->netCDFOutput.reqOutputVars[key][var]) {
+                    if (!OutDom->netCDFOutput.reqOutputVars[key][var] ||
+                        !OutDom->netCDFOutput.activeOutPeriod[key][var][pd]) {
                         continue;
                     }
 
-                    hasSl = (Bool) (OutDom->nsl_OUT[key][var] == 0);
-                    hasPFT = (Bool) (OutDom->npft_OUT[key][var] == 0);
+                    hasSl = (Bool) (OutDom->nsl_OUT[key][var] > 0);
+                    hasPFT = (Bool) (OutDom->npft_OUT[key][var] > 0);
 
                     nSl = hasSl ? OutDom->nsl_OUT[key][var] : 1;
                     npft = hasPFT ? OutDom->npft_OUT[key][var] : 1;
@@ -2663,7 +3403,7 @@ void SW_NCOUT_read_out_vars(
         goto closeFile; // Exit prematurely due to error
     }
 
-    while (GetALine(f, inbuf, MAX_FILENAMESIZE)) {
+    while (GetALine(f, inbuf, MAX_FILENAMESIZE, LogInfo)) {
         // Ignore additional columns
         scanRes = sscanf(
             inbuf,
@@ -2989,6 +3729,9 @@ void SW_NCOUT_read_out_vars(
 
         lineno++;
     }
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
 
     store_scale_add_attributes(OutDom, LogInfo);
 
@@ -3011,32 +3754,9 @@ closeFile: { CloseFile(&f, LogInfo); }
 void SW_NCOUT_init_ptrs(SW_NETCDF_OUT *SW_netCDFOut) {
 
     int index;
-    const int numAllocVars = 20;
-    char **allocArr[] = {
-        &SW_netCDFOut->title,
-        &SW_netCDFOut->author,
-        &SW_netCDFOut->institution,
-        &SW_netCDFOut->comment,
-        &SW_netCDFOut->coordinate_system,
+    char **allocArr[NUM_NCOUT_STRS];
 
-        &SW_netCDFOut->crs_geogsc.long_name,
-        &SW_netCDFOut->crs_geogsc.grid_mapping_name,
-        &SW_netCDFOut->crs_geogsc
-             .crs_wkt, // geogsc does not use datum and units
-
-        &SW_netCDFOut->crs_projsc.long_name,
-        &SW_netCDFOut->crs_projsc.grid_mapping_name,
-        &SW_netCDFOut->crs_projsc.crs_wkt,
-        &SW_netCDFOut->crs_projsc.datum,
-        &SW_netCDFOut->crs_projsc.units,
-        &SW_netCDFOut->geo_XAxisName,
-        &SW_netCDFOut->geo_YAxisName,
-        &SW_netCDFOut->proj_XAxisName,
-        &SW_netCDFOut->proj_YAxisName,
-        &SW_netCDFOut->siteName,
-        &SW_netCDFOut->crs_geogsc.crs_name,
-        &SW_netCDFOut->crs_projsc.crs_name
-    };
+    get_str_members(SW_netCDFOut, allocArr);
 
     SW_netCDFOut->crs_projsc.standard_parallel[0] = NAN;
     SW_netCDFOut->crs_projsc.standard_parallel[1] = NAN;
@@ -3050,7 +3770,7 @@ void SW_NCOUT_init_ptrs(SW_NETCDF_OUT *SW_netCDFOut) {
     SW_netCDFOut->posTimeInBnds = 0;     /* default: centered */
     SW_netCDFOut->posVerticalInBnds = 1; /* default: bottom bound */
 
-    for (index = 0; index < numAllocVars; index++) {
+    for (index = 0; index < NUM_NCOUT_STRS; index++) {
         *allocArr[index] = NULL;
     }
 
@@ -3078,8 +3798,6 @@ void SW_NCOUT_init_ptrs(SW_NETCDF_OUT *SW_netCDFOut) {
         0,
         sizeof(size_t) * SW_OUTNKEYS * SW_OUTNPERIODS
     );
-
-    (void) allocArr; // Silence compiler
 }
 
 /**
@@ -3402,9 +4120,7 @@ void SW_NCOUT_create_output_files(
     SW_PATH_OUTPUTS *SW_PathOutputs,
     LOG_INFO *LogInfo
 ) {
-    const Bool noTimeTrim = swFALSE;
     const Bool timeTrim = swTRUE;
-    const Bool calcTimeBeforeSim = swTRUE;
 
     TimeInt numDaysInMonth[MAX_MONTHS] = {0};
     TimeInt cumDaysInMonth[MAX_MONTHS] = {0};
@@ -3436,17 +4152,30 @@ void SW_NCOUT_create_output_files(
     char yearBuff[10]; // 10 - hold up to YYYY-YYYY
     unsigned int timeSize = 0;
     unsigned int baseTime = 0;
-    double startTime[SW_OUTNPERIODS];
-    double baseStartTime[SW_OUTNPERIODS] = {0};
+    double startTime;
     unsigned int *numOutFiles = &SW_PathOutputs->numOutFiles;
     const Bool openInPar = swTRUE;
     const int openMode = NC_WRITE;
     int fileID = -1;
+    char *tmpOutName = NULL;
     Bool fileExists = swFALSE;
+    Bool anyFileExists;
+
+    // Chunks of existing files
+#if defined(SWMPI)
+    const Bool checkSpaceChunks = swTRUE;
+#else
+    const Bool checkSpaceChunks = swFALSE;
+#endif
+    size_t fileChunks[1 + NC_DIMS] = {0};
+    size_t runSizes[1 + NC_DIMS] = {0};
+    Bool timeMismatch = swFALSE;
+    Bool spaceMismatch = swFALSE;
+    TimeInt nextYear;
+    TimeInt nextDoy;
 
     double *newTimeVals[SW_OUTNPERIODS] = {NULL};
     double *newTimeBndsVals[SW_OUTNPERIODS] = {NULL};
-    size_t timeDimSize[SW_OUTNPERIODS] = {0};
     size_t expTimeSize[SW_OUTNPERIODS] = {0};
 
     char periodSuffix[10];
@@ -3457,52 +4186,20 @@ void SW_NCOUT_create_output_files(
 
     yearFormat = (strideOutYears == 1) ? (char *) "%d" : (char *) "%d-%d";
 
+    runSizes[1] = SW_Domain->spaceChunk[0];
+    runSizes[2] = isSimDomDiscrete ? 0 : SW_Domain->spaceChunk[1];
+
+    // Next simulation day
+    Time_sim_day_to_date(
+        SW_Domain->startyr,
+        SW_Domain->firstSimDoy,
+        SW_Domain->startSimDay,
+        &nextYear,
+        &nextDoy
+    );
+
     Time_init_model(numDaysInMonth);
     Time_new_year(SW_Domain->endyr, numDaysInMonth, cumDaysInMonth);
-
-    // Calculate base offset (in days) from the base calendar year to
-    // the start year to set the start time values from base calendar year
-    // instead of start year (0)
-    if ((IntU) baseCalendarYear < startYr) {
-        ForEachOutPeriod(pd) {
-            timeSize = SW_NCOUT_calc_timeSize(
-                SW_Domain,
-                (IntU) baseCalendarYear,
-                (IntU) startYr,
-                outTimes[pd],
-                noTimeTrim,
-                pd,
-                numDaysInMonth,
-                cumDaysInMonth
-            );
-
-            SW_NCOUT_calc_numTimeDays(
-                timeSize,
-                pd,
-                (IntU) baseCalendarYear,
-                0, // unused
-                calcTimeBeforeSim,
-                NULL, // unused
-                NULL, // unused
-                &baseStartTime[pd]
-            );
-        }
-    } else {
-        /* Base calendar year is the start year:
-           only the seasonal period does not start on Jan-01;
-           the seasonal period starts in spring (skipping January and February
-           of the start year) */
-        SW_NCOUT_calc_numTimeDays(
-            0, // no complete time step before the start year
-            eSW_Season,
-            startYr,
-            0, // unused
-            calcTimeBeforeSim,
-            NULL, // unused
-            NULL, // unused
-            &baseStartTime[eSW_Season]
-        );
-    }
 
     ForEachOutKey(key) {
         if (nvar_OUT[key] > 0 && SW_Domain->OutDom.use[key]) {
@@ -3518,9 +4215,9 @@ void SW_NCOUT_create_output_files(
                     continue;
                 }
 
-                startTime[pd] = baseStartTime[pd];
                 baseTime = outTimes[pd];
                 rangeStart = startYr;
+                anyFileExists = swFALSE;
 
                 (void
                 ) sw_memccpy(periodSuffix, (char *) pd2longstr[pd], '\0', 10);
@@ -3529,7 +4226,14 @@ void SW_NCOUT_create_output_files(
                 SW_NCOUT_alloc_files(
                     &SW_PathOutputs->ncOutFiles[key][pd], *numOutFiles, LogInfo
                 );
-                checkReturn(LogInfo->stopRun);
+                checkJumpToLabel(LogInfo->stopRun, freeMem);
+
+                SW_NCOUT_alloc_timeSizes(
+                    *numOutFiles,
+                    &SW_PathOutputs->outTimeChunks[key][pd],
+                    LogInfo
+                );
+                checkJumpToLabel(LogInfo->stopRun, freeMem);
 
                 for (fileNum = 0; fileNum < *numOutFiles; fileNum++) {
                     rangeEnd = rangeStart + yearOffset;
@@ -3570,12 +4274,12 @@ void SW_NCOUT_create_output_files(
                             "nc-output file name '%s' is too long.",
                             fileNameBuf
                         );
-                        return; // Exit function prematurely due to error
+                        goto freeMem; // Exit function prematurely due to error
                     }
 
                     SW_PathOutputs->ncOutFiles[key][pd][fileNum] =
                         Str_Dup(fileNameBuf, LogInfo);
-                    checkReturn(LogInfo->stopRun);
+                    checkJumpToLabel(LogInfo->stopRun, freeMem);
 
                     fileExists = FileExists(fileNameBuf);
 #if defined(SWMPI)
@@ -3593,7 +4297,7 @@ void SW_NCOUT_create_output_files(
                     );
 
                     if (expandSimTime && fileNum == *numOutFiles - 1 &&
-                        expTimeSize[pd] == 0 && strideOutYears > -1) {
+                        expTimeSize[pd] == 0) {
 
                         expTimeSize[pd] = SW_NCOUT_calc_timeSize(
                             SW_Domain,
@@ -3607,7 +4311,15 @@ void SW_NCOUT_create_output_files(
                         );
                     }
 
+                    // Calculate for each file: files of earlier years may
+                    // have been created by a previous run
+                    startTime = SW_NCOUT_calc_file_startTime(
+                        pd, (TimeInt) baseCalendarYear, rangeStart
+                    );
+
                     if (fileExists) {
+                        anyFileExists = swTRUE;
+
                         SW_NC_check(
                             SW_Domain,
                             &fileID,
@@ -3616,20 +4328,53 @@ void SW_NCOUT_create_output_files(
                             openMode,
                             LogInfo
                         );
-                        checkReturn(LogInfo->stopRun);
+                        checkJumpToLabel(LogInfo->stopRun, freeMem);
 
-                        if (strideOutYears == -1) {
+                        check_output_file_startTime(
+                            fileNameBuf,
+                            fileID,
+                            startTime,
+                            baseCalendarYear,
+                            LogInfo
+                        );
+
+                        // Existing files keep their chunks
+                        get_file_chunks(
+                            fileID,
+                            &SW_Domain->OutDom,
+                            key,
+                            pd,
+                            isSimDomDiscrete ? 1 : 2,
+                            fileChunks
+                        );
+                        SW_PathOutputs->outTimeChunks[key][pd][fileNum] =
+                            fileChunks[0];
+
+                        // Files of earlier years are already complete
+                        if (rangeEnd > nextYear) {
+                            runSizes[0] = SW_Domain->OutDom.nrow_OUT[key][pd];
+                            SW_NCOUT_check_chunks(
+                                fileNameBuf,
+                                fileChunks,
+                                runSizes,
+                                checkSpaceChunks,
+                                (Bool) (SW_Domain->rank == ROOT_PROC),
+                                &timeMismatch,
+                                &spaceMismatch,
+                                LogInfo
+                            );
+                        }
+
+                        if (strideOutYears == -1 && !LogInfo->stopRun) {
                             add_new_temp_to_unlimited(
                                 fileID,
                                 pd,
                                 rangeStart,
                                 SW_Domain->OutDom.netCDFOutput.posTimeInBnds,
-                                startTime[pd],
-                                SW_Domain->endSimDay,
+                                startTime,
                                 timeSize,
                                 &newTimeVals[pd],
                                 &newTimeBndsVals[pd],
-                                &timeDimSize[pd],
                                 LogInfo
                             );
                         }
@@ -3639,7 +4384,26 @@ void SW_NCOUT_create_output_files(
                             fileID = -1;
                         }
                     } else {
+                        if (timeSize > 0) {
+                            check_missing_output_file(
+                                SW_Domain, fileNameBuf, pd, rangeStart, LogInfo
+                            );
+                            checkJumpToLabel(LogInfo->stopRun, freeMem);
+                        }
+
+                        SW_PathOutputs->outTimeChunks[key][pd][fileNum] =
+                            SW_Domain->OutDom.netCDFOutput
+                                .fileTimeChunk[key][pd];
+
+                        /* Create the file under a temporary name and rename
+                           it when complete (before the barrier): a kill, a
+                           crash, or a full disk does not leave an incomplete
+                           file under the final name (which would fail
+                           SW_NC_check() in all later runs) */
                         if (SW_Domain->rank == ROOT_PROC && timeSize > 0) {
+                            tmpOutName = SW_NC_tmp_name(fileNameBuf, LogInfo);
+                        }
+                        if (!isnull(tmpOutName)) {
                             create_output_file(
                                 &SW_Domain->OutDom,
                                 uTimeDim,
@@ -3648,7 +4412,7 @@ void SW_NCOUT_create_output_files(
                                     .fileTimeChunk[key][pd],
                                 domFile,
                                 isSimDomDiscrete,
-                                fileNameBuf,
+                                tmpOutName,
                                 (OutKey) key,
                                 pd,
                                 nvar_OUT[key],
@@ -3659,27 +4423,34 @@ void SW_NCOUT_create_output_files(
                                 timeSize,
                                 rangeStart,
                                 baseCalendarYear,
-                                &startTime[pd],
+                                &startTime,
                                 SW_Domain->OutDom.netCDFOutput.deflateLevel,
                                 readinYName,
                                 readinXName,
                                 &fileID,
                                 LogInfo
                             );
-                        }
-                        checkReturn(LogInfo->stopRun);
 
-                        if (fileID > -1 && SW_Domain->rank == ROOT_PROC) {
-                            nc_close(fileID);
-                            fileID = -1;
+                            SW_NC_close_new_file(&fileID, fileNameBuf, LogInfo);
+                            SW_NC_commit_tmp(tmpOutName, fileNameBuf, LogInfo);
+                            free(tmpOutName);
+                            tmpOutName = NULL;
                         }
+                        checkJumpToLabel(LogInfo->stopRun, freeMem);
 #if defined(SWMPI)
                         SW_MPI_Barrier(MPI_COMM_WORLD);
 #endif
                     }
-                    checkReturn(LogInfo->stopRun);
+                    checkJumpToLabel(LogInfo->stopRun, freeMem);
 
                     rangeStart = rangeEnd;
+
+                    /* Honor a stop request between files (each file is
+                       complete; a later run creates the missing files);
+                       the caller checks again and stops */
+                    if (SW_CTL_stop_requested()) {
+                        goto freeMem;
+                    }
                 }
 
                 if (isnull(SW_PathOutputs->outTimeSizes[pd])) {
@@ -3695,7 +4466,7 @@ void SW_NCOUT_create_output_files(
                         &SW_PathOutputs->outTimeSizes[pd],
                         LogInfo
                     );
-                    checkReturn(LogInfo->stopRun);
+                    checkJumpToLabel(LogInfo->stopRun, freeMem);
                 }
 
                 get_outvar_ids(
@@ -3708,7 +4479,10 @@ void SW_NCOUT_create_output_files(
                 );
                 checkJumpToLabel(LogInfo->stopRun, freeMem);
 
-                if (pd != eSW_NoTime && fileExists) {
+                // Check all files if any of them was created by a previous run:
+                // also a file other than the last one may be too short if the
+                // end of the simulation was changed
+                if (pd != eSW_NoTime && anyFileExists) {
                     check_output_file_vars(
                         SW_Domain,
                         SW_PathOutputs,
@@ -3849,10 +4623,20 @@ void SW_NCOUT_create_units_converters(SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
 @brief Write values to output variables in previously-created
 output netCDF files
 
-@param[in] OutDom Struct of type SW_OUT_DOM that holds output
-    information that do not change throughout simulation runs
-@param[in] p_OUT Array of accumulated output values throughout
-    simulation years
+Output of a key and period is written to the output files if the current block
+of time steps is complete (see SW_NCOUT_set_block_size()). On the last day that
+a run simulates, a forced write (`forceWriteOut`) additionally writes incomplete
+blocks, but only the time steps that are filled; later time steps keep the
+values of the file, i.e., the fill value if they were not yet simulated.
+
+This function must be called once for each day with output, also if nothing is
+written, because it advances the output buffer to the next time step.
+
+@param[in,out] OutDom Struct of type SW_OUT_DOM that holds output
+    information; returns with updated position and length of the next block
+@param[in,out] p_OUT Array of accumulated output values throughout
+    simulation years; written values are converted to the output units
+    and then reset to the fill value
 @param[in] numFilesPerKey Number of output netCDFs each output key will
     have (same amount for each key)
 @param[in] nSites Total number of sites in the process' subdomain that will
@@ -3875,16 +4659,20 @@ variables of type int
     output variable IDs per output period
 @param[in] isSimDomDiscrete Is simulation domain discrete (site-based)?
     Otherwise, the simulation domain is gridded.
-@param[in] forceWriteOut Specifies if this function call will be writing
-    out all information no matter if we have stored enough information
-    to write out for any active key/output period; this is true if
-    a fatal error occurred or a signal was received by the process to stop,
-    i.e., anytime the program stops prematurely
-@param[in] endperiod Array of size SW_OUTNPERIODS specifying if an output
-period is ready to be written out
-@param[in] irow_OUT Current time step
+@param[in] forceWriteOut Specifies if blocks are written even if they are
+    incomplete; this is true on the last day that a run simulates, i.e., at
+    the end of the simulation or of the requested number of days (option `-s`),
+    after a stop request (signal), or after a program-level error
+@param[in] writeit Array of size SW_OUTNPERIODS specifying if output of a
+period is written today (the period ended and it is output, see
+SW_OUT_new_day())
+@param[in,out] irow_OUT Current time step of the output buffer for each output
+    key and period, i.e., the number of time steps that were filled before
+    today; returns with the time step that is filled next
 @param[in] timeSizes An array of size two to hold the time sizes for every
     output file for a specific output period
+@param[in] timeChunks Length of the time chunks of every output file for each
+    output key and period
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_NCOUT_write_output(
@@ -3902,9 +4690,10 @@ void SW_NCOUT_write_output(
     int **outVarIDs[],
     Bool isSimDomDiscrete,
     Bool forceWriteOut,
-    const Bool endperiod[],
+    const Bool writeit[],
     size_t irow_OUT[][SW_OUTNPERIODS],
     size_t *timeSizes[],
+    size_t *timeChunks[][SW_OUTNPERIODS],
     LOG_INFO *LogInfo
 ) {
     const size_t startSiteIndex = 0;
@@ -3933,6 +4722,7 @@ void SW_NCOUT_write_output(
     size_t startFile;
     size_t finalFile;
     size_t totTimeSize;
+    size_t nFilledRows;
     Bool writtenOutAlready;
     size_t startTimeIndex;
     size_t timeLeft;
@@ -3944,35 +4734,42 @@ void SW_NCOUT_write_output(
     int accVar;
 #endif
 
-    size_t numElem;
-
-#if defined(SWUDUNITS)
+    size_t numElem = 0;
     size_t valNum;
-#endif
 
     ForEachOutPeriod(pd) {
-        if (!endperiod[pd] && !forceWriteOut) {
+        if (!writeit[pd] && !forceWriteOut) {
             continue; // Skip period iteration
         }
 
         ForEachOutKey(key) {
-            /* If nrow_OUT[key] = 0, that means we have stored
-                enough output to write out, otherwise, we are still in
-                the process of storing */
             if (!OutDom->netCDFOutput.outPdHasActVar[key][pd] ||
-                OutDom->nvar_OUT[key] == 0 || !OutDom->use[key] ||
-                (OutDom->nrow_OUT[key][pd] > irow_OUT[key][pd] + 1 &&
-                 !forceWriteOut)) {
+                OutDom->nvar_OUT[key] == 0 || !OutDom->use[key]) {
 
                 continue; // Skip key iteration
             }
+
+            /* Number of filled time steps in the buffer: the current one is
+               filled only if the period is output today */
+            nFilledRows = irow_OUT[key][pd] + (writeit[pd] ? 1 : 0);
+
+            /* Nothing to write, or still in the process of storing */
+            if (nFilledRows == 0 ||
+                (nFilledRows < OutDom->netCDFOutput.nBlockRows[key][pd] &&
+                 !forceWriteOut)) {
+
+                irow_OUT[key][pd] = nFilledRows;
+                continue; // Skip key iteration
+            }
+
+            irow_OUT[key][pd] = 0; // Start a new block
 
             writtenOutAlready = get_num_out_files(
                 numFilesPerKey,
                 OutDom->netCDFOutput.runOutFileIndex[key][pd],
                 timeSizes[pd],
                 OutDom->netCDFOutput.outTempStart[key][pd],
-                OutDom->nrow_OUT[key][pd],
+                nFilledRows,
                 &numFilesToWrite[key][pd],
                 &newStartIndices[key][pd]
             );
@@ -3987,7 +4784,7 @@ void SW_NCOUT_write_output(
             // Keep track of time across time-sliced files per outkey
             startFile = OutDom->netCDFOutput.runOutFileIndex[key][pd];
             finalFile = startFile + numFilesToWrite[key][pd] - 1;
-            totTimeSize = OutDom->nrow_OUT[key][pd];
+            totTimeSize = nFilledRows;
             for (fileNum = startFile; fileNum <= finalFile; fileNum++) {
                 fileName = fileNames[key][pd][fileNum];
 
@@ -4027,11 +4824,11 @@ void SW_NCOUT_write_output(
                     timeLeft = timeSizes[pd][fileNum] - startTime;
 
                     if (fileNum == numFilesPerKey - 1 &&
-                        timeLeft <= OutDom->nrow_OUT[key][pd]) {
+                        timeLeft <= nFilledRows) {
 
                         timeSize = timeLeft;
                     } else {
-                        timeSize = OutDom->nrow_OUT[key][pd];
+                        timeSize = nFilledRows;
                     }
                 } else {
                     if (fileNum != startFile && fileNum != finalFile) {
@@ -4171,6 +4968,14 @@ void SW_NCOUT_write_output(
                     */
                     nc_sync(*currFileID);
                     checkReturn(LogInfo->stopRun);
+
+                    /* Reset written values: a later time chunk must not
+                       hold values of this chunk */
+                    if (nActiveSites > 0) {
+                        for (valNum = 0; valNum < numElem; valNum++) {
+                            p_OUTValPtr[valNum] = NC_FILL_DOUBLE;
+                        }
+                    }
                 }
 
                 if (startFile != finalFile) {
@@ -4189,22 +4994,30 @@ void SW_NCOUT_write_output(
                 }
             }
 
-            if (irow_OUT[key][pd] + 1 == OutDom->nrow_OUT[key][pd]) {
-                OutDom->netCDFOutput.runOutFileIndex[key][pd] = finalFile;
+            OutDom->netCDFOutput.runOutFileIndex[key][pd] = finalFile;
 
-                // If the write goes to the very last time step of a file,
-                // increment the index to the next file to start next write
+            // If the write goes to the very last time step of a file,
+            // increment the index to the next file to start next write
 
-                // If it's the last file of the simulation, we will skip any
-                // more writes because <start file index> == <number of
-                // output files in key/pd>
-                if (newStartIndices[key][pd] == 0) {
-                    OutDom->netCDFOutput.runOutFileIndex[key][pd]++;
-                }
+            // If it's the last file of the simulation, we will skip any
+            // more writes because <start file index> == <number of
+            // output files in key/pd>
+            if (newStartIndices[key][pd] == 0) {
+                OutDom->netCDFOutput.runOutFileIndex[key][pd]++;
             }
 
             OutDom->netCDFOutput.outTempStart[key][pd] =
                 newStartIndices[key][pd];
+
+            SW_NCOUT_set_block_size(
+                &OutDom->netCDFOutput,
+                key,
+                pd,
+                OutDom->nrow_OUT[key][pd],
+                numFilesPerKey,
+                timeSizes[pd],
+                timeChunks[key][pd]
+            );
         }
     }
 
@@ -4221,46 +5034,46 @@ void SW_NCOUT_write_output(
 void SW_NCOUT_deconstruct(SW_NETCDF_OUT *SW_netCDFOut) {
 
     int index;
-    const int numFreeVars = 20;
-    char *freeArr[] = {
-        SW_netCDFOut->title,
-        SW_netCDFOut->author,
-        SW_netCDFOut->institution,
-        SW_netCDFOut->comment,
-        SW_netCDFOut->coordinate_system,
+    char **freeArr[NUM_NCOUT_STRS];
 
-        SW_netCDFOut->crs_geogsc.long_name,
-        SW_netCDFOut->crs_geogsc.grid_mapping_name,
-        SW_netCDFOut->crs_geogsc.crs_wkt, // geogsc does not use datum and units
+    get_str_members(SW_netCDFOut, freeArr);
 
-        SW_netCDFOut->crs_projsc.long_name,
-        SW_netCDFOut->crs_projsc.grid_mapping_name,
-        SW_netCDFOut->crs_projsc.crs_wkt,
-        SW_netCDFOut->crs_projsc.datum,
-        SW_netCDFOut->crs_projsc.units,
-        SW_netCDFOut->geo_XAxisName,
-        SW_netCDFOut->geo_YAxisName,
-        SW_netCDFOut->proj_XAxisName,
-        SW_netCDFOut->proj_YAxisName,
-        SW_netCDFOut->siteName,
-        SW_netCDFOut->crs_geogsc.crs_name,
-        SW_netCDFOut->crs_projsc.crs_name
-    };
-
-    for (index = 0; index < numFreeVars; index++) {
-        if (!isnull(freeArr[index])) {
-            free(freeArr[index]);
-            freeArr[index] = NULL;
+    for (index = 0; index < NUM_NCOUT_STRS; index++) {
+        if (!isnull(*(freeArr[index]))) {
+            free(*(freeArr[index]));
+            *(freeArr[index]) = NULL;
         }
     }
 }
 
 /**
-@brief Deep copy a source instance of output netCDF information
+@brief Copy a source instance of output netCDF information
+
+This is not a complete deep copy:
+- Copied are all values (e.g., `strideOutYears`, `deflateLevel`,
+  `iOUToffset`, standard parallels) and all string members
+  (as new strings; see `get_str_members()`).
+- Not copied is the per-key information of output variables
+  (`reqOutputVars`, `outputVarInfo`, `units_sw`, `uconv`, `scaleFactors`,
+  `addOffsets`, `activeOutPeriod`); these pointers are `NULL` in the
+  destination. A source that holds any of them is an error.
+
+Reasons for not copying the per-key information:
+- The only caller, `SW_DOM_deepCopy()`, is used only by the unit-test fixture,
+  whose template domain frees the per-key information before it is copied;
+  simulation runs use one domain and never copy it.
+  A copy of the per-key information would therefore be code that never runs.
+- The unit converters (`uconv`) cannot be duplicated (udunits2 offers no
+  function that copies a `cv_converter`); they would have to be built anew
+  from the units and the unit system.
+
+An error is reported instead of silently leaving out the per-key information,
+so that a future caller does not receive an incomplete copy unnoticed.
 
 @param[in] source_output Source output netCDF information to copy
-@param[out] dest_output Destination output netCDF information to be copied
-into from it's source counterpart
+@param[out] dest_output Destination output netCDF information;
+    on error, its string and per-key pointers are `NULL` or point to its own
+    memory, i.e., it can be deconstructed safely
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_NCOUT_deepCopy(
@@ -4268,28 +5081,57 @@ void SW_NCOUT_deepCopy(
 ) {
 
     int index;
-    int numIndivCopy = 5;
+    int key;
+    char **srcStrs[NUM_NCOUT_STRS];
+    char **destStrs[NUM_NCOUT_STRS];
 
-    char *srcStrs[] = {
-        source_output->title,
-        source_output->author,
-        source_output->institution,
-        source_output->comment,
-        source_output->coordinate_system
-    };
+    memcpy(dest_output, source_output, sizeof(*dest_output));
 
-    char **destStrs[] = {
-        &dest_output->title,
-        &dest_output->author,
-        &dest_output->institution,
-        &dest_output->comment,
-        &dest_output->coordinate_system
-    };
+    /* Remove pointers to memory of the source from the destination */
+    get_str_members(source_output, srcStrs);
+    get_str_members(dest_output, destStrs);
 
-    for (index = 0; index < numIndivCopy; index++) {
-        *destStrs[index] = Str_Dup(srcStrs[index], LogInfo);
-        if (LogInfo->stopRun) {
-            return; // Exit function prematurely due to
+    for (index = 0; index < NUM_NCOUT_STRS; index++) {
+        *destStrs[index] = NULL;
+    }
+
+    ForEachOutKey(key) {
+        dest_output->reqOutputVars[key] = NULL;
+        dest_output->outputVarInfo[key] = NULL;
+        dest_output->units_sw[key] = NULL;
+        dest_output->uconv[key] = NULL;
+        dest_output->scaleFactors[key] = NULL;
+        dest_output->addOffsets[key] = NULL;
+        dest_output->activeOutPeriod[key] = NULL;
+    }
+
+    /* Per-key information of output variables is not copied (see above) */
+    ForEachOutKey(key) {
+        if (!isnull(source_output->reqOutputVars[key]) ||
+            !isnull(source_output->outputVarInfo[key]) ||
+            !isnull(source_output->units_sw[key]) ||
+            !isnull(source_output->uconv[key]) ||
+            !isnull(source_output->scaleFactors[key]) ||
+            !isnull(source_output->addOffsets[key]) ||
+            !isnull(source_output->activeOutPeriod[key])) {
+
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Copy of per-key netCDF output information "
+                "(output key '%s') is not supported.",
+                key2str[key]
+            );
+            return; // Exit function prematurely due to error
+        }
+    }
+
+    for (index = 0; index < NUM_NCOUT_STRS; index++) {
+        if (!isnull(*srcStrs[index])) {
+            *destStrs[index] = Str_Dup(*srcStrs[index], LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
         }
     }
 }
@@ -4310,12 +5152,11 @@ void SW_NCOUT_read_atts(
     LOG_INFO *LogInfo
 ) {
 
-    static const char *possibleKeys[NUM_ATT_IN_KEYS] = {
+    static const char *possibleKeys[] = {
         "title",
         "author",
         "institution",
         "comment",
-        "coordinate_system",
         "primary_crs",
 
         "geo_crs_name",
@@ -4354,13 +5195,61 @@ void SW_NCOUT_read_atts(
         "trimOutputToSimulationTime",
         "enableExpandedSimulationTime"
     };
-    static const Bool requiredKeys[NUM_ATT_IN_KEYS] = {
-        swTRUE,  swTRUE,  swTRUE,  swFALSE, swFALSE, swTRUE,  swTRUE,  swTRUE,
-        swTRUE,  swTRUE,  swTRUE,  swTRUE,  swTRUE,  swTRUE,  swFALSE, swFALSE,
-        swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE, swFALSE,
-        swFALSE, swFALSE, swFALSE, swFALSE, swTRUE,  swTRUE,  swTRUE,  swTRUE,
-        swTRUE,  swTRUE,  swFALSE, swFALSE, swTRUE,  swTRUE
+    static const Bool requiredKeys[] = {
+        swTRUE,  // title
+        swTRUE,  // author
+        swTRUE,  // institution
+        swFALSE, // comment
+        swTRUE,  // primary_crs
+        swTRUE,  // geo_crs_name
+        swTRUE,  // geo_long_name
+        swTRUE,  // geo_grid_mapping_name
+        swTRUE,  // geo_crs_wkt
+        swTRUE,  // geo_longitude_of_prime_meridian
+        swTRUE,  // geo_semi_major_axis
+        swTRUE,  // geo_inverse_flattening
+        swFALSE, // proj_crs_name (see requiredProjKeys)
+        swFALSE, // proj_long_name (see requiredProjKeys)
+        swFALSE, // proj_grid_mapping_name (see requiredProjKeys)
+        swFALSE, // proj_crs_wkt (see requiredProjKeys)
+        swFALSE, // proj_longitude_of_prime_meridian
+        swFALSE, // proj_semi_major_axis
+        swFALSE, // proj_inverse_flattening
+        swFALSE, // proj_datum (see requiredProjKeys)
+        swFALSE, // proj_units (see requiredProjKeys)
+        swFALSE, // proj_standard_parallel (required for some projections)
+        swFALSE, // proj_longitude_of_central_meridian
+        swFALSE, // proj_latitude_of_projection_origin
+        swFALSE, // proj_false_easting
+        swFALSE, // proj_false_northing
+        swFALSE, // strideOutYears
+        swTRUE,  // baseCalendarYear
+        swFALSE, // deflateLevel
+        swTRUE,  // geo_XAxisName
+        swTRUE,  // geo_YAxisName
+        swFALSE, // proj_XAxisName (see requiredProjKeys)
+        swFALSE, // proj_YAxisName (see requiredProjKeys)
+        swFALSE, // siteName (required for site domains, see SW_NC_read())
+        swFALSE, // posTimeInBnds
+        swFALSE, // posVerticalInBnds
+        swFALSE, // trimOutputToSimulationTime
+        swFALSE  // enableExpandedSimulationTime
     };
+    // Text keys that are required if the primary CRS is projected
+    static const int requiredProjKeys[] = {12, 13, 14, 15, 19, 20, 31, 32};
+    const int numProjKeys =
+        (int) (sizeof requiredProjKeys / sizeof requiredProjKeys[0]);
+
+#if defined(SWDEBUG)
+    // Compile-time check (C99): division by zero if a table has the wrong size
+    enum {
+        checkTableSizes =
+            1 /
+            (sizeof possibleKeys / sizeof possibleKeys[0] == NUM_ATT_IN_KEYS &&
+             sizeof requiredKeys / sizeof requiredKeys[0] == NUM_ATT_IN_KEYS)
+    };
+#endif
+
     Bool hasKeys[NUM_ATT_IN_KEYS] = {swFALSE};
 
     FILE *f;
@@ -4373,8 +5262,6 @@ void SW_NCOUT_read_atts(
     int scanRes;
     double num1 = 0;
     double num2 = 0;
-    Bool geoCRSFound = swFALSE;
-    Bool projCRSFound = swFALSE;
     Bool infVal = swFALSE;
 
     double inBufdoubleRes = 0.;
@@ -4397,7 +5284,7 @@ void SW_NCOUT_read_atts(
         return; // Exit function prematurely due to error
     }
 
-    while (GetALine(f, inbuf, LARGE_VALUE)) {
+    while (GetALine(f, inbuf, LARGE_VALUE, LogInfo)) {
 
         scanRes = sscanf(inbuf, "%34s %s", key, value);
 
@@ -4434,11 +5321,11 @@ void SW_NCOUT_read_atts(
 
         /* Check to see if the line number contains a double or integer
          * value */
-        doIntConv = (Bool) ((keyID >= 25 && keyID <= 29) ||
-                            (keyID >= 35 && keyID <= 38));
-        doDoubleConv = (Bool) ((keyID >= 10 && keyID <= 12) ||
-                               (keyID >= 17 && keyID <= 19) ||
-                               (keyID >= 23 && keyID <= 24));
+        doIntConv = (Bool) ((keyID >= 26 && keyID <= 28) ||
+                            (keyID >= 34 && keyID <= 37));
+        doDoubleConv = (Bool) ((keyID >= 9 && keyID <= 11) ||
+                               (keyID >= 16 && keyID <= 18) ||
+                               (keyID >= 22 && keyID <= 25));
 
         if (doIntConv || doDoubleConv) {
             if (doIntConv) {
@@ -4469,10 +5356,7 @@ void SW_NCOUT_read_atts(
         case 3:
             SW_netCDFOut->comment = Str_Dup(value, LogInfo);
             break;
-        case 4: // coordinate_system is calculated
-            break;
-
-        case 5:
+        case 4:
             if (strcmp(value, "geographic") == 0) {
                 SW_netCDFOut->primary_crs_is_geographic = swTRUE;
             } else if (strcmp(value, "projected") == 0) {
@@ -4489,61 +5373,59 @@ void SW_NCOUT_read_atts(
                 goto closeFile;
             }
             break;
-        case 6:
+        case 5:
             SW_netCDFOut->crs_geogsc.crs_name = Str_Dup(value, LogInfo);
             break;
-        case 7:
+        case 6:
             SW_netCDFOut->crs_geogsc.long_name = Str_Dup(value, LogInfo);
-            geoCRSFound = swTRUE;
             break;
-        case 8:
+        case 7:
             SW_netCDFOut->crs_geogsc.grid_mapping_name =
                 Str_Dup(value, LogInfo);
             break;
-        case 9:
+        case 8:
             SW_netCDFOut->crs_geogsc.crs_wkt = Str_Dup(value, LogInfo);
             break;
-        case 10:
+        case 9:
             SW_netCDFOut->crs_geogsc.longitude_of_prime_meridian =
                 inBufdoubleRes;
             break;
-        case 11:
+        case 10:
             SW_netCDFOut->crs_geogsc.semi_major_axis = inBufdoubleRes;
             break;
-        case 12:
+        case 11:
             SW_netCDFOut->crs_geogsc.inverse_flattening = inBufdoubleRes;
             break;
-        case 13:
+        case 12:
             SW_netCDFOut->crs_projsc.crs_name = Str_Dup(value, LogInfo);
             break;
-        case 14:
+        case 13:
             SW_netCDFOut->crs_projsc.long_name = Str_Dup(value, LogInfo);
-            projCRSFound = swTRUE;
             break;
-        case 15:
+        case 14:
             SW_netCDFOut->crs_projsc.grid_mapping_name =
                 Str_Dup(value, LogInfo);
             break;
-        case 16:
+        case 15:
             SW_netCDFOut->crs_projsc.crs_wkt = Str_Dup(value, LogInfo);
             break;
-        case 17:
+        case 16:
             SW_netCDFOut->crs_projsc.longitude_of_prime_meridian =
                 inBufdoubleRes;
             break;
-        case 18:
+        case 17:
             SW_netCDFOut->crs_projsc.semi_major_axis = inBufdoubleRes;
             break;
-        case 19:
+        case 18:
             SW_netCDFOut->crs_projsc.inverse_flattening = inBufdoubleRes;
             break;
-        case 20:
+        case 19:
             SW_netCDFOut->crs_projsc.datum = Str_Dup(value, LogInfo);
             break;
-        case 21:
+        case 20:
             SW_netCDFOut->crs_projsc.units = Str_Dup(value, LogInfo);
             break;
-        case 22:
+        case 21:
             // Re-scan for 1 or 2 values of standard parallel(s)
             // the user may separate values by white-space, comma, etc.
             n = sscanf(
@@ -4569,30 +5451,33 @@ void SW_NCOUT_read_atts(
                 goto closeFile;
             }
 
-            num2 = sw_strtod(numTwoStr, MyFileName, LogInfo);
-            if (LogInfo->stopRun) {
-                goto closeFile;
+            // The second standard parallel is optional
+            num2 = NAN;
+            if (n == 3) {
+                num2 = sw_strtod(numTwoStr, MyFileName, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
             }
 
             SW_netCDFOut->crs_projsc.standard_parallel[0] = num1;
-            SW_netCDFOut->crs_projsc.standard_parallel[1] =
-                (n == 3) ? num2 : NAN;
+            SW_netCDFOut->crs_projsc.standard_parallel[1] = num2;
             break;
-        case 23:
+        case 22:
             SW_netCDFOut->crs_projsc.longitude_of_central_meridian =
                 inBufdoubleRes;
             break;
-        case 24:
+        case 23:
             SW_netCDFOut->crs_projsc.latitude_of_projection_origin =
                 inBufdoubleRes;
             break;
+        case 24:
+            SW_netCDFOut->crs_projsc.false_easting = inBufdoubleRes;
+            break;
         case 25:
-            SW_netCDFOut->crs_projsc.false_easting = inBufintRes;
+            SW_netCDFOut->crs_projsc.false_northing = inBufdoubleRes;
             break;
         case 26:
-            SW_netCDFOut->crs_projsc.false_northing = inBufintRes;
-            break;
-        case 27:
             if (!infVal) {
                 SW_netCDFOut->strideOutYears = inBufintRes;
 
@@ -4606,37 +5491,37 @@ void SW_NCOUT_read_atts(
                 SW_netCDFOut->strideOutYears = -1;
             }
             break;
-        case 28:
+        case 27:
             SW_netCDFOut->baseCalendarYear = inBufintRes;
             break;
-        case 29:
+        case 28:
             SW_netCDFOut->deflateLevel = inBufintRes;
             break;
-        case 30:
+        case 29:
             SW_netCDFOut->geo_XAxisName = Str_Dup(value, LogInfo);
             break;
-        case 31:
+        case 30:
             SW_netCDFOut->geo_YAxisName = Str_Dup(value, LogInfo);
             break;
-        case 32:
+        case 31:
             SW_netCDFOut->proj_XAxisName = Str_Dup(value, LogInfo);
             break;
-        case 33:
+        case 32:
             SW_netCDFOut->proj_YAxisName = Str_Dup(value, LogInfo);
             break;
-        case 34:
+        case 33:
             SW_netCDFOut->siteName = Str_Dup(value, LogInfo);
             break;
-        case 35:
+        case 34:
             SW_netCDFOut->posTimeInBnds = inBufintRes;
             break;
-        case 36:
+        case 35:
             SW_netCDFOut->posVerticalInBnds = inBufintRes;
             break;
-        case 37:
+        case 36:
             SW_netCDFOut->trimOutToSimTime = (Bool) inBufintRes;
             break;
-        case 38:
+        case 37:
             SW_netCDFOut->enableExpSimTime = (Bool) inBufintRes;
             break;
         case KEY_NOT_FOUND:
@@ -4655,7 +5540,9 @@ void SW_NCOUT_read_atts(
             goto closeFile;
         }
     }
-
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
 
     // Check if all required input was provided
     check_requiredKeys(
@@ -4665,34 +5552,43 @@ void SW_NCOUT_read_atts(
         goto closeFile;
     }
 
+    // Check if all input required for a projected primary CRS was provided
+    if (!SW_netCDFOut->primary_crs_is_geographic) {
+        for (n = 0; n < numProjKeys; n++) {
+            keyID = requiredProjKeys[n];
+            if (!hasKeys[keyID]) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Required input key '%s' not found in %s "
+                    "(primary CRS is 'projected').",
+                    possibleKeys[keyID],
+                    MyFileName
+                );
+                goto closeFile;
+            }
+        }
 
-    if ((SW_netCDFOut->primary_crs_is_geographic && !geoCRSFound) ||
-        (!SW_netCDFOut->primary_crs_is_geographic && !projCRSFound)) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "'%s': type of primary CRS is '%s' but "
-            "attributes (including '*_long_name') for such a CRS are "
-            "missing.",
-            SW_PathInputs->txtInFiles[eNCInAtt],
-            (SW_netCDFOut->primary_crs_is_geographic) ? "geographic" :
-                                                        "projected"
-        );
-        goto closeFile;
-    }
-
-    if (projCRSFound && !geoCRSFound) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Program found a projected CRS "
-            "in %s but not a geographic CRS. "
-            "SOILWAT2 requires either a primary CRS of "
-            "type 'geographic' CRS or a primary CRS of "
-            "'projected' with a geographic CRS.",
-            SW_PathInputs->txtInFiles[eNCInAtt]
-        );
-        goto closeFile;
+        // CF requires standard parallel(s) for the following projections
+        if (isnan(SW_netCDFOut->crs_projsc.standard_parallel[0]) &&
+            (strcmp(
+                 SW_netCDFOut->crs_projsc.grid_mapping_name,
+                 "albers_conical_equal_area"
+             ) == 0 ||
+             strcmp(
+                 SW_netCDFOut->crs_projsc.grid_mapping_name,
+                 "lambert_conformal_conic"
+             ) == 0)) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Required input key 'proj_standard_parallel' not found in %s "
+                "(grid mapping is '%s').",
+                MyFileName,
+                SW_netCDFOut->crs_projsc.grid_mapping_name
+            );
+            goto closeFile;
+        }
     }
 
     if ((TimeInt) SW_netCDFOut->baseCalendarYear > startYr) {

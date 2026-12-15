@@ -104,13 +104,20 @@ extern "C" {
 /* --------------------------------------------------- */
 extern const char *const key2veg[NVEGTYPES];
 
-/* Constants for veg_method rather than having 0, 1 or 2 */
-#define VEG_METHOD_FILE 0 // Use values from file (unused constant right now)
+/* Values of SW_VEGPROD_INPUTS.veg_method */
 
-/* Estimate vegetation composition from long-term climate conditions */
+/** Vegetation from user inputs (fixed values, see
+    SW_VEGPROD_INPUTS.veg_method) */
+#define VEG_METHOD_FILE 0
+
+/** Fixed fractional cover of vegetation types estimated from climate
+    summarized across all simulation years (biomass and phenology from user
+    inputs; see SW_VEGPROD_INPUTS.veg_method) */
 #define VEG_METHOD_LONG_EST 1
 
-/* Dynamic vegetation using short- and long-term climate conditions */
+/** Dynamic vegetation estimated every year from climate summarized across
+    short- and long-term moving windows and from soil conditions (see
+    SW_VEGPROD_INPUTS.veg_method) */
 #define VEG_METHOD_DYN_EST 2
 
 /* =================================================== */
@@ -179,6 +186,7 @@ void update_veg_yearly(
 
 void SW_VPD_read(
     SW_VEGPROD_INPUTS *SW_VegProdIn,
+    SW_VEGPROD_SIM *SW_VegProdSim,
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
     char *txtInFiles[],
     LOG_INFO *LogInfo
@@ -199,6 +207,14 @@ void SW_VPD_new_year(
     VegTypeSim *vegSim,
     VegTypeIn *vegIn,
     LOG_INFO *siteLog
+);
+
+void SW_VPD_calc_daily_veg(
+    SW_MODEL_SIM *SW_ModelSim,
+    SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
+    Bool isBiomAsIf100Cover,
+    VegTypeSim *vegSim,
+    VegTypeIn *vegIn
 );
 
 void SW_VPD_restart_within_year(
@@ -227,7 +243,6 @@ void estimateVegetationFromClimate(
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
     SW_WEATHER_HIST *Weather_hist,
     SW_MODEL_INPUTS *SW_ModelIn,
-    SW_MODEL_SIM *SW_ModelSim,
     Bool inNorthHem,
     int veg_method,
     LOG_INFO *LogInfo
@@ -298,7 +313,7 @@ void echo_VegProd(
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn, SW_VEGPROD_INPUTS *SW_VegProdIn
 );
 
-void get_critical_rank(SW_VEGPROD_INPUTS *SW_VegProdIn);
+void get_critical_rank(SW_VEGPROD_SIM *SW_VegProdSim);
 
 #ifdef __cplusplus
 }

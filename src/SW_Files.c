@@ -64,6 +64,8 @@
 */
 static FILE *create_logfile(int rank, const char *fileName, LOG_INFO *LogInfo) {
 
+    Bool failed = swFALSE;
+
 #if defined(SWMPI)
     char *fileNamePtr = NULL;
 
@@ -71,18 +73,25 @@ static FILE *create_logfile(int rank, const char *fileName, LOG_INFO *LogInfo) {
     char dir[MAX_FILENAMESIZE] = "\0";
     const char *baseName = BaseName(fileName);
 
-    DirName(fileName, dir);
+    failed = swTRUE;
+
+    DirName(fileName, dir, LogInfo);
+    checkJumpToLabel(LogInfo->stopRun, returnFunc);
+
+    failed = swFALSE;
 
     snprintf(logBuffer, sizeof logBuffer, "%srank_%d_%s", dir, rank, baseName);
 
     fileNamePtr = logBuffer;
+
+returnFunc:
 #else
     const char *fileNamePtr = fileName;
     (void) rank;
     (void) fileName;
 #endif
 
-    return OpenFile(fileNamePtr, "w", LogInfo);
+    return failed ? NULL : OpenFile(fileNamePtr, "w", LogInfo);
 }
 #endif
 
@@ -162,7 +171,7 @@ void SW_F_read(int rank, SW_PATH_INPUTS *SW_PathInputs, LOG_INFO *LogInfo) {
         return; // Exit function prematurely due to error
     }
 
-    while (GetALine(f, inbuf, MAX_FILENAMESIZE)) {
+    while (GetALine(f, inbuf, MAX_FILENAMESIZE, LogInfo)) {
 
 #ifdef SWDEBUG
         if (debug) {
@@ -218,6 +227,9 @@ void SW_F_read(int rank, SW_PATH_INPUTS *SW_PathInputs, LOG_INFO *LogInfo) {
 
         lineno++;
     }
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
 
     if (fileno < SW_NINFILES - 1) {
         LogError(
@@ -232,14 +244,13 @@ void SW_F_read(int rank, SW_PATH_INPUTS *SW_PathInputs, LOG_INFO *LogInfo) {
     } else if (0 == strcmp(SW_PathInputs->txtInFiles[eLog], "stderr")) {
         LogInfo->logfp = stderr;
     } else {
-        DirName(SW_PathInputs->txtInFiles[eLog], logDir);
+        DirName(SW_PathInputs->txtInFiles[eLog], logDir, LogInfo);
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
 
         if (!DirExists(logDir) && rank == ROOT_PROC) {
             MkDir(logDir, LogInfo);
-            if (LogInfo->stopRun) {
-                goto closeFile;
-            }
         }
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
 
 #if defined(SWMPI)
         // Make sure the directory is created before we attempt
@@ -266,6 +277,9 @@ void SW_F_deepCopy(
     memcpy(dest, source, sizeof(*dest));
 
     SW_F_init_ptrs(dest);
+
+    // SW_F_init_ptrs() also resets `SW_ProjDir`
+    memcpy(dest->SW_ProjDir, source->SW_ProjDir, sizeof(dest->SW_ProjDir));
 
     for (file = 0; file < SW_NFILES; file++) {
         dest->txtInFiles[file] = Str_Dup(source->txtInFiles[file], LogInfo);
@@ -350,6 +364,7 @@ void SW_F_deepCopy(
 
 /**
 @brief Initialize all input files to NULL (`txtInFiles`)
+and the project directory `SW_ProjDir` to an empty string
 
 @param[in,out] SW_PathInputs Struct of type SW_PATH_INPUTS which
 holds basic information about input files and values
@@ -398,6 +413,9 @@ the directory part of the file name of the `first file`.
 holds basic information about input files and values
 */
 void SW_F_construct(SW_PATH_INPUTS *SW_PathInputs) {
+    // Set by SW_OUT_read() from `outputDir` of the output setup file
+    SW_PathInputs->outputPrefix[0] = '\0';
+
 #if defined(SWNETCDF)
     int domVar;
 
@@ -406,8 +424,6 @@ void SW_F_construct(SW_PATH_INPUTS *SW_PathInputs) {
     }
 
     SW_PathInputs->ncNumWeatherInFiles = 0;
-#else
-    (void) SW_PathInputs;
 #endif
 }
 
@@ -568,7 +584,6 @@ temporal/spatial information for a set of simulation runs
 @param[out] main_LogInfo Main log information from the domain-level
 */
 void SW_F_check_fatal_log(SW_DOMAIN *SW_Domain, LOG_INFO *main_LogInfo) {
-#if defined(SWNETCDF)
     size_t totFailedSites = main_LogInfo->numDomainErrors;
 
 #if defined(SWMPI)
@@ -586,8 +601,8 @@ void SW_F_check_fatal_log(SW_DOMAIN *SW_Domain, LOG_INFO *main_LogInfo) {
         LogError(
             main_LogInfo,
             LOGERROR,
-            "Limit for allowed simulation errors reached "
-            "(%zu sites failed out of %zu allowed).",
+            "Limit for simulation errors reached "
+            "(%zu sites failed; program stops if %zu or more sites fail).",
             totFailedSites,
             SW_Domain->nErrBeforeFail
         );
@@ -600,10 +615,6 @@ void SW_F_check_fatal_log(SW_DOMAIN *SW_Domain, LOG_INFO *main_LogInfo) {
             );
         }
     }
-#else
-    (void) SW_Domain;
-    (void) main_LogInfo;
-#endif
 }
 
 /**

@@ -104,7 +104,9 @@
 static void helperPercentValue(
     double *val, Bool fixPERCENT, const char *name, LOG_INFO *LogInfo
 ) {
-    if (!missing(*val) && *val > 100.) {
+    if (!isfinite(*val)) {
+        LogError(LogInfo, LOGERROR, "%s (%f) is not finite.", name, *val);
+    } else if (!missing(*val) && GT(*val, 100.)) {
         LogError(
             LogInfo,
             fixPERCENT ? LOGWARN : LOGERROR,
@@ -536,7 +538,6 @@ void findDriestQtr(
         adjustedYearZero = adjustedYearOne = adjustedYearTwo = yearIndex;
 
         for (month = 0; month < MAX_MONTHS; month++) {
-
             if (inNorthHem) {
                 adjustedMonth = month;
 
@@ -544,6 +545,7 @@ void findDriestQtr(
                 nextMonth = (adjustedMonth == Dec) ? Jan : adjustedMonth + 1;
             } else {
                 driestQtrSouthAdjMonYears(
+                    yearIndex,
                     month,
                     &adjustedYearZero,
                     &adjustedYearOne,
@@ -590,6 +592,7 @@ around years to get accurate driest quarters in a year. See `calcSiteClimate()`
 documentation for more explanation on adjusted months and adjusted/calendar
 years.
 
+@param[in] yearIndex Current year index of the simulation
 @param[in] month Current month of the year [January, December]
 @param[in,out] adjustedYearZero First adjusted year that is paired with
     previous month of year
@@ -603,6 +606,7 @@ years.
 @param[in,out] nextMonth Month following current input month
 */
 void driestQtrSouthAdjMonYears(
+    unsigned int yearIndex,
     unsigned int month,
     unsigned int *adjustedYearZero,
     unsigned int *adjustedYearOne,
@@ -614,31 +618,24 @@ void driestQtrSouthAdjMonYears(
     *adjustedMonth = month + Jul;
     *adjustedMonth %= MAX_MONTHS;
 
+    *adjustedYearZero = *adjustedYearOne = *adjustedYearTwo = yearIndex;
+
     // Adjust prevMonth, nextMonth and adjustedYear(s) to the respective
     // adjustedMonth
     switch (*adjustedMonth) {
     case Jan:
-        adjustedYearOne++;
-        adjustedYearTwo++;
-
         *prevMonth = Dec;
         *nextMonth = Feb;
         break;
     case Dec:
-        adjustedYearTwo++;
-
         *prevMonth = Nov;
         *nextMonth = Jan;
         break;
     case Jun:
-        adjustedYearTwo--;
-
         *prevMonth = May;
         *nextMonth = Jul;
         break;
     case Jul:
-        adjustedYearZero--;
-
         *prevMonth = Jun;
         *nextMonth = Aug;
         break;
@@ -649,26 +646,30 @@ void driestQtrSouthAdjMonYears(
         break;
     }
 
-    /* coerce to void to silence `-Wunused-but-set-parameter` [clang-15] */
-    (void) adjustedYearZero;
-    (void) adjustedYearOne;
-    (void) adjustedYearTwo;
+    *adjustedYearZero += (*prevMonth <= May) ? 1 : 0;
+    *adjustedYearOne += (*adjustedMonth <= Jun) ? 1 : 0;
+    *adjustedYearTwo += (*nextMonth <= Jul) ? 1 : 0;
 }
 
 /**
-@brief Calculate a single days worth of actual vapor pressure
+@brief Calculate a single days worth of actual vapor pressure from
+relative humidity (interpolated from mean monthly values)
 
-@param[in] r_humidity Relative humidity value for the day
-@param[in] temp_avg Average temperature value for the day
+Mean monthly relative humidity is relative to liquid water (WMO convention,
+same as the internal convention); thus, relative humidity remains consistent
+with the calculated actual vapor pressure.
 
-@return The calculated actual vapor pressure for the day, or SW_MISSING if
-either of the input values are missing
+@param[in] r_humidity Relative humidity value for the day [%]
+@param[in] temp_avg Average temperature value for the day [C]
+
+@return The calculated actual vapor pressure for the day [kPa],
+or SW_MISSING if either of the input values are missing
 */
 static double calc_day_avp(double r_humidity, double temp_avg) {
     double avp = SW_MISSING;
 
     if (!missing(r_humidity) && !missing(temp_avg)) {
-        avp = actualVaporPressure1(r_humidity, temp_avg);
+        avp = actualVaporPressure1(r_humidity, temp_avg, swFALSE);
     }
 
     return avp;
@@ -752,9 +753,9 @@ void SW_WTH_setWeathUsingClimate(
 }
 
 /**
-@brief Takes all of the input weather values throughout
-`n_years` number of years and calculates any known variables to
-SW_WEATHER_HIST that was input with multiple parts
+@brief Transfer daily weather inputs of `nYears` years to SW_WEATHER_HIST
+and calculate derived variables (e.g., mean air temperature, wind speed
+from its components, actual vapor pressure and relative humidity)
 
 @param[in] startYear Start year of the simulation
 @param[in] nYears Number of years within the simulation
@@ -762,23 +763,45 @@ SW_WEATHER_HIST that was input with multiple parts
     have been input
 @param[in] fixWeatherData An array of flags specifying which fixes to data
     values the user requested
-@param[in] tempWeather A list of all read-in variable values to
-transfer/calculate to SW_WEATHER_HIST for the simulation
-@param elevation Site elevation above sea level [m];
-    utilized only if specific humidity is provided as input
-    for calculating relative humidity
+@param[in] isRelHumidInputOverIce Convention of daily relative humidity
+    inputs, see #SW_WEATHER_INPUTS.isRelHumidInputOverIce
+@param[in,out] tempWeather A list of all read-in variable values to
+    transfer/calculate to SW_WEATHER_HIST for the simulation
+    (min/max relative humidity may be swapped and reset to 100%)
+@param[in] elevation Site elevation above sea level [m];
+    utilized (and required) only on days when actual vapor pressure is
+    calculated from specific humidity
 @param[in] doyOffset A value to offset yearly days if the input array
     holds more that one site's worth of values; should be set to 0 if
     SWMPI is not enabled
 @param[out] yearlyWeather Destination for temporary/calculated values
 for all years within the simulation
 @param[out] LogInfo Holds information on warnings and errors
+
+@note Actual vapor pressure is the humidity variable used by the simulation.
+Daily humidity inputs determine actual vapor pressure in the following order
+of precedence (decreasing accuracy of the conversion, see
+\ref weather_inputs): actual vapor pressure, dewpoint temperature,
+specific humidity, min/max relative humidity (with min/max air temperature),
+and relative humidity; each input is used only on days when it is not
+missing. Relative humidity inputs are checked only on days when they are
+used. Relative humidity is then derived from actual vapor pressure at mean
+air temperature; thus, it is consistent with actual vapor pressure and
+relative to liquid water (internal convention), see relativeHumidity1(),
+but limited to 100% (whereas actual vapor pressure is not limited).
+
+@note Air temperature, precipitation, and shortwave radiation are always
+set (to missing if not available). Cloud cover, wind speed, and humidity
+variables are set only if they are daily inputs (see `inputFlags`);
+otherwise, they keep their values, e.g., from SW_WTH_setWeathUsingClimate()
+or clear_hist_weather(), which must be called beforehand.
 */
 void SW_WTH_setWeatherValues(
     TimeInt startYear,
     TimeInt nYears,
     const Bool *inputFlags,
     const Bool *fixWeatherData,
+    Bool isRelHumidInputOverIce,
     double ***tempWeather,
     double elevation,
     TimeInt doyOffset,
@@ -801,19 +824,13 @@ void SW_WTH_setWeatherValues(
     // being interpolated from monthly values
     Bool useHumidityDaily =
         (Bool) (useMaxMinRelHumid || inputFlags[REL_HUMID] ||
-                inputFlags[SPEC_HUMID] || inputFlags[ACTUAL_VP]);
+                inputFlags[SPEC_HUMID] || inputFlags[TEMP_DEWPOINT] ||
+                inputFlags[ACTUAL_VP]);
 
-    if (useHumidityDaily && !useMaxMinRelHumid && !inputFlags[REL_HUMID] &&
-        inputFlags[SPEC_HUMID] && missing(elevation)) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Elevation is missing but required to calculate relative humidity "
-            "from specific humidity."
-        );
-
-        return; // Exit function prematurely due to error
-    }
+    Bool isVPfromRelHumid;
+    const char *nameRelHumidFromVP = "relative humidity";
+    Bool hasMaxMinRelHumidValues;
+    Bool hasHigherPrecedenceHumid;
 
     for (yearIndex = 0; yearIndex < nYears; yearIndex++) {
 
@@ -862,6 +879,9 @@ void SW_WTH_setWeatherValues(
                     (yearlyWeather[yearIndex].temp_max[doy] +
                      yearlyWeather[yearIndex].temp_min[doy]) /
                     2.0;
+            } else {
+                // Do not keep a value from previous use of `yearlyWeather`
+                yearlyWeather[yearIndex].temp_avg[doy] = SW_MISSING;
             }
 
             if (inputFlags[CLOUD_COV]) {
@@ -902,96 +922,108 @@ void SW_WTH_setWeatherValues(
 
             // Check to see if daily humidity values are being used
             if (useHumidityDaily) {
-                if (useMaxMinRelHumid) {
+                // Is a humidity input available today that takes precedence
+                // over relative humidity inputs (see below)?
+                hasHigherPrecedenceHumid =
+                    (Bool) ((inputFlags[ACTUAL_VP] &&
+                             !missing(tempWeather[yearIndex][ACTUAL_VP][tempDoy]
+                             )) ||
+                            (inputFlags[TEMP_DEWPOINT] &&
+                             !missing(
+                                 tempWeather[yearIndex][TEMP_DEWPOINT][tempDoy]
+                             )) ||
+                            (inputFlags[SPEC_HUMID] &&
+                             !missing(
+                                 tempWeather[yearIndex][SPEC_HUMID][tempDoy]
+                             )));
 
-                    // Make sure relative humidity is not averaged from any
-                    // instances of SW_MISSING
-                    if (!missing(tempWeather[yearIndex][REL_HUMID_MAX][tempDoy]
-                        ) &&
-                        !missing(tempWeather[yearIndex][REL_HUMID_MIN][tempDoy]
-                        )) {
+                //--- Relative humidity inputs [0-100 %] (input convention):
+                // checked and stored provisionally only if used today;
+                // replaced below by relative humidity derived from actual
+                // vapor pressure
+                yearlyWeather[yearIndex].r_humidity_daily[doy] = SW_MISSING;
 
-                        // Swap min/max if min > max daily relative humidity
-                        if (fixWeatherData[idFixMINMAX] &&
-                            tempWeather[yearIndex][REL_HUMID_MIN][tempDoy] >
-                                tempWeather[yearIndex][REL_HUMID_MAX]
-                                           [tempDoy]) {
-
-                            LogError(
-                                LogInfo,
-                                LOGWARN,
-                                "Swapped min/max relative humidity %f/%f.",
-                                tempWeather[yearIndex][REL_HUMID_MIN][tempDoy],
+                // Make sure relative humidity is not averaged from any
+                // instances of SW_MISSING
+                hasMaxMinRelHumidValues =
+                    (Bool) (!hasHigherPrecedenceHumid && useMaxMinRelHumid &&
+                            !missing(
                                 tempWeather[yearIndex][REL_HUMID_MAX][tempDoy]
-                            );
+                            ) &&
+                            !missing(
+                                tempWeather[yearIndex][REL_HUMID_MIN][tempDoy]
+                            ));
 
-                            tmp =
-                                tempWeather[yearIndex][REL_HUMID_MIN][tempDoy];
-                            tempWeather[yearIndex][REL_HUMID_MIN][tempDoy] =
-                                tempWeather[yearIndex][REL_HUMID_MAX][tempDoy];
-                            tempWeather[yearIndex][REL_HUMID_MAX][tempDoy] =
-                                tmp;
-                        }
-
-                        // Error or reset min/max relative humidity to 100%
-                        // if >100%
-                        helperPercentValue(
-                            &tempWeather[yearIndex][REL_HUMID_MAX][tempDoy],
-                            fixWeatherData[idFixPERCENT],
-                            "max relative humidity",
-                            LogInfo
-                        );
-                        helperPercentValue(
-                            &tempWeather[yearIndex][REL_HUMID_MIN][tempDoy],
-                            fixWeatherData[idFixPERCENT],
-                            "min relative humidity",
-                            LogInfo
-                        );
-
-                        // Calculate average relative humidity [0-100 %]
-                        yearlyWeather[yearIndex].r_humidity_daily[doy] =
-                            (tempWeather[yearIndex][REL_HUMID_MAX][tempDoy] +
-                             tempWeather[yearIndex][REL_HUMID_MIN][tempDoy]) /
-                            2;
+                if (hasMaxMinRelHumidValues) {
+                    // Error or reset min/max relative humidity to 100%
+                    // if >100% (before checking min <= max so that values
+                    // that are reset to 100% are not considered inconsistent)
+                    helperPercentValue(
+                        &tempWeather[yearIndex][REL_HUMID_MAX][tempDoy],
+                        fixWeatherData[idFixPERCENT],
+                        "max relative humidity",
+                        LogInfo
+                    );
+                    if (LogInfo->stopRun) {
+                        return; // Exit function prematurely due to error
                     }
 
-                } else if (inputFlags[REL_HUMID]) {
+                    helperPercentValue(
+                        &tempWeather[yearIndex][REL_HUMID_MIN][tempDoy],
+                        fixWeatherData[idFixPERCENT],
+                        "min relative humidity",
+                        LogInfo
+                    );
+                    if (LogInfo->stopRun) {
+                        return; // Exit function prematurely due to error
+                    }
+
+                    // Swap min/max if min > max daily relative humidity
+                    if (fixWeatherData[idFixMINMAX] &&
+                        tempWeather[yearIndex][REL_HUMID_MIN][tempDoy] >
+                            tempWeather[yearIndex][REL_HUMID_MAX][tempDoy]) {
+
+                        LogError(
+                            LogInfo,
+                            LOGWARN,
+                            "Swapped min/max relative humidity %f/%f.",
+                            tempWeather[yearIndex][REL_HUMID_MIN][tempDoy],
+                            tempWeather[yearIndex][REL_HUMID_MAX][tempDoy]
+                        );
+
+                        tmp = tempWeather[yearIndex][REL_HUMID_MIN][tempDoy];
+                        tempWeather[yearIndex][REL_HUMID_MIN][tempDoy] =
+                            tempWeather[yearIndex][REL_HUMID_MAX][tempDoy];
+                        tempWeather[yearIndex][REL_HUMID_MAX][tempDoy] = tmp;
+                    }
+
+                    // Error if min > max daily relative humidity (not swapped)
+                    if (GT(tempWeather[yearIndex][REL_HUMID_MIN][tempDoy],
+                           tempWeather[yearIndex][REL_HUMID_MAX][tempDoy])) {
+
+                        LogError(
+                            LogInfo,
+                            LOGERROR,
+                            "Min relative humidity (%f) is greater than "
+                            "max relative humidity (%f) on day %u in year %u.",
+                            tempWeather[yearIndex][REL_HUMID_MIN][tempDoy],
+                            tempWeather[yearIndex][REL_HUMID_MAX][tempDoy],
+                            doy + 1,
+                            startYear + yearIndex
+                        );
+                        return; // Exit function prematurely due to error
+                    }
+
+                    // Average relative humidity [0-100 %]
+                    yearlyWeather[yearIndex].r_humidity_daily[doy] =
+                        (tempWeather[yearIndex][REL_HUMID_MAX][tempDoy] +
+                         tempWeather[yearIndex][REL_HUMID_MIN][tempDoy]) /
+                        2;
+
+                } else if (inputFlags[REL_HUMID] && !hasHigherPrecedenceHumid) {
                     // Relative humidity [0-100 %]
                     yearlyWeather[yearIndex].r_humidity_daily[doy] =
                         tempWeather[yearIndex][REL_HUMID][tempDoy];
-
-                } else if (inputFlags[SPEC_HUMID]) {
-
-                    // Make sure the calculation of relative humidity will
-                    // not be executed while average temperature and/or
-                    // specific humidity are holding the value "SW_MISSING"
-                    if (!missing(yearlyWeather[yearIndex].temp_avg[doy]) &&
-                        !missing(tempWeather[yearIndex][SPEC_HUMID][tempDoy])) {
-
-                        // Relative humidity [0-100 %] calculated from
-                        // specific humidity [g kg-1] and temperature [C]
-                        if (hasMaxMinTempValues) {
-                            yearlyWeather[yearIndex].r_humidity_daily[doy] =
-                                relativeHumidity3(
-                                    tempWeather[yearIndex][SPEC_HUMID][tempDoy],
-                                    yearlyWeather[yearIndex].temp_max[doy],
-                                    yearlyWeather[yearIndex].temp_min[doy],
-                                    elevation
-                                );
-                        } else {
-                            yearlyWeather[yearIndex].r_humidity_daily[doy] =
-                                relativeHumidity2(
-                                    tempWeather[yearIndex][SPEC_HUMID][tempDoy],
-                                    yearlyWeather[yearIndex].temp_avg[doy],
-                                    elevation
-                                );
-                        }
-
-                    } else {
-                        // Set relative humidity to "SW_MISSING"
-                        yearlyWeather[yearIndex].r_humidity_daily[doy] =
-                            SW_MISSING;
-                    }
                 }
 
                 // Error or reset relative humidity to 100% if >100%
@@ -1002,12 +1034,32 @@ void SW_WTH_setWeatherValues(
                     LogInfo
                 );
 
-                // Deal with actual vapor pressure
-                if (inputFlags[ACTUAL_VP]) {
+                //--- Actual vapor pressure [kPa]
+                // Order of precedence follows decreasing accuracy of the
+                // conversion to daily mean actual vapor pressure
+                // (see SOILWAT2_Inputs.md):
+                //   (1) actual vapor pressure (no conversion)
+                //   (2) dewpoint temperature (exact for constant vapor
+                //       pressure throughout the day)
+                //   (3) specific humidity (exact if atmospheric pressure
+                //       were known; here, estimated from elevation)
+                //   (4) min/max relative humidity with min/max temperature
+                //       (exact if vapor pressure is constant and extremes of
+                //       relative humidity coincide with those of temperature)
+                //   (5) relative humidity with mean temperature (biased high
+                //       because 1 / svp(T) is convex)
+                // Each input is used only on days when it is not missing;
+                // otherwise, the next available humidity input is used.
+                isVPfromRelHumid = swFALSE;
+
+                if (inputFlags[ACTUAL_VP] &&
+                    !missing(tempWeather[yearIndex][ACTUAL_VP][tempDoy])) {
 
                     // Actual vapor pressure [kPa]
                     yearlyWeather[yearIndex].actualVaporPressure[doy] =
                         tempWeather[yearIndex][ACTUAL_VP][tempDoy];
+                    nameRelHumidFromVP =
+                        "relative humidity (from actual vapor pressure)";
 
                 } else if (inputFlags[TEMP_DEWPOINT] &&
                            !missing(
@@ -1020,81 +1072,104 @@ void SW_WTH_setWeatherValues(
                         actualVaporPressure3(
                             tempWeather[yearIndex][TEMP_DEWPOINT][tempDoy]
                         );
+                    nameRelHumidFromVP =
+                        "relative humidity (from dewpoint temperature)";
 
-                } else if (useMaxMinTemp && useMaxMinRelHumid) {
+                } else if (inputFlags[SPEC_HUMID] &&
+                           !missing(tempWeather[yearIndex][SPEC_HUMID][tempDoy]
+                           )) {
 
-                    // Make sure the calculation of actual vapor pressure
-                    // will not be executed while max and/or min temperature
-                    // and/or relative humidity are holding the value
-                    // "SW_MISSING"
-                    if (hasMaxMinTempValues &&
-                        !missing(tempWeather[yearIndex][REL_HUMID_MAX][tempDoy]
-                        ) &&
-                        !missing(tempWeather[yearIndex][REL_HUMID_MIN][tempDoy]
-                        )) {
-
-                        // Actual vapor pressure [kPa]
-                        yearlyWeather[yearIndex].actualVaporPressure[doy] =
-                            actualVaporPressure2(
-                                tempWeather[yearIndex][REL_HUMID_MAX][tempDoy],
-                                tempWeather[yearIndex][REL_HUMID_MIN][tempDoy],
-                                yearlyWeather[yearIndex].temp_max[doy],
-                                yearlyWeather[yearIndex].temp_min[doy]
-                            );
-
-                    } else {
-                        // Set actual vapor pressure to "SW_MISSING"
-                        yearlyWeather[yearIndex].actualVaporPressure[doy] =
-                            SW_MISSING;
+                    // Actual vapor pressure [kPa] directly from specific
+                    // humidity [g kg-1] and elevation [m] (i.e., without a
+                    // round trip through relative humidity)
+                    if (missing(elevation)) {
+                        LogError(
+                            LogInfo,
+                            LOGERROR,
+                            "Elevation is missing but required to calculate "
+                            "actual vapor pressure from specific humidity."
+                        );
+                        return; // Exit function prematurely due to error
                     }
 
-                } else if (inputFlags[REL_HUMID] || inputFlags[SPEC_HUMID]) {
-                    // Make sure the daily values for relative humidity and
-                    // average temperature are not SW_MISSING
-                    if (!missing(yearlyWeather[yearIndex].r_humidity_daily[doy]
-                        ) &&
-                        !missing(yearlyWeather[yearIndex].temp_avg[doy])) {
+                    yearlyWeather[yearIndex].actualVaporPressure[doy] =
+                        actualVaporPressure4(
+                            tempWeather[yearIndex][SPEC_HUMID][tempDoy],
+                            elevation
+                        );
+                    nameRelHumidFromVP =
+                        "relative humidity (from specific humidity)";
 
-                        // Actual vapor pressure [kPa]
-                        yearlyWeather[yearIndex].actualVaporPressure[doy] =
-                            actualVaporPressure1(
-                                yearlyWeather[yearIndex].r_humidity_daily[doy],
-                                yearlyWeather[yearIndex].temp_avg[doy]
-                            );
+                } else if (useMaxMinTemp && hasMaxMinTempValues &&
+                           hasMaxMinRelHumidValues) {
 
-                    } else {
-                        yearlyWeather[yearIndex].actualVaporPressure[doy] =
-                            SW_MISSING;
-                    }
+                    // Actual vapor pressure [kPa] from min/max relative
+                    // humidity (input convention) and temperature
+                    yearlyWeather[yearIndex].actualVaporPressure[doy] =
+                        actualVaporPressure2(
+                            tempWeather[yearIndex][REL_HUMID_MAX][tempDoy],
+                            tempWeather[yearIndex][REL_HUMID_MIN][tempDoy],
+                            yearlyWeather[yearIndex].temp_max[doy],
+                            yearlyWeather[yearIndex].temp_min[doy],
+                            isRelHumidInputOverIce
+                        );
+                    isVPfromRelHumid = swTRUE;
+
+                } else if (inputFlags[REL_HUMID] && !hasMaxMinRelHumidValues &&
+                           !missing(
+                               yearlyWeather[yearIndex].r_humidity_daily[doy]
+                           ) &&
+                           !missing(yearlyWeather[yearIndex].temp_avg[doy])) {
+
+                    // Actual vapor pressure [kPa] from relative humidity
+                    // (input convention) and mean temperature
+                    yearlyWeather[yearIndex].actualVaporPressure[doy] =
+                        actualVaporPressure1(
+                            yearlyWeather[yearIndex].r_humidity_daily[doy],
+                            yearlyWeather[yearIndex].temp_avg[doy],
+                            isRelHumidInputOverIce
+                        );
+                    isVPfromRelHumid = swTRUE;
+
+                } else {
+                    yearlyWeather[yearIndex].actualVaporPressure[doy] =
+                        SW_MISSING;
                 }
 
-                // Check if a calculation of relative humidity is available
-                // using dewpoint temperature or actual vapor pressure, but
-                // only if the daily value of relative humidity is
-                // "SW_MISSING"
-                if (missing(yearlyWeather[yearIndex].r_humidity_daily[doy]) &&
-                    (inputFlags[ACTUAL_VP] || inputFlags[TEMP_DEWPOINT])) {
+                //--- Relative humidity [0-100 %] derived from actual vapor
+                // pressure at mean temperature: consistent with actual vapor
+                // pressure and relative to liquid water (internal convention);
+                // relative humidity is limited to 100%, whereas actual vapor
+                // pressure is not limited to saturation at mean temperature
+                // (daily mean vapor pressure can exceed it, e.g., because
+                // saturation vapor pressure is convex in temperature;
+                // petfunc() limits vapor pressure to saturation)
+                if (!missing(yearlyWeather[yearIndex].temp_avg[doy]) &&
+                    !missing(yearlyWeather[yearIndex].actualVaporPressure[doy]
+                    )) {
 
-                    // Make sure the calculation of relative humidity will
-                    // not be executed while average temperature and/or
-                    // actual vapor pressure hold the value "SW_MISSING"
-                    if (!missing(yearlyWeather[yearIndex].temp_avg[doy]) &&
-                        !missing(
-                            yearlyWeather[yearIndex].actualVaporPressure[doy]
-                        )) {
-
-                        // Relative humidity [0-100 %]
-                        yearlyWeather[yearIndex]
-                            .r_humidity_daily[doy] = relativeHumidity1(
+                    yearlyWeather[yearIndex].r_humidity_daily[doy] =
+                        relativeHumidity1(
                             yearlyWeather[yearIndex].actualVaporPressure[doy],
                             yearlyWeather[yearIndex].temp_avg[doy]
                         );
 
+                    if (isVPfromRelHumid) {
+                        // Relative humidity inputs were checked above;
+                        // limit values > 100% that are due to the
+                        // conversion (e.g., min/max relative humidity)
+                        yearlyWeather[yearIndex].r_humidity_daily[doy] = fmin(
+                            100., yearlyWeather[yearIndex].r_humidity_daily[doy]
+                        );
+
+                    } else {
                         // Error or reset relative humidity to 100% if >100%
+                        // (e.g., dewpoint above mean temperature); actual
+                        // vapor pressure remains unchanged
                         helperPercentValue(
                             &yearlyWeather[yearIndex].r_humidity_daily[doy],
                             fixWeatherData[idFixPERCENT],
-                            "relative humidity",
+                            nameRelHumidFromVP,
                             LogInfo
                         );
                     }
@@ -1105,6 +1180,8 @@ void SW_WTH_setWeatherValues(
                 /* fixMAXRSDS if requested is applied by solar_radiation() */
                 yearlyWeather[yearIndex].shortWaveRad[doy] =
                     tempWeather[yearIndex][SHORT_WR][tempDoy];
+            } else {
+                yearlyWeather[yearIndex].shortWaveRad[doy] = SW_MISSING;
             }
         }
     }
@@ -1228,6 +1305,8 @@ series
 booleans specifying what variable has daily input on disk
 @param[in] fixWeatherData An array of flags specifying which fixes to data
     values the user requested
+@param[in] isRelHumidInputOverIce Convention of relative humidity inputs,
+    see #SW_WEATHER_INPUTS.isRelHumidInputOverIce
 @param[in] cloudcov Array of size #MAX_MONTHS holding monthly cloud cover
     values to be interpolated
 @param[in] windspeed Array of size #MAX_MONTHS holding monthly wind speed
@@ -1253,6 +1332,7 @@ void readAllWeather(
     unsigned int *dailyInputIndices,
     Bool *dailyInputFlags,
     const Bool *fixWeatherData,
+    Bool isRelHumidInputOverIce,
     double *cloudcov,
     double *windspeed,
     double *r_humidity,
@@ -1313,6 +1393,7 @@ void readAllWeather(
             n_years,
             dailyInputFlags,
             fixWeatherData,
+            isRelHumidInputOverIce,
             tempWeatherHist,
             elevation,
             0,
@@ -1338,9 +1419,10 @@ values that are used during simulations
 @param[in] cum_monthdays Monthly cumulative number of days for "current"
 year
 @param[in] days_in_month Number of days per month for "current" year
-@param[in] currYear Current year being simulated
+@param[in] currYear Calendar year of `allHist[0]`
 @param[in] n_years Number of years of weather the function will finalize
-@param[in] startDoyFirstYear First day of simulation year
+@param[in] startDoyFirstYear First output day of the first simulation year
+(same as "startstart" in SW_DOMAIN)
 @param[in] endDoyLastYr Last day of last simulation year (same as "endend"
 in SW_DOMAIN)
 @param[in] startYr Start year of the simulation
@@ -1352,6 +1434,9 @@ place
 Finalize weather values after they have been read in via
 `readAllWeather()` or `SW_WTH_read()`
 (the latter also handles (re-)allocation).
+Sets `finalized` of each year; scaling is not idempotent, so callers must not
+finalize a year again unless its raw values were read again
+(which resets `finalized`, see clear_hist_weather()).
 */
 void SW_WTH_finalize_yearly_weather(
     SW_MARKOV_INPUTS *SW_MarkovIn,
@@ -1383,8 +1468,13 @@ void SW_WTH_finalize_yearly_weather(
             currYear,
             n_years,
             w->use_humidityMonthly,
+            w->isRelHumidInputOverIce,
             w->generateWeatherMethod,
             3, // optLOCF_nMax (TODO: make this user input)
+            startYr,
+            endYr,
+            startDoyFirstYear,
+            endDoyLastYr,
             LogInfo
         );
         if (LogInfo->stopRun) {
@@ -1409,7 +1499,7 @@ void SW_WTH_finalize_yearly_weather(
     if (!trivialScaling) {
         scaleYearlyWeather(
             allHist,
-            w->startYear,
+            currYear,
             n_years,
             w->scale_temp_max,
             w->scale_temp_min,
@@ -1436,11 +1526,19 @@ void SW_WTH_finalize_yearly_weather(
         n_years,
         LogInfo
     );
+    if (LogInfo->stopRun) {
+        return; // Prematurely exit function
+    }
+
+    for (yearIndex = 0; yearIndex < n_years; yearIndex++) {
+        allHist[yearIndex].finalized = swTRUE;
+    }
 }
 
 /**
-@brief Apply temperature, precipitation, cloud cover, relative humidity, and
-wind speed scaling to daily weather values
+@brief Apply temperature, precipitation, cloud cover, wind speed,
+relative humidity, actual vapor pressure, and shortwave radiation scaling
+to daily weather values
 
 @param[in,out] allHist 1D array holding all weather data
 @param[in] startYear Start year of the simulation (and `allHist`)
@@ -1468,6 +1566,23 @@ year
 @note Daily average air temperature is re-calculated after scaling
 minimum and maximum air temperature.
 
+@note Humidity scaling is applied to actual vapor pressure
+(order: temperature, relative humidity, vapor pressure), and relative
+humidity is re-calculated from actual vapor pressure if relative humidity
+or vapor pressure are scaled:
+  - temperature scaling: actual vapor pressure changes with saturation vapor
+    pressure at average air temperature, i.e., relative humidity (and not
+    vapor pressure) is held constant (for any humidity input);
+  - relative humidity scaling: additive to relative humidity as calculated
+    from actual vapor pressure, limited to >= 0% and to <= 100%
+    (supersaturated vapor pressure, i.e., relative humidity > 100%,
+    is not increased further);
+  - vapor pressure scaling: multiplicative.
+
+Thus, actual vapor pressure and relative humidity (limited to 100%) remain
+consistent; relative humidity on days without actual vapor pressure
+(i.e., with missing air temperature) is scaled additively.
+
 @note Missing values in `allHist` remain unchanged.
 */
 void scaleYearlyWeather(
@@ -1491,6 +1606,11 @@ void scaleYearlyWeather(
     unsigned int yearIndex;
     unsigned int numDaysYear;
     unsigned int day;
+    double tempAvgUnscaled;
+    double svpVal;
+    double tempSlope;
+    double rHuncapped;
+    Bool isTempScaled;
 
     // Apply scaling parameters to each day of `allHist`
     for (yearIndex = 0; yearIndex < n_years; yearIndex++) {
@@ -1503,12 +1623,25 @@ void scaleYearlyWeather(
         for (day = 0; day < numDaysYear; day++) {
             month = doy2month(day + 1, cum_monthdays);
 
+            tempAvgUnscaled = allHist[yearIndex].temp_avg[day];
+            isTempScaled = (Bool) (!ZRO(scale_temp_max[month]) ||
+                                   !ZRO(scale_temp_min[month]));
+
             if (!missing(allHist[yearIndex].temp_max[day])) {
                 allHist[yearIndex].temp_max[day] += scale_temp_max[month];
             }
 
             if (!missing(allHist[yearIndex].temp_min[day])) {
                 allHist[yearIndex].temp_min[day] += scale_temp_min[month];
+            }
+
+            /* re-calculate average air temperature */
+            if (!missing(allHist[yearIndex].temp_max[day]) &&
+                !missing(allHist[yearIndex].temp_min[day])) {
+                allHist[yearIndex].temp_avg[day] =
+                    (allHist[yearIndex].temp_max[day] +
+                     allHist[yearIndex].temp_min[day]) /
+                    2.;
             }
 
             if (!missing(allHist[yearIndex].ppt[day])) {
@@ -1533,7 +1666,65 @@ void scaleYearlyWeather(
                 );
             }
 
-            if (!missing(allHist[yearIndex].r_humidity_daily[day])) {
+            /* Humidity: scaling is applied to actual vapor pressure, and
+               relative humidity follows (order: temperature, relative
+               humidity, vapor pressure); scaling is based on vapor pressure
+               (and not on relative humidity, which is limited to 100%)
+               so that supersaturated vapor pressure is treated continuously
+               (relative humidity is relative to liquid water internally) */
+            if (!missing(allHist[yearIndex].actualVaporPressure[day])) {
+
+                // Relative humidity is held constant under temperature scaling
+                if (isTempScaled && !missing(tempAvgUnscaled) &&
+                    !missing(allHist[yearIndex].temp_avg[day])) {
+                    allHist[yearIndex].actualVaporPressure[day] *=
+                        svp(allHist[yearIndex].temp_avg[day],
+                            swFALSE,
+                            &tempSlope) /
+                        svp(tempAvgUnscaled, swFALSE, &tempSlope);
+                }
+
+                // Additive scaling of relative humidity: limited to >= 0%
+                // and to <= 100% (unless supersaturated, which is not
+                // increased further)
+                if (!ZRO(scale_rH[month]) &&
+                    !missing(allHist[yearIndex].temp_avg[day])) {
+                    svpVal = svp(
+                        allHist[yearIndex].temp_avg[day], swFALSE, &tempSlope
+                    );
+                    rHuncapped = 100. *
+                                 allHist[yearIndex].actualVaporPressure[day] /
+                                 svpVal;
+                    allHist[yearIndex].actualVaporPressure[day] =
+                        fmin(
+                            fmax(100., rHuncapped),
+                            fmax(0., rHuncapped + scale_rH[month])
+                        ) /
+                        100. * svpVal;
+                }
+
+                allHist[yearIndex].actualVaporPressure[day] = fmax(
+                    0.0,
+                    scale_actVapPress[month] *
+                        allHist[yearIndex].actualVaporPressure[day]
+                );
+
+                // Relative humidity follows scaled vapor pressure
+                if ((!ZRO(scale_rH[month]) || !EQ(scale_actVapPress[month], 1.)
+                    ) &&
+                    !missing(allHist[yearIndex].temp_avg[day])) {
+                    allHist[yearIndex].r_humidity_daily[day] = fmin(
+                        100.,
+                        relativeHumidity1(
+                            allHist[yearIndex].actualVaporPressure[day],
+                            allHist[yearIndex].temp_avg[day]
+                        )
+                    );
+                }
+
+            } else if (!missing(allHist[yearIndex].r_humidity_daily[day])) {
+                // Relative humidity without vapor pressure (e.g., missing
+                // air temperature)
                 allHist[yearIndex].r_humidity_daily[day] = fmin(
                     100.,
                     fmax(
@@ -1544,29 +1735,12 @@ void scaleYearlyWeather(
                 );
             }
 
-            if (!missing(allHist[yearIndex].actualVaporPressure[day])) {
-                allHist[yearIndex].actualVaporPressure[day] = fmax(
-                    0.0,
-                    scale_actVapPress[month] *
-                        allHist[yearIndex].actualVaporPressure[day]
-                );
-            }
-
             if (!missing(allHist[yearIndex].shortWaveRad[day])) {
                 allHist[yearIndex].shortWaveRad[day] = fmax(
                     0.0,
                     scale_shortWaveRad[month] *
                         allHist[yearIndex].shortWaveRad[day]
                 );
-            }
-
-            /* re-calculate average air temperature */
-            if (!missing(allHist[yearIndex].temp_max[day]) &&
-                !missing(allHist[yearIndex].temp_min[day])) {
-                allHist[yearIndex].temp_avg[day] =
-                    (allHist[yearIndex].temp_max[day] +
-                     allHist[yearIndex].temp_min[day]) /
-                    2.;
             }
         }
     }
@@ -1609,6 +1783,19 @@ missing
           values for all of these variables are replaced by values created
 by the weather generator
 
+Humidity (both methods): after air temperature is imputed, missing
+actual vapor pressure is calculated from relative humidity
+(and relative humidity is re-derived from it) or missing relative humidity
+is calculated from actual vapor pressure
+(relative to liquid water and limited to 100%), i.e., humidity that could
+not be converted by SW_WTH_setWeatherValues() because air temperature was
+missing. Daily max/min relative humidity inputs are then represented by their
+mean (because daily max/min relative humidity are not retained), i.e.,
+vapor pressure is calculated with mean air temperature
+(less accurate than with max/min air temperature).
+LOCF imputes actual vapor pressure first; missing relative humidity is
+derived from (imputed) actual vapor pressure if available, otherwise LOCF.
+
 The user can specify that SOILWAT2 generates all weather without reading
 any historical weather data files from disk
 (see `weathsetup.in`: use weather generator for all weather).
@@ -1616,6 +1803,10 @@ any historical weather data files from disk
 @note `SW_MKV_today()` is called if `method` = 2
 (i.e., the weather generator is used);
 this requires that appropriate structures are initialized.
+
+@note The weather generator does not individually pick to overwrite
+any of the Tmax, Tmin, or ppt values. If any one of them is missing,
+the non-missing values, by design, will be overwritten as well.
 
 @param[in,out] allHist 1D array holding all weather data
 @param[in,out] SW_MarkovIn Struct of type SW_MARKOV_INPUTS which holds
@@ -1626,10 +1817,20 @@ values that are used during simulations
 @param[in] n_years Number of years in simulation
 @param[in] use_humidityMonthly A flag specifying if we use monthly humidity
 values
+@param[in] isRelHumidInputOverIce Convention of daily relative humidity
+    inputs, see #SW_WEATHER_INPUTS.isRelHumidInputOverIce
 @param[in] method Number to identify which method to apply to generate
     missing values (see details).
 @param[in] optLOCF_nMax Maximum number of missing days per year (e.g., 5)
     before imputation by `LOCF` throws an error.
+    Days outside the output period (before `firstOutDoy` of `simStartYr`,
+    after `lastOutDoy` of `simEndYr`) are counted separately; days beyond
+    the limit remain missing instead of causing an error
+    (see fill_weather_blocks() of SW_Control.c).
+@param[in] simStartYr First year of the simulation
+@param[in] simEndYr Last year of the simulation
+@param[in] firstOutDoy First output day of `simStartYr` (StartDoy)
+@param[in] lastOutDoy Last output day of `simEndYr` (EndDoy)
 @param[out] LogInfo Holds information on warnings and errors
 */
 void generateMissingWeather(
@@ -1639,8 +1840,13 @@ void generateMissingWeather(
     unsigned int startYear,
     unsigned int n_years,
     Bool use_humidityMonthly,
+    Bool isRelHumidInputOverIce,
     unsigned int method,
     unsigned int optLOCF_nMax,
+    TimeInt simStartYr,
+    TimeInt simEndYr,
+    TimeInt firstOutDoy,
+    TimeInt lastOutDoy,
     LOG_INFO *LogInfo
 ) {
 #if !defined(RSOILWAT) && !defined(STEPWAT)
@@ -1653,6 +1859,11 @@ void generateMissingWeather(
     unsigned int numDaysYear;
     unsigned int day;
     unsigned int nFilledLOCF;
+    unsigned int nFilledLOCFOutside;
+    TimeInt firstOutDoyYr;
+    TimeInt lastOutDoyYr;
+    Bool isOutsideDay;
+    Bool isImputedDay;
 
 #if !defined(STEPWAT)
     double yesterdayPPT = SW_WeathSim->eoy_ppt;
@@ -1707,10 +1918,22 @@ void generateMissingWeather(
         year = yearIndex + startYear;
         numDaysYear = Time_get_lastdoy_y(year);
         nFilledLOCF = 0;
+        nFilledLOCFOutside = 0;
+        Time_get_sim_doys(
+            year,
+            simStartYr,
+            simEndYr,
+            firstOutDoy,
+            lastOutDoy,
+            &firstOutDoyYr,
+            &lastOutDoyYr
+        );
 
         for (day = 0; day < numDaysYear; day++) {
 
             updateLogDate(LogInfo, year, day + 1);
+            isOutsideDay =
+                (Bool) (day + 1 < firstOutDoyYr || day + 1 > lastOutDoyYr);
 
             /* Determine variables with missing values */
             missing_Tmax = (Bool) missing(allHist[yearIndex].temp_max[day]);
@@ -1757,9 +1980,7 @@ void generateMissingWeather(
                     (Bool) missing(allHist[yearIndex].shortWaveRad[day]);
             }
 
-            // Check to see if actual vapor pressure needs to be calculated
-            if ((missing_Tmax || missing_Tmin || missing_RelHum) &&
-                method == wgLOCF) {
+            if ((missing_Tmax || missing_Tmin) && method == wgLOCF) {
                 allHist[yearIndex].temp_max[day] =
                     missing_Tmax ? yesterdayTempMax :
                                    allHist[yearIndex].temp_max[day];
@@ -1768,14 +1989,17 @@ void generateMissingWeather(
                     missing_Tmin ? yesterdayTempMin :
                                    allHist[yearIndex].temp_min[day];
 
+                // Yesterday's value may be missing (e.g., first day of
+                // input or a day reset to missing outside the output
+                // period): keep the average missing (instead of averaging
+                // the missing-value flag) so that the day is not used
                 allHist[yearIndex].temp_avg[day] =
-                    (allHist[yearIndex].temp_max[day] +
-                     allHist[yearIndex].temp_min[day]) /
-                    2.;
-
-                allHist[yearIndex].r_humidity_daily[day] =
-                    missing_RelHum ? yesterdayRelHum :
-                                     allHist[yearIndex].r_humidity_daily[day];
+                    (missing(allHist[yearIndex].temp_max[day]) ||
+                     missing(allHist[yearIndex].temp_min[day])) ?
+                        SW_MISSING :
+                        (allHist[yearIndex].temp_max[day] +
+                         allHist[yearIndex].temp_min[day]) /
+                            2.;
             }
 
             if (use_humidityMonthly) {
@@ -1785,15 +2009,57 @@ void generateMissingWeather(
                     allHist[yearIndex].r_humidity_daily[day],
                     allHist[yearIndex].temp_avg[day]
                 );
+
+            } else if (!missing(allHist[yearIndex].temp_avg[day])) {
+                // Calculate humidity that could not be calculated from
+                // daily inputs because air temperature was missing
+                // (before imputation) such that actual vapor pressure and
+                // relative humidity are consistent;
+                // relative humidity inputs (input convention; mean of
+                // max/min relative humidity if those were the inputs)
+                // are converted with mean air temperature; relative
+                // humidity is then re-derived (relative to liquid water,
+                // internal convention)
+                if (missing(allHist[yearIndex].actualVaporPressure[day]) &&
+                    !missing(allHist[yearIndex].r_humidity_daily[day])) {
+                    allHist[yearIndex].actualVaporPressure[day] =
+                        actualVaporPressure1(
+                            allHist[yearIndex].r_humidity_daily[day],
+                            allHist[yearIndex].temp_avg[day],
+                            isRelHumidInputOverIce
+                        );
+
+                    allHist[yearIndex].r_humidity_daily[day] = fmin(
+                        100.,
+                        relativeHumidity1(
+                            allHist[yearIndex].actualVaporPressure[day],
+                            allHist[yearIndex].temp_avg[day]
+                        )
+                    );
+
+                } else if (missing(allHist[yearIndex].r_humidity_daily[day]) &&
+                           !missing(allHist[yearIndex].actualVaporPressure[day]
+                           )) {
+                    allHist[yearIndex].r_humidity_daily[day] = fmin(
+                        100.,
+                        relativeHumidity1(
+                            allHist[yearIndex].actualVaporPressure[day],
+                            allHist[yearIndex].temp_avg[day]
+                        )
+                    );
+                }
             }
 
             if (method == wgLOCF) {
+                missing_RelHum =
+                    (Bool) missing(allHist[yearIndex].r_humidity_daily[day]);
                 missing_ActVP =
                     (Bool) missing(allHist[yearIndex].actualVaporPressure[day]);
             }
 
             any_missing_locf =
-                (Bool) (missing_CloudCov || missing_WindSpeed ||
+                (Bool) (missing_Tmax || missing_Tmin || missing_PPT ||
+                        missing_CloudCov || missing_WindSpeed ||
                         missing_RelHum || missing_ShortWR || missing_ActVP);
 
             if (any_missing_locf && method == wgLOCF) {
@@ -1816,6 +2082,23 @@ void generateMissingWeather(
                     missing_ActVP ? yesterdayActVP :
                                     allHist[yearIndex].actualVaporPressure[day];
 
+                // Relative humidity: consistent with (imputed) actual vapor
+                // pressure if available; otherwise, LOCF
+                if (missing_RelHum) {
+                    allHist[yearIndex].r_humidity_daily[day] =
+                        (!missing(allHist[yearIndex].actualVaporPressure[day]
+                         ) &&
+                         !missing(allHist[yearIndex].temp_avg[day])) ?
+                            fmin(
+                                100.,
+                                relativeHumidity1(
+                                    allHist[yearIndex].actualVaporPressure[day],
+                                    allHist[yearIndex].temp_avg[day]
+                                )
+                            ) :
+                            yesterdayRelHum;
+                }
+
                 allHist[yearIndex].ppt[day] =
                     missing_PPT ? 0. : allHist[yearIndex].ppt[day];
 
@@ -1823,6 +2106,7 @@ void generateMissingWeather(
                 // Throw an error if too many missing values have
                 // been replaced with non-missing values by the LOCF
                 // method per calendar year
+                isImputedDay = swFALSE;
                 if ((missing_Tmax && !missing(yesterdayTempMax)) ||
                     (missing_Tmin && !missing(yesterdayTempMin)) ||
                     (missing_PPT && !missing(allHist[yearIndex].ppt[day])) ||
@@ -1831,10 +2115,28 @@ void generateMissingWeather(
                     (missing_RelHum && !missing(yesterdayRelHum)) ||
                     (missing_ShortWR && !missing(yesterdayShortWR)) ||
                     (missing_ActVP && !missing(yesterdayActVP))) {
-                    nFilledLOCF++;
+                    isImputedDay = swTRUE;
+                    if (isOutsideDay) {
+                        nFilledLOCFOutside++;
+                    } else {
+                        nFilledLOCF++;
+                    }
                 }
 
-                if (nFilledLOCF > optLOCF_nMax) {
+                if (isImputedDay && isOutsideDay &&
+                    nFilledLOCFOutside > optLOCF_nMax) {
+                    // Too many imputed days outside the output period:
+                    // keep the day missing (filled from a complete year
+                    // if needed, see fill_weather_blocks() of SW_Control.c);
+                    // resetting mean air temperature suffices to mark the
+                    // day as missing (see SW_WTH_is_day_missing()), so other
+                    // variables are left as they are;
+                    // temperature extremes are reset as well so that
+                    // scaling does not re-calculate a non-missing average
+                    allHist[yearIndex].temp_max[day] = SW_MISSING;
+                    allHist[yearIndex].temp_min[day] = SW_MISSING;
+                    allHist[yearIndex].temp_avg[day] = SW_MISSING;
+                } else if (nFilledLOCF > optLOCF_nMax) {
                     LogError(
                         LogInfo,
                         LOGERROR,
@@ -1902,27 +2204,67 @@ void checkYearlyWeather(
     // Initialize any variables
     TimeInt year;
     TimeInt doy;
-    TimeInt numDaysInYear;
+    TimeInt firstdoy;
+    TimeInt lastdoy;
+    unsigned int inputIndex;
 
     double dailyMinTemp;
     double dailyMaxTemp;
 
-    TimeInt loopStart;
+    const size_t nInputs = 8; // Number of input variables to check
+    const char *inputNames[] = {
+        "minimum air temperature",
+        "maximum air temperature",
+        "precipitation",
+        "relative humidity",
+        "cloud cover",
+        "wind speed",
+        "shortwave radiation",
+        "actual vapor pressure"
+    };
 
     // Loop through `allHist` years
     for (year = 0; year < n_years; year++) {
-        numDaysInYear = (currStartYear < endYr) ?
-                            Time_get_lastdoy_y(year + currStartYear) :
-                            endDoyLastYr;
-        loopStart =
-            (year + currStartYear > startYr) ? 0 : startDoyFirstYear - 1;
+        Time_get_sim_doys(
+            year + currStartYear,
+            startYr,
+            endYr,
+            startDoyFirstYear,
+            endDoyLastYr,
+            &firstdoy,
+            &lastdoy
+        );
 
-        // Loop through `allHist` days
-        for (doy = loopStart; doy < numDaysInYear; doy++) {
-            updateLogDate(LogInfo, currStartYear, doy + 1);
+        // Loop through `allHist` days (base0)
+        for (doy = firstdoy - 1; doy < lastdoy; doy++) {
+            updateLogDate(LogInfo, year + currStartYear, doy + 1);
 
             dailyMaxTemp = weathHist[year].temp_max[doy];
             dailyMinTemp = weathHist[year].temp_min[doy];
+
+            const double inputValues[] = {
+                dailyMinTemp,
+                dailyMaxTemp,
+                weathHist[year].ppt[doy],
+                weathHist[year].r_humidity_daily[doy],
+                weathHist[year].cloudcov_daily[doy],
+                weathHist[year].windspeed_daily[doy],
+                weathHist[year].shortWaveRad[doy],
+                weathHist[year].actualVaporPressure[doy]
+            };
+
+            for (inputIndex = 0; inputIndex < nInputs; inputIndex++) {
+                if (!isfinite(inputValues[inputIndex])) {
+                    LogError(
+                        LogInfo,
+                        LOGERROR,
+                        "Daily %s is not finite (%f).",
+                        inputNames[inputIndex],
+                        inputValues[inputIndex]
+                    );
+                    return; // Exit function prematurely due to error
+                }
+            }
 
             if (!missing(dailyMaxTemp) && !missing(dailyMinTemp) &&
                 dailyMinTemp > dailyMaxTemp) {
@@ -2064,6 +2406,182 @@ void checkYearlyWeather(
 }
 
 /**
+@brief Is daily weather missing that a simulation requires?
+
+SOILWAT2 simulations require non-missing values of forcing variables.
+Exceptions: shortwave radiation can be missing if cloud cover is not missing
+(and vice versa); both can be missing if mean monthly shortwave radiation
+is used; relative humidity can be missing (actual vapor pressure is
+the humidity variable used by the simulation).
+
+@param[in] yearWeather Daily weather of one year
+@param[in] doy0 Day of year (base0)
+@param[in] use_shortWaveRadMonthly Flag indicating that mean monthly
+    shortwave radiation is used instead of daily shortwave radiation
+    and cloud cover, see #SW_WEATHER_INPUTS.use_shortWaveRadMonthly
+
+@return swTRUE if a required value is missing
+*/
+Bool SW_WTH_is_day_missing(
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt doy0,
+    Bool use_shortWaveRadMonthly
+) {
+    return (Bool) (missing(yearWeather->temp_avg[doy0]) ||
+                   missing(yearWeather->ppt[doy0]) ||
+                   missing(yearWeather->windspeed_daily[doy0]) ||
+                   missing(yearWeather->actualVaporPressure[doy0]) ||
+                   (!use_shortWaveRadMonthly &&
+                    missing(yearWeather->shortWaveRad[doy0]) &&
+                    missing(yearWeather->cloudcov_daily[doy0])));
+}
+
+/**
+@brief Is daily weather missing on any day of a period?
+
+@param[in] yearWeather Daily weather of one year
+@param[in] firstDoy First day of the period (base1)
+@param[in] lastDoy Last day of the period (base1)
+@param[in] use_shortWaveRadMonthly Flag indicating that mean monthly
+    shortwave radiation is used instead of daily shortwave radiation
+    and cloud cover, see #SW_WEATHER_INPUTS.use_shortWaveRadMonthly
+
+@return swTRUE if a required value is missing on any day,
+    see SW_WTH_is_day_missing()
+*/
+Bool SW_WTH_any_day_missing(
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt firstDoy,
+    TimeInt lastDoy,
+    Bool use_shortWaveRadMonthly
+) {
+    TimeInt doy;
+    Bool anyMissing = swFALSE;
+
+    for (doy = firstDoy; doy <= lastDoy && !anyMissing; doy++) {
+        anyMissing = SW_WTH_is_day_missing(
+            yearWeather, doy - 1, use_shortWaveRadMonthly
+        );
+    }
+
+    return anyMissing;
+}
+
+/**
+@brief Copy daily weather of a period from another year by calendar date
+
+Days are matched by calendar date, not by day of year: February 29 of a
+leap target year receives February 28 of a non-leap source year; February 29
+of a leap source year is not used by a non-leap target year.
+
+@param[in,out] target Daily weather of the target year
+@param[in] targetYr Calendar year of `target`
+@param[in] source Daily weather of the source year
+@param[in] sourceYr Calendar year of `source`
+@param[in] firstDoy First day of the period in the target year (base1)
+@param[in] lastDoy Last day of the period in the target year (base1)
+*/
+void SW_WTH_copy_days_by_date(
+    SW_WEATHER_HIST *target,
+    TimeInt targetYr,
+    const SW_WEATHER_HIST *source,
+    TimeInt sourceYr,
+    TimeInt firstDoy,
+    TimeInt lastDoy
+) {
+    const TimeInt doyFeb28 = 59;
+    const Bool targetLeap = isleapyear(targetYr);
+    const Bool sourceLeap = isleapyear(sourceYr);
+
+    TimeInt doy;
+    TimeInt sDoy;
+
+    for (doy = firstDoy; doy <= lastDoy; doy++) {
+        sDoy = doy;
+        if (targetLeap && !sourceLeap && doy > doyFeb28) {
+            sDoy = (doy == doyFeb28 + 1) ? doyFeb28 : doy - 1;
+        } else if (!targetLeap && sourceLeap && doy > doyFeb28) {
+            sDoy = doy + 1;
+        }
+
+        target->temp_max[doy - 1] = source->temp_max[sDoy - 1];
+        target->temp_min[doy - 1] = source->temp_min[sDoy - 1];
+        target->temp_avg[doy - 1] = source->temp_avg[sDoy - 1];
+        target->ppt[doy - 1] = source->ppt[sDoy - 1];
+        target->cloudcov_daily[doy - 1] = source->cloudcov_daily[sDoy - 1];
+        target->windspeed_daily[doy - 1] = source->windspeed_daily[sDoy - 1];
+        target->r_humidity_daily[doy - 1] = source->r_humidity_daily[sDoy - 1];
+        target->shortWaveRad[doy - 1] = source->shortWaveRad[sDoy - 1];
+        target->actualVaporPressure[doy - 1] =
+            source->actualVaporPressure[sDoy - 1];
+    }
+}
+
+/**
+@brief Finalize the weather of a year out of order
+
+Used for the source year of weather that fills days outside the output
+period (see fill_weather_blocks() of SW_Control.c); the state of the weather
+generator and of LOCF imputation is restored afterwards, so that the
+sequence of imputation of the simulated years is unchanged.
+
+@param[in,out] SW_MarkovIn Struct of type SW_MARKOV_INPUTS which holds
+    values related to temperature and weather generator
+@param[in] SW_WeatherIn Struct of type SW_WEATHER_INPUTS holding all
+    relevant information pretaining to meteorological input data
+@param[in,out] yearWeather Daily weather of `year` (as read)
+@param[in,out] SW_WeatherSim Struct of type SW_WEATHER_SIM holding all
+    relevant information pretaining to weather simulation
+@param[in] year Calendar year of `yearWeather`
+@param[in] startDoyFirstYear First output day in the first year (StartDoy)
+@param[in] endDoyLastYr Last day of the simulation in the last year
+@param[in] startYr First calendar year of the simulation
+@param[in] endYr Last calendar year of the simulation
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_WTH_finalize_weather_out_of_order(
+    SW_MARKOV_INPUTS *SW_MarkovIn,
+    SW_WEATHER_INPUTS *SW_WeatherIn,
+    SW_WEATHER_HIST *yearWeather,
+    SW_WEATHER_SIM *SW_WeatherSim,
+    TimeInt year,
+    TimeInt startDoyFirstYear,
+    TimeInt endDoyLastYr,
+    TimeInt startYr,
+    TimeInt endYr,
+    LOG_INFO *LogInfo
+) {
+    const TimeInt nYears = 1;
+    SW_MARKOV_INPUTS savedMarkov = *SW_MarkovIn;
+    SW_WEATHER_SIM savedWeatherSim = *SW_WeatherSim;
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+
+    Time_init_model(days_in_month);
+    Time_new_year(year, days_in_month, cum_monthdays);
+
+    SW_WTH_finalize_yearly_weather(
+        SW_MarkovIn,
+        SW_WeatherIn,
+        yearWeather,
+        SW_WeatherSim,
+        cum_monthdays,
+        days_in_month,
+        year,
+        nYears,
+        startDoyFirstYear,
+        endDoyLastYr,
+        startYr,
+        endYr,
+        SW_WeatherSim->trivialScaling,
+        LogInfo
+    );
+
+    *SW_MarkovIn = savedMarkov;
+    *SW_WeatherSim = savedWeatherSim;
+}
+
+/**
 @brief Clears weather history.
 @note Used by rSOILWAT2
 */
@@ -2073,6 +2591,10 @@ void clear_hist_weather(
     /* --------------------------------------------------- */
     TimeInt d;
     int weathVar;
+
+    if (!isnull(yearWeather)) {
+        yearWeather->finalized = swFALSE;
+    }
 
     for (d = 0; d < (TimeInt) (MAX_DAYS * extraStorMult); d++) {
         if (!isnull(yearWeather)) {
@@ -2138,6 +2660,10 @@ void SW_WTH_construct(
     }
 
     SW_WeatherIn->n_years = 0;
+
+    // Default: relative humidity inputs are relative to liquid water
+    // (user input via `weathsetup.in`, see SW_WTH_setup())
+    SW_WeatherIn->isRelHumidInputOverIce = swFALSE;
 }
 
 /**
@@ -2152,6 +2678,7 @@ void SW_WTH_deconstruct(SW_WEATHER_HIST **allHist) {
 
 /**
 @brief Allocate memory for `allHist` based on `n_years`
+and set all daily values to missing
 
 @param[out] allHist Array containing all historical data of a site
 @param[in] n_years Number of years in simulation
@@ -2160,9 +2687,18 @@ void SW_WTH_deconstruct(SW_WEATHER_HIST **allHist) {
 void SW_WTH_allocateAllWeather(
     SW_WEATHER_HIST **allHist, unsigned int n_years, LOG_INFO *LogInfo
 ) {
+    unsigned int yearIndex;
+
     *allHist = (SW_WEATHER_HIST *) Mem_Malloc(
         sizeof(SW_WEATHER_HIST) * n_years, "SW_WTH_allocateAllWeather", LogInfo
     );
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
+
+    for (yearIndex = 0; yearIndex < n_years; yearIndex++) {
+        clear_hist_weather(1, &(*allHist)[yearIndex], NULL);
+    }
 }
 
 /**
@@ -2232,6 +2768,36 @@ void SW_WTH_init_run(
 }
 
 /**
+@brief Store the weather of a day as the end-of-year weather
+
+The end-of-year weather is the "yesterday" with which the weather generator
+and LOCF imputation start the next year (see generateMissingWeather()).
+SW_WTH_new_day() stores the last simulated day of a year;
+SW_CTL_prepare_simulation() stores the last day of each year when it
+finalizes the weather of all years in calendar order.
+
+@param[in,out] SW_WeatherSim Struct of type SW_WEATHER_SIM holding all
+    meteorological simulation data
+@param[in] yearWeather Weather of one year
+@param[in] doy0 Day of year of the day to store (base0)
+*/
+void SW_WTH_set_eoy_weather(
+    SW_WEATHER_SIM *SW_WeatherSim,
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt doy0
+) {
+    SW_WeatherSim->eoy_temp_max = yearWeather->temp_max[doy0];
+    SW_WeatherSim->eoy_temp_min = yearWeather->temp_min[doy0];
+    SW_WeatherSim->eoy_ppt = yearWeather->ppt[doy0];
+    SW_WeatherSim->eoy_cloudCover = yearWeather->cloudcov_daily[doy0];
+    SW_WeatherSim->eoy_windSpeed = yearWeather->windspeed_daily[doy0];
+    SW_WeatherSim->eoy_relHumidity = yearWeather->r_humidity_daily[doy0];
+    SW_WeatherSim->eoy_shortWaveRad = yearWeather->shortWaveRad[doy0];
+    SW_WeatherSim->eoy_actualVaporPressure =
+        yearWeather->actualVaporPressure[doy0];
+}
+
+/**
 @brief Guarantees that today's weather will not be invalid via
 -_todays_weth().
 
@@ -2243,6 +2809,8 @@ simulation information pretaining to meteorological data
 @param[in] SW_SiteIn Struct of type SW_SITE describing the simulated site's
     input values
 @param[in] snowpack[] swe of snowpack, assuming accumulation is turned on
+@param[in] isnorth Flag specifying if the site is in the northern or
+    southern hemisphere
 @param[in] doy Day of year [1-365].
 @param[in] inYrIndex Index of the year relative to how many years of inputs
 are read in at once
@@ -2255,6 +2823,7 @@ void SW_WTH_new_day(
     SW_WEATHER_HIST *allHist,
     SW_SITE_INPUTS *SW_SiteIn,
     double snowpack[],
+    Bool isnorth,
     TimeInt doy,
     TimeInt inYrIndex,
     TimeInt endDoy,
@@ -2291,14 +2860,15 @@ void SW_WTH_new_day(
        variables. Exceptions
          1. shortwave radiation can be missing if cloud cover is not missing
          2. cloud cover can be missing if shortwave radiation is not missing
+         3. relative humidity can be missing (actual vapor pressure is the
+            humidity variable used by the simulation)
+         4. daily shortwave radiation and cloud cover can be missing if
+            mean monthly shortwave radiation is used (as daily clearness
+            index, see SW_SKY_new_year())
     */
-    if (missing(allHist[inYrIndex].temp_avg[doy0]) ||
-        missing(allHist[inYrIndex].ppt[doy0]) ||
-        missing(allHist[inYrIndex].windspeed_daily[doy0]) ||
-        missing(allHist[inYrIndex].r_humidity_daily[doy0]) ||
-        missing(allHist[inYrIndex].actualVaporPressure[doy0]) ||
-        (missing(allHist[inYrIndex].shortWaveRad[doy0]) &&
-         missing(allHist[inYrIndex].cloudcov_daily[doy0]))) {
+    if (SW_WTH_is_day_missing(
+            &allHist[inYrIndex], doy0, SW_WeatherIn->use_shortWaveRadMonthly
+        )) {
         LogError(
             LogInfo,
             LOGERROR,
@@ -2327,16 +2897,7 @@ void SW_WTH_new_day(
         allHist[inYrIndex].actualVaporPressure[doy0];
 
     if (doy == endDoy) {
-        SW_WeatherSim->eoy_temp_max = allHist[inYrIndex].temp_max[doy0];
-        SW_WeatherSim->eoy_temp_min = allHist[inYrIndex].temp_min[doy0];
-        SW_WeatherSim->eoy_ppt = allHist[inYrIndex].ppt[doy0];
-        SW_WeatherSim->eoy_cloudCover = allHist[inYrIndex].cloudcov_daily[doy0];
-        SW_WeatherSim->eoy_windSpeed = allHist[inYrIndex].windspeed_daily[doy0];
-        SW_WeatherSim->eoy_relHumidity =
-            allHist[inYrIndex].r_humidity_daily[doy0];
-        SW_WeatherSim->eoy_shortWaveRad = allHist[inYrIndex].shortWaveRad[doy0];
-        SW_WeatherSim->eoy_actualVaporPressure =
-            allHist[inYrIndex].actualVaporPressure[doy0];
+        SW_WTH_set_eoy_weather(SW_WeatherSim, &allHist[inYrIndex], doy0);
     }
 
     SW_WeatherSim->temp_avg = allHist[inYrIndex].temp_avg[doy0];
@@ -2355,6 +2916,7 @@ void SW_WTH_new_day(
             SW_WeatherSim->temp_min,
             SW_WeatherSim->temp_max,
             SW_WeatherSim->ppt,
+            isnorth,
             doy1,
             &SW_WeatherSim->rain,
             &SW_WeatherSim->snow,
@@ -2381,7 +2943,7 @@ void SW_WTH_setup(
     LOG_INFO *LogInfo
 ) {
     /* =================================================== */
-    const int nitems1 = 26;
+    const int nitems1 = 28; // One value per line of the first nitems1 lines
     const int nitems = nitems1 + MAX_MONTHS;
     FILE *f;
     int lineno = 0;
@@ -2408,6 +2970,7 @@ void SW_WTH_setup(
     const int numInDefaultVars = 9;
 
     Bool *dailyInputFlags = SW_WeatherIn->dailyInputFlags;
+    Bool monSeen[MAX_MONTHS] = {swFALSE};
 
     char *MyFileName = txtInFiles[eWeather];
     f = OpenFile(MyFileName, "r", LogInfo);
@@ -2415,8 +2978,26 @@ void SW_WTH_setup(
         return; // Exit function prematurely due to error
     }
 
-    while (GetALine(f, inbuf, MAX_FILENAMESIZE)) {
+    while (GetALine(f, inbuf, MAX_FILENAMESIZE, LogInfo)) {
         if (lineno < nitems1) {
+            // Each of these lines should contain only one value
+            x = sscanf(
+                inbuf, "%19s %19s", weathInputStrs[0], weathInputStrs[1]
+            );
+            if (x > 1) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s : Input line %d (not counting comment lines) "
+                    "is expected to contain one value but "
+                    "more than one value was found "
+                    "(check if this input file is outdated).",
+                    MyFileName,
+                    lineno + 1
+                );
+                goto closeFile;
+            }
+
             if (lineno == 1 || lineno == 2) {
                 inBufdoubleRes = sw_strtod(inbuf, MyFileName, LogInfo);
             } else {
@@ -2506,63 +3087,93 @@ void SW_WTH_setup(
             break;
 
         case 11:
-            SW_WeatherIn->dailyInputFlags[TEMP_MAX] = itob(inBufintRes);
+            SW_WeatherIn->use_shortWaveRadMonthly = itob(inBufintRes);
             break;
 
         case 12:
-            SW_WeatherIn->dailyInputFlags[TEMP_MIN] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[TEMP_MAX] = itob(inBufintRes);
             break;
 
         case 13:
-            SW_WeatherIn->dailyInputFlags[PPT] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[TEMP_MIN] = itob(inBufintRes);
             break;
 
         case 14:
-            SW_WeatherIn->dailyInputFlags[CLOUD_COV] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[PPT] = itob(inBufintRes);
             break;
 
         case 15:
-            SW_WeatherIn->dailyInputFlags[WIND_SPEED] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[CLOUD_COV] = itob(inBufintRes);
             break;
 
         case 16:
-            SW_WeatherIn->dailyInputFlags[WIND_EAST] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_SPEED] = itob(inBufintRes);
             break;
 
         case 17:
-            SW_WeatherIn->dailyInputFlags[WIND_NORTH] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_EAST] = itob(inBufintRes);
             break;
 
         case 18:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_NORTH] = itob(inBufintRes);
             break;
 
         case 19:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID_MAX] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID] = itob(inBufintRes);
             break;
 
         case 20:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID_MIN] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID_MAX] = itob(inBufintRes);
             break;
 
         case 21:
-            SW_WeatherIn->dailyInputFlags[SPEC_HUMID] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID_MIN] = itob(inBufintRes);
             break;
 
         case 22:
-            SW_WeatherIn->dailyInputFlags[TEMP_DEWPOINT] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[SPEC_HUMID] = itob(inBufintRes);
             break;
 
         case 23:
-            SW_WeatherIn->dailyInputFlags[ACTUAL_VP] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[TEMP_DEWPOINT] = itob(inBufintRes);
             break;
 
         case 24:
-            SW_WeatherIn->dailyInputFlags[SHORT_WR] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[ACTUAL_VP] = itob(inBufintRes);
             break;
 
         case 25:
+            SW_WeatherIn->dailyInputFlags[SHORT_WR] = itob(inBufintRes);
+            break;
+
+        case 26:
+            if (inBufintRes < 0 || inBufintRes >= N_DESC_RSDS) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s : Description of shortwave radiation inputs is '%d' "
+                    "(expected 0, 1, or 2).",
+                    MyFileName,
+                    inBufintRes
+                );
+                goto closeFile;
+            }
             SW_WeatherIn->desc_rsds = (unsigned int) inBufintRes;
+            break;
+
+        case 27:
+            if (inBufintRes != 0 && inBufintRes != 1) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s : Convention of relative humidity inputs is '%d' "
+                    "(expected 0 = over liquid water or 1 = over ice).",
+                    MyFileName,
+                    inBufintRes
+                );
+                goto closeFile;
+            }
+            SW_WeatherIn->isRelHumidInputOverIce = itob(inBufintRes);
             break;
 
 
@@ -2593,16 +3204,34 @@ void SW_WTH_setup(
             }
 
             for (index = 0; index < numInDefaultVars; index++) {
-                if (index == 0) {
-                    month =
-                        sw_strtoi(weathInputStrs[index], MyFileName, LogInfo);
-                } else {
+                if (index > 0) {
                     *(inDoubleVals[index - 1]) =
                         sw_strtod(weathInputStrs[index], MyFileName, LogInfo);
+                } else {
+                    month =
+                        sw_strtoi(weathInputStrs[index], MyFileName, LogInfo);
+
+                    if (month < 1 || month > MAX_MONTHS) {
+                        LogError(
+                            LogInfo,
+                            LOGERROR,
+                            "%s : Bad month %d.",
+                            MyFileName,
+                            month
+                        );
+                    } else if (monSeen[month - 1]) {
+                        LogError(
+                            LogInfo,
+                            LOGERROR,
+                            "%s : Duplicate month %d.",
+                            MyFileName,
+                            month
+                        );
+                    }
                 }
 
                 if (LogInfo->stopRun) {
-                    return; // Exit function prematurely due to error
+                    goto closeFile; // Exit function prematurely due to error
                 }
             }
 
@@ -2615,9 +3244,14 @@ void SW_WTH_setup(
             SW_WeatherIn->scale_rH[month] = rH;
             SW_WeatherIn->scale_actVapPress[month] = actVP;
             SW_WeatherIn->scale_shortWaveRad[month] = shortWaveRad;
+
+            monSeen[month] = swTRUE;
         }
 
         lineno++;
+    }
+    if (LogInfo->stopRun) {
+        goto closeFile;
     }
 
     resSNP = snprintf(
@@ -2633,12 +3267,12 @@ void SW_WTH_setup(
             "Weather input path name is too long: '%s'.",
             txtWeatherPrefix
         );
-        return; // Exit function prematurely due to error
+        goto closeFile; // Exit function prematurely due to error
     }
 
     if (lineno < nitems) {
         LogError(LogInfo, LOGERROR, "%s : Too few input lines.", MyFileName);
-        return; // Exit function prematurely due to error
+        goto closeFile; // Exit function prematurely due to error
     }
 
     // Calculate value indices for `allHist`
@@ -2652,9 +3286,18 @@ void SW_WTH_setup(
         SW_WeatherIn->use_cloudCoverMonthly,
         SW_WeatherIn->use_humidityMonthly,
         SW_WeatherIn->use_windSpeedMonthly,
+        SW_WeatherIn->use_shortWaveRadMonthly,
         dailyInputFlags,
         LogInfo
     );
+
+#if !defined(SWNETCDF)
+    // nc-based runs: checked after daily input flags are finalized,
+    // see SW_NCIN_precalc_lookups()
+    if (!LogInfo->stopRun) {
+        SW_WTH_check_cloudCover_shortWaveRad(SW_WeatherIn, LogInfo);
+    }
+#endif
 
 closeFile: { CloseFile(&f, LogInfo); }
 }
@@ -2711,6 +3354,7 @@ void check_and_update_dailyInputFlags(
     Bool use_cloudCoverMonthly,
     Bool use_humidityMonthly,
     Bool use_windSpeedMonthly,
+    Bool use_shortWaveRadMonthly,
     Bool *dailyInputFlags,
     LOG_INFO *LogInfo
 ) {
@@ -2757,12 +3401,13 @@ void check_and_update_dailyInputFlags(
     if (use_humidityMonthly) {
         if (dailyInputFlags[REL_HUMID] || dailyInputFlags[REL_HUMID_MAX] ||
             dailyInputFlags[REL_HUMID_MIN] || dailyInputFlags[SPEC_HUMID] ||
-            dailyInputFlags[ACTUAL_VP]) {
+            dailyInputFlags[TEMP_DEWPOINT] || dailyInputFlags[ACTUAL_VP]) {
 
             dailyInputFlags[REL_HUMID] = swFALSE;
             dailyInputFlags[REL_HUMID_MAX] = swFALSE;
             dailyInputFlags[REL_HUMID_MIN] = swFALSE;
             dailyInputFlags[SPEC_HUMID] = swFALSE;
+            dailyInputFlags[TEMP_DEWPOINT] = swFALSE;
             dailyInputFlags[ACTUAL_VP] = swFALSE;
             monthlyFlagPrioritized = swTRUE;
         }
@@ -2770,6 +3415,11 @@ void check_and_update_dailyInputFlags(
 
     if (use_cloudCoverMonthly && dailyInputFlags[CLOUD_COV]) {
         dailyInputFlags[CLOUD_COV] = swFALSE;
+        monthlyFlagPrioritized = swTRUE;
+    }
+
+    if (use_shortWaveRadMonthly && dailyInputFlags[SHORT_WR]) {
+        dailyInputFlags[SHORT_WR] = swFALSE;
         monthlyFlagPrioritized = swTRUE;
     }
 
@@ -2818,6 +3468,90 @@ void check_and_update_dailyInputFlags(
             "to change this if it was not the desired action."
         );
     }
+}
+
+/**
+@brief Warn about combinations of cloud cover and shortwave radiation inputs
+
+Two combinations produce a warning:
+    - Mean monthly shortwave radiation with cloud cover inputs
+      (mean monthly or daily): shortwave radiation is then based on
+      mean monthly shortwave radiation whereas net longwave radiation
+      (of potential evapotranspiration) is based on cloud cover inputs;
+      the two inputs may be inconsistent.
+    - Daily shortwave radiation with mean monthly cloud cover:
+      mean monthly cloud cover is ignored on days with shortwave radiation,
+      see SW_WTH_cloudCover_with_dailyRSDS().
+
+Without cloud cover inputs, cloud cover is estimated from
+shortwave radiation, see solar_radiation().
+
+@param[in] SW_WeatherIn Struct of type SW_WEATHER_INPUTS holding
+    meteorological input settings (with final daily input flags,
+    see check_and_update_dailyInputFlags())
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_WTH_check_cloudCover_shortWaveRad(
+    const SW_WEATHER_INPUTS *SW_WeatherIn, LOG_INFO *LogInfo
+) {
+    if (SW_WeatherIn->use_shortWaveRadMonthly &&
+        (SW_WeatherIn->use_cloudCoverMonthly ||
+         SW_WeatherIn->dailyInputFlags[CLOUD_COV])) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Mean monthly shortwave radiation is used with %s cloud cover "
+            "inputs: shortwave radiation may be inconsistent with "
+            "longwave radiation (based on cloud cover); turn off cloud cover "
+            "inputs to estimate cloud cover from shortwave radiation.",
+            SW_WeatherIn->use_cloudCoverMonthly ? "mean monthly" : "daily"
+        );
+
+    } else if (SW_WeatherIn->use_cloudCoverMonthly &&
+               SW_WeatherIn->dailyInputFlags[SHORT_WR]) {
+        LogError(
+            LogInfo,
+            LOGWARN,
+            "Daily shortwave radiation is used with mean monthly cloud cover: "
+            "mean monthly cloud cover is ignored on days with shortwave "
+            "radiation; cloud cover is estimated from shortwave radiation "
+            "on those days."
+        );
+    }
+}
+
+/**
+@brief Cloud cover of a day for radiation and potential evapotranspiration
+
+Daily shortwave radiation overrides mean monthly cloud cover:
+if mean monthly cloud cover is used and daily shortwave radiation
+is available, then cloud cover is set to missing and,
+thus, estimated from shortwave radiation by solar_radiation();
+shortwave radiation and net longwave radiation (of potential
+evapotranspiration, see petfunc()) are then based on the same cloudiness.
+Interpolated mean monthly cloud cover has no day-to-day variation, whereas
+daily shortwave radiation reflects the cloudiness of that day
+(the cloudiness function of net longwave radiation of
+ASCE-EWRI 2005 @cite ASCE2005 is also derived from measured
+shortwave radiation).
+
+Days without shortwave radiation keep cloud cover
+(interpolated from mean monthly values).
+Daily cloud cover inputs are not affected.
+
+@param[in] cloudCover Cloud cover of the day, i.e., daily input or
+    interpolated from mean monthly values, or #SW_MISSING [%]
+@param[in] rsds Daily downward surface shortwave radiation input of the day
+    or #SW_MISSING (see `desc_rsds` for units)
+@param[in] use_cloudCoverMonthly Flag indicating that mean monthly
+    cloud cover is used
+
+@return Cloud cover of the day [%] or #SW_MISSING
+*/
+double SW_WTH_cloudCover_with_dailyRSDS(
+    double cloudCover, double rsds, Bool use_cloudCoverMonthly
+) {
+    return (use_cloudCoverMonthly && !missing(rsds)) ? SW_MISSING : cloudCover;
 }
 
 /**
@@ -2883,6 +3617,7 @@ void SW_WTH_read(
             SW_WeatherIn->dailyInputIndices,
             SW_WeatherIn->dailyInputFlags,
             SW_WeatherIn->fixWeatherData,
+            SW_WeatherIn->isRelHumidInputOverIce,
             SW_SkyIn->cloudcov,
             SW_SkyIn->windspeed,
             SW_SkyIn->r_humidity,
@@ -2973,7 +3708,7 @@ void read_weather_hist(
         return;
     }
 
-    while (GetALine(f, inbuf, MAX_FILENAMESIZE)) {
+    while (GetALine(f, inbuf, MAX_FILENAMESIZE, LogInfo)) {
         lineno++;
         x = sscanf(
             inbuf,
@@ -3066,6 +3801,9 @@ void read_weather_hist(
         }
         */
     } /* end of input lines */
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
 
     // Calculate annual average temperature based on historical input
     // wh->temp_year_avg = acc / (k + 0.0);

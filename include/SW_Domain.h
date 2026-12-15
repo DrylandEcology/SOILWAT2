@@ -36,6 +36,12 @@ void SW_DOM_construct(size_t rng_seed, SW_DOMAIN *SW_Domain);
 
 void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
 
+TimeInt SW_DOM_calc_firstSimDoy(
+    TimeInt startstart, Bool spinup, TimeInt duration
+);
+
+void SW_DOM_check_time(const SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
+
 void SW_DOM_SetProgress(
     Bool isFailure,
     int progFileID,

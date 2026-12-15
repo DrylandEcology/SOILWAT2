@@ -116,6 +116,94 @@ void SW_MDL_init_run(SW_MODEL_SIM *SW_ModelSim, TimeInt startYr) {
 void SW_MDL_deconstruct(void) {}
 
 /**
+@brief Validate latitude, elevation, slope and aspect, error if they do not
+fall within range
+
+Ranges are inclusive, i.e., latitude in [-90, 90] degrees,
+elevation in [-500, 9000] m, slope in [0, 90] degrees, and
+aspect in [-180, 180] degrees.
+
+@param[in] latitude Latitude of the site [radians].
+@param[in] elevation Elevation of the site [m a.s.l.].
+@param[in] slope Slope of a site
+    between 0 (horizontal) and pi / 2 (vertical) [radians].
+@param[in] aspect Surface aspect of the site [radians].
+    A value of \ref SW_MISSING indicates no data,
+    i.e., treat it as if slope = 0;
+    South facing slope: aspect = 0, East = -pi / 2, West = pi / 2, North = ±pi.
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_MDL_validate_spatial_info(
+    double latitude,
+    double elevation,
+    double slope,
+    double aspect,
+    LOG_INFO *LogInfo
+) {
+    // Limits [degrees]
+    const double maxLat = 90.0;
+    const double minLat = -90.0;
+
+    // Limits [m a.s.l.]
+    const double maxElev = 9000.0;
+    const double minElev = -500.0;
+
+    const double maxSlope = 90.0;
+    const double minSlope = 0.0;
+
+    const double maxAspect = 180.0;
+    const double minAspect = -180.0;
+
+    if (!isfinite(latitude) || LT(latitude, minLat * deg_to_rad) ||
+        GT(latitude, maxLat * deg_to_rad)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Input for latitude is outside [%.1f, %.1f] degree range "
+            "(%f).",
+            minLat,
+            maxLat,
+            latitude * rad_to_deg
+        );
+    } else if (!isfinite(elevation) || LT(elevation, minElev) ||
+               GT(elevation, maxElev)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Input for elevation is outside [%.1f, %.1f] m range (%f).",
+            minElev,
+            maxElev,
+            elevation
+        );
+    } else if (!isfinite(slope) || LT(slope, minSlope * deg_to_rad) ||
+               GT(slope, maxSlope * deg_to_rad)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Input for slope is outside [%.1f, %.1f] degree range "
+            "(%f).",
+            minSlope,
+            maxSlope,
+            slope * rad_to_deg
+        );
+    } else if (!missing(aspect) && (LT(aspect, minAspect * deg_to_rad) ||
+                                    GT(aspect, maxAspect * deg_to_rad))) {
+        /* aspect is allowed to be missing (or NAN), but if it is not missing,
+         it must be within the valid range */
+
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Input for aspect is outside [%.1f, %.1f] degree range "
+            "(%f).",
+            minAspect,
+            maxAspect,
+            aspect * rad_to_deg
+        );
+    }
+}
+
+/**
 @brief Reads in `modelrun.in` and displays error message if file is incorrect.
 
 @param[in,out] ModelRunIn Struct of type SW_MODEL_RUN_INPUTS holding basic
@@ -157,7 +245,7 @@ void SW_MDL_read(
      and assume they're not there.
      */
     lineno = 0;
-    while (GetALine(f, inbuf, MAX_FILENAMESIZE)) {
+    while (GetALine(f, inbuf, MAX_FILENAMESIZE, LogInfo)) {
         if (lineno <= 4) {
             value = sw_strtod(inbuf, MyFileName, LogInfo);
             if (LogInfo->stopRun) {
@@ -205,6 +293,17 @@ void SW_MDL_read(
         }
         lineno++;
     }
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
+
+    SW_MDL_validate_spatial_info(
+        ModelRunIn->latitude,
+        ModelRunIn->elevation,
+        ModelRunIn->slope,
+        ModelRunIn->aspect,
+        LogInfo
+    );
 
 closeFile: { CloseFile(&f, LogInfo); }
 }
@@ -232,12 +331,20 @@ void SW_MDL_new_year(SW_MODEL_INPUTS *SW_ModelIn, SW_MODEL_SIM *SW_ModelSim) {
     /* Use complete calendar years for spinup and simulations
        Exception: user requested partial first/last year during simulation
        Note: spinup requires complete years */
-    SW_ModelSim->firstdoy =
-        (year == SW_ModelIn->startyr && !inSpinup) ? SW_ModelIn->startstart : 1;
-
-    SW_ModelSim->lastdoy = (year == SW_ModelIn->endyr && !inSpinup) ?
-                               SW_ModelIn->endend :
-                               Time_get_lastdoy_y(year);
+    if (inSpinup) {
+        SW_ModelSim->firstdoy = 1;
+        SW_ModelSim->lastdoy = Time_get_lastdoy_y(year);
+    } else {
+        Time_get_sim_doys(
+            year,
+            SW_ModelIn->startyr,
+            SW_ModelIn->endyr,
+            SW_ModelIn->firstSimDoy,
+            SW_ModelIn->endend,
+            &SW_ModelSim->firstdoy,
+            &SW_ModelSim->lastdoy
+        );
+    }
 
 #if defined(SOILWAT) && defined(SWNETCDF)
     /* Keep the day of a (re-)started simulation unless it is out of range */
@@ -250,17 +357,113 @@ void SW_MDL_new_year(SW_MODEL_INPUTS *SW_ModelIn, SW_MODEL_SIM *SW_ModelSim) {
     SW_ModelSim->doy = SW_ModelSim->firstdoy;
 #endif
 
-    /* (Base0) week and month of the previous day:
-       `notime` if the year starts today, i.e., no output of an incomplete
-       first week or month; otherwise (i.e., simulation restarts within
-       the year), continue the week and month of the previous day */
+    /* (Base0) week and month of the previous day; if the year starts today,
+       use those of today (equivalent for SW_MDL_new_day(), which only tests
+       whether today ends the week or month).
+       Output of incomplete periods is prevented by SW_MDL_is_output_period().
+       If the year starts today, set the season of today; otherwise
+       (i.e., simulation restarts within the year), continue the season. */
     if (SW_ModelSim->doy > SW_ModelSim->firstdoy) {
         SW_ModelSim->week = doy2week(SW_ModelSim->doy - 1);
         SW_ModelSim->month =
             doy2month(SW_ModelSim->doy - 1, SW_ModelSim->cum_monthdays);
     } else {
-        SW_ModelSim->week = SW_ModelSim->month = notime;
+        SW_ModelSim->week = doy2week(SW_ModelSim->doy);
+        SW_ModelSim->month =
+            doy2month(SW_ModelSim->doy, SW_ModelSim->cum_monthdays);
+        SW_ModelSim->season = SW_MDL_season_of_month(SW_ModelSim->month);
     }
+}
+
+/**
+@brief Season of a month
+
+Seasons are March-May (spring), June-August (summer),
+September-November (fall), and December-February (winter).
+
+@param[in] month Month (base0)
+
+@return Season, i.e., one of `eSW_Spring`, `eSW_Summer`, `eSW_Fall`,
+    `eSW_Winter`
+*/
+TimeInt SW_MDL_season_of_month(TimeInt month) {
+    TimeInt season = eSW_Winter;
+
+    if (month >= Mar && month <= May) {
+        season = eSW_Spring;
+    } else if (month >= Jun && month <= Aug) {
+        season = eSW_Summer;
+    } else if (month >= Sep && month <= Nov) {
+        season = eSW_Fall;
+    }
+
+    return season;
+}
+
+/**
+@brief Does an output period start on or after the first output day?
+
+Only complete periods are output: a period is complete at its start if it
+starts on or after the first output day `(firstOutYr, firstOutDoy)`;
+an incomplete last period does not end (see SW_MDL_new_day()).
+The period is the one that contains today, i.e., the day (`eSW_Day`),
+week, month, season (the December-February season starts on December 1 of
+the previous year), or year (January 1).
+
+@param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic
+    intermediate time information about the simulation run
+@param[in] pd Output period
+@param[in] firstOutYr Calendar year of the first output day
+@param[in] firstOutDoy Day of year of the first output day (base1)
+
+@return swTRUE if the period starts on or after the first output day
+*/
+Bool SW_MDL_is_output_period(
+    const SW_MODEL_SIM *SW_ModelSim,
+    OutPeriod pd,
+    TimeInt firstOutYr,
+    TimeInt firstOutDoy
+) {
+    const TimeInt *cum_monthdays = SW_ModelSim->cum_monthdays;
+    const TimeInt doy = SW_ModelSim->doy;
+    const TimeInt month = doy2month(doy, cum_monthdays);
+    const TimeInt nMonthsPerSeason = 3;
+
+    TimeInt startYr = SW_ModelSim->year;
+    TimeInt startDoy = doy;
+    TimeInt firstMonth;
+
+    switch (pd) {
+    case eSW_Week:
+        startDoy = (doy2week(doy) * WKDAYS) + 1;
+        break;
+
+    case eSW_Month:
+        startDoy = (month == Jan) ? 1 : cum_monthdays[month - 1] + 1;
+        break;
+
+    case eSW_Season:
+        if (month <= Feb) {
+            // December 1 of the previous year
+            startYr--;
+            startDoy = Time_get_lastdoy_y(startYr) - 30;
+        } else {
+            // first month of the season: Mar, Jun, Sep, or Dec
+            firstMonth = month - ((month - Mar) % nMonthsPerSeason);
+            startDoy = cum_monthdays[firstMonth - 1] + 1;
+        }
+        break;
+
+    case eSW_Year:
+        startDoy = 1;
+        break;
+
+    default: // eSW_Day
+        break;
+    }
+
+    return (Bool) (startYr > firstOutYr ||
+                   (startYr == firstOutYr && startDoy >= firstOutDoy));
 }
 
 /**
@@ -283,15 +486,15 @@ void SW_MDL_new_day(SW_MODEL_SIM *SW_ModelSim) {
         (Bool) (month == Feb || month == May || month == Aug || month == Nov);
 
     /* Determine endperiods before incrementing (base0) week and month counters.
-       Produce output only for complete weeks, months, and years.
-       Complete weeks, months, and years are time periods that are
-       not affected by a delayed start or an early end.
+       Today ends a period if it is its last day; an incomplete last period
+       (early end) does not end. Accumulators are averaged and reset at every
+       period end, but only complete periods are output, i.e., not those that
+       started before the first output day (see SW_MDL_is_output_period()).
        Note: a partial week at the end of a complete year counts as complete. */
     endperiod[eSW_Year] = (Bool) (doy == lastCalDoy);
     endperiod[eSW_Month] =
         (Bool) (month != notime && doy == cum_monthdays[month]);
-    endperiod[eSW_Season] = (Bool) (endperiod[eSW_Month] && endMonSeason &&
-                                    (month != Feb || SW_ModelSim->yearIdx > 0));
+    endperiod[eSW_Season] = (Bool) (endperiod[eSW_Month] && endMonSeason);
     endperiod[eSW_Week] =
         (Bool) (endperiod[eSW_Year] || (week != notime && doy % WKDAYS == 0));
 
@@ -299,9 +502,8 @@ void SW_MDL_new_day(SW_MODEL_SIM *SW_ModelSim) {
     SW_ModelSim->month = doy2month(SW_ModelSim->doy, cum_monthdays);
     SW_ModelSim->week = doy2week(SW_ModelSim->doy);
 
-    if (endPrevSeason ||
-        (SW_ModelSim->season == eSW_Winter && SW_ModelSim->yearIdx == 0 &&
-         SW_ModelSim->doy == cum_monthdays[Feb] + 1)) {
+    // The season advances on the day after a season ended
+    if (endPrevSeason) {
 
         switch (prevSeason) {
         case eSW_Spring:
@@ -342,12 +544,16 @@ void SW_MDL_get_ModelRun(
     SW_ModelIn->endyr = SW_Domain->endyr;           // Copy end year
     SW_ModelIn->startstart = SW_Domain->startstart; // Copy start doy
     SW_ModelIn->endend = SW_Domain->endend;         // Copy end doy
+    SW_ModelIn->firstSimDoy = SW_Domain->firstSimDoy;
 
     memcpy(
         &SW_ModelIn->SW_SpinUp,
         &SW_Domain->SW_SpinUp,
         sizeof(SW_ModelIn->SW_SpinUp)
     );
+    // Sampled spin-up years are owned by SW_Domain (not copied)
+    SW_ModelIn->SW_SpinUp.years = NULL;
+    SW_ModelIn->SW_SpinUp.nYears = 0;
 
     (void) LogInfo;
     (void) fileNames;

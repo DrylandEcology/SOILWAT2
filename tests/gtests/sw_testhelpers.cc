@@ -11,6 +11,7 @@
 #include "include/SW_Output_outarray.h" // for SW_OUT_calc_iOUToffset
 #include "include/SW_Site.h"    // for encode_str2ptf, encode_str2swrc, set...
 #include "include/SW_Weather.h" // for SW_WTH_finalize_all_weather
+#include "include/Times.h"      // for Time_get_lastdoy_y
 #include <stdio.h>              // for NULL, fprintf, stderr
 #include <stdlib.h>             // for exit
 #include <string.h>             // for strcpy
@@ -42,11 +43,11 @@ simulation after this function has set soil layers, e.g., SW_SWC_init_run()
 void create_test_soillayers(
     unsigned int nlayers,
     SW_VEGPROD_INPUTS *SW_VegProdIn,
+    SW_VEGPROD_SIM *SW_VegProdSim,
     SW_SITE_INPUTS *SW_SiteIn,
     SW_SITE_RUN_INPUTS *SW_SiteRunIn,
     SW_SITE_SIM *SW_SiteSim,
     SW_SOIL_RUN_INPUTS *SW_SoilRunIn,
-    VegTypeIn veg[],
     LOG_INFO *LogInfo
 ) {
 
@@ -114,14 +115,15 @@ void create_test_soillayers(
 
     set_soillayers(
         SW_VegProdIn,
+        SW_VegProdSim,
         SW_SiteIn,
         SW_SiteRunIn,
         SW_SiteSim,
         SW_SoilRunIn,
-        veg,
         nlayers,
         dmax,
         bulkd,
+        SW_BULK,
         f_gravel,
         evco,
         trco_tree,
@@ -159,6 +161,7 @@ void setup_SW_Site_for_tests(
 
     SW_SiteIn->stMaxDepth = 990;
     SW_SiteIn->stDeltaX = 15;
+    SW_SiteIn->use_soil_temp = swTRUE;
 
     SW_SiteIn->slow_drain_coeff = 0.02;
 
@@ -200,6 +203,63 @@ void setup_SW_Site_for_tests(
 
     SW_SiteIn->swrcpOM[0][3] = 2419.2;
     SW_SiteIn->swrcpOM[1][3] = 0.864;
+}
+
+/** Set the simulation period of a test
+
+The first and last simulation year and the last day of the last year are
+set in the domain and copied to the model inputs (as SW_MDL_get_ModelRun()
+does), i.e., both describe the same simulation period. Weather inputs that
+are already held remain unchanged.
+
+Call this function before reading weather inputs, SW_VPD_init_run_mem(),
+and SW_CTL_prepare_simulation() to keep the number of years consistent.
+
+@param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs (including
+    the model inputs, SW_DOMAIN_CONST.ModelIn)
+@param[in] startyr First simulation year
+@param[in] endyr Last simulation year
+*/
+void swtest_set_simulation_years(
+    SW_DOMAIN *SW_Domain, TimeInt startyr, TimeInt endyr
+) {
+    SW_MODEL_INPUTS *SW_ModelIn = &SW_Domain->SW_ConstInfo.ModelIn;
+
+    SW_Domain->startyr = startyr;
+    SW_Domain->endyr = endyr;
+    SW_Domain->endend = Time_get_lastdoy_y(endyr);
+
+    SW_ModelIn->startyr = SW_Domain->startyr;
+    SW_ModelIn->endyr = SW_Domain->endyr;
+    SW_ModelIn->endend = SW_Domain->endend;
+}
+
+/** Shorten the simulation period of a test to its first years
+
+The first simulation year remains unchanged; the last simulation year
+and its last day are adjusted (see swtest_set_simulation_years()).
+Weather inputs that are already held remain unchanged, i.e., the
+simulation uses the inputs of the first `nYears` years.
+
+Call this function before SW_VPD_init_run_mem() and SW_VPD_init_run_calc()
+(and before reading weather inputs, if a test does so) to keep the number of
+years consistent.
+
+@param[in,out] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs (including
+    the model inputs, SW_DOMAIN_CONST.ModelIn)
+@param[in] nYears Number of simulation years (must not exceed the number of
+    years of the current simulation period)
+
+@return Number of simulation years.
+*/
+TimeInt swtest_shorten_simulation(SW_DOMAIN *SW_Domain, TimeInt nYears) {
+    swtest_set_simulation_years(
+        SW_Domain, SW_Domain->startyr, SW_Domain->startyr + nYears - 1
+    );
+
+    return nYears;
 }
 
 /** Check command line arguments of sw_test
@@ -448,7 +508,8 @@ int setup_testGlobalSoilwatTemplate() {
     nc_close(template_SW_Domain.SW_PathInputs.ncDomFileIDs[vNCprogStatus]);
 
     /* Turn off weather inputs if SWNETCDF and nc-weather is enabled */
-    if (template_SW_Domain.netCDFInput.readInVars[eSW_InWeather][0]) {
+    if (template_SW_Domain.netCDFInput.readInVars[eSW_InWeather][0] !=
+        swFALSE) {
         template_SW_Domain.netCDFInput.readInVars[eSW_InWeather][0] = swFALSE;
     }
 #endif
@@ -486,7 +547,7 @@ int setup_testGlobalSoilwatTemplate() {
         - error messages go directly to stderr (which DeathTests use to match
        against)
     */
-    sw_wrapup_logs(0, &LogInfo);
+    sw_wrapup_logs(0, 1, &LogInfo);
     sw_init_logs(NULL, &LogInfo);
 
     n_years = template_SW_Domain.endyr - template_SW_Domain.startyr + 1;

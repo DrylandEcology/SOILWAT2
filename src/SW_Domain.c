@@ -117,6 +117,8 @@ static void alloc_dom_start_count(
 of active global suids from the local subdomain
 
 @param[in] rank Process number known to MPI for the current process (aka rank)
+@param[in] activeRank Flag indicating if the process is active based on
+domain allocation
 @param[in] isSimDomDiscrete Is simulation domain discrete (site-based)?
     Otherwise, the simulation domain is gridded.
 @param[in] nChunks A list of size NC_DIMS to hold the number of chunks that
@@ -137,6 +139,7 @@ of the subdomain
 */
 static void assign_subdomain(
     int rank,
+    Bool activeRank,
     Bool isSimDomDiscrete,
     const size_t nChunks[],
     const size_t *startY,
@@ -150,15 +153,22 @@ static void assign_subdomain(
         (isSimDomDiscrete) ? (size_t) rank : rank / nChunks[1];
     const size_t chunkX = (isSimDomDiscrete) ? 0 : rank % nChunks[1];
 
-    domStartIndexProg[0] = startY[chunkYX];
+    if (activeRank) {
+        domStartIndexProg[0] = startY[chunkYX];
 
-    // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
-    domStartIndexProg[1] = (isSimDomDiscrete) ? 0 : startX[chunkX];
+        // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
+        domStartIndexProg[1] = (isSimDomDiscrete) ? 0 : startX[chunkX];
 
-    // NOLINTBEGIN(clang-analyzer-core.NullDereference)
-    domCountsProg[0] = countY[chunkYX];
-    domCountsProg[1] = (isSimDomDiscrete) ? 0 : countX[chunkX];
-    // NOLINTEND(clang-analyzer-core.NullDereference)
+        // NOLINTBEGIN(clang-analyzer-core.NullDereference)
+        domCountsProg[0] = countY[chunkYX];
+        domCountsProg[1] = (isSimDomDiscrete) ? 0 : countX[chunkX];
+        // NOLINTEND(clang-analyzer-core.NullDereference)
+    } else {
+        domStartIndexProg[0] = 0;
+        domStartIndexProg[1] = 0;
+        domCountsProg[0] = 0;
+        domCountsProg[1] = 0;
+    }
 }
 
 /*
@@ -324,6 +334,7 @@ static void calc_subdomain_start_counts(
 @brief Divide a given gridded domain into subdomains/subrectangles
 to provide to each process
 
+@param[in] rank Process number known to MPI for the current process (aka rank)
 @param[in] worldSize Total number of processes that the MPI run has created
 (only relevant with SWMPI enabled)
 @param[in] ySize Size of the latitude/y dimension
@@ -333,40 +344,67 @@ chunk size when creating/writing to output files; return with the
 array filled
 @param[out] nChunks A list of size NC_DIMS to hold the number of chunks that
 will be contained in the lat and lon directions
+@param[out] activeRank A flag indicating if the process is active based on
+domain allocation of this function
 */
 static void divide_domain_subrects(
+    int rank,
     size_t worldSize,
     size_t ySize,
     size_t xSize,
     size_t spaceChunks[],
-    size_t nChunks[]
+    size_t nChunks[],
+    Bool *activeRank
 ) {
     size_t bestNChunksY = worldSize;
     size_t bestNChunksX = 1;
     size_t height;
     size_t width;
-    size_t bestDiff = bestNChunksY - bestNChunksX;
-    size_t currDiff;
+    size_t diff;
+    size_t bestDiff = SIZE_MAX;
+    size_t procs;
+    size_t activeProcs = 0;
 
-    for (height = 1; height < worldSize; height++) {
-        width = worldSize / height;
+    for (procs = worldSize; procs >= 1 && activeProcs == 0; procs--) {
+        for (height = 1; height * height <= procs; height++) {
+            if (procs % height != 0) {
+                continue;
+            }
 
-        currDiff = height - width;
-        if (worldSize % height == 0 &&
-            abs((int) currDiff) < abs((int) bestDiff)) {
+            width = procs / height;
 
-            bestNChunksY = height;
-            bestNChunksX = width;
+            if (height <= ySize && width <= xSize) {
+                diff = (height > width) ? height - width : width - height;
 
-            bestDiff = bestNChunksY - bestNChunksX;
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    bestNChunksY = height;
+                    bestNChunksX = width;
+                    activeProcs = procs;
+                }
+            }
+
+            if (width <= ySize && height <= xSize) {
+                diff = (height > width) ? height - width : width - height;
+
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    bestNChunksY = width;
+                    bestNChunksX = height;
+                    activeProcs = procs;
+                }
+            }
         }
     }
+
 
     nChunks[0] = bestNChunksY;
     nChunks[1] = bestNChunksX;
 
     spaceChunks[0] = ySize / bestNChunksY;
     spaceChunks[1] = xSize / bestNChunksX;
+
+    *activeRank = (Bool) ((size_t) rank < activeProcs);
 }
 #endif
 
@@ -400,6 +438,7 @@ static void get_subdomains(
     size_t *countsX = NULL;
     size_t nChunks[NC_DIMS] = {0};
     Bool allocBothArrs = (Bool) !isSimDomDiscrete;
+    Bool activeRank = swTRUE;
 
     if ((isSimDomDiscrete && worldSize > sSize) ||
         (!isSimDomDiscrete && worldSize > ySize * xSize)) {
@@ -434,8 +473,20 @@ static void get_subdomains(
     } else {
         // Otherwise, the domain needs to be split into subrectangles
         divide_domain_subrects(
-            worldSize, ySize, xSize, SW_Domain->spaceChunk, nChunks
+            SW_Domain->rank,
+            worldSize,
+            ySize,
+            xSize,
+            SW_Domain->spaceChunk,
+            nChunks,
+            &activeRank
         );
+
+        if (!activeRank) {
+            LogError(
+                LogInfo, LOGWARN, "Process will idle due to domain allocation."
+            );
+        }
     }
 
     // Allocate start/count arrays
@@ -483,6 +534,7 @@ static void get_subdomains(
     // Get the start and end values that pertain to the process
     assign_subdomain(
         SW_Domain->rank,
+        activeRank,
         isSimDomDiscrete,
         nChunks,
         startsY,
@@ -535,9 +587,10 @@ freeMem:
 @brief Interface function to get the starting day of the simulation from
 progress file
 
+The version of an existing cache file is checked first,
+because this is the first time that values are read from it.
+
 @param[in] cacheFileName Name of the program's generated cache file
-@param[in] progTimeVarID Identifier of the variable within the target
-netCDF that the progress day resides
 @param[out] startDay Start day value read from progress file
 @param[out] LogInfo Holds information dealing with logfile output
 */
@@ -549,10 +602,63 @@ static void get_start_sim_day(
 
 #if defined(SWNETCDF)
     if (FileExists(cacheFileName)) {
+        SW_NCIN_validate_cache_version(cacheFileName, LogInfo);
+        checkReturn(LogInfo->stopRun);
+
         SW_NCIN_get_start_sim_day((char *) cacheFileName, startDay, LogInfo);
     }
 #else
     (void) cacheFileName;
+    (void) LogInfo;
+#endif
+}
+
+/**
+@brief Interface function to get the previous settings SOILWAT2 ran with in
+nc/mpi-mode in a previous run
+
+@param[in] cacheFileName Name of the program's generated cache file
+@param[out] prevStartYr The recorded start year of the previous program run
+@param[out] prevEndYr The recorded end year of the previous program run
+@param[out] prevStartDoy The recorded start doy used in the previous program run
+@param[out] prevEndDoy The recorded end doy used in the previous program run
+@param[out] prevFirstSimDoy The recorded first simulated day of the first
+    year (see \ref SW_DOMAIN.firstSimDoy) of the previous program run
+@param[out] prevSpinupLastYr The recorded last sampled spin-up year
+    of the previous program run (0 if none)
+@param[out] LogInfo Holds information dealing with logfile output
+*/
+static void get_prev_time_settings(
+    const char *cacheFileName,
+    const TimeInt *prevStartYr,
+    const TimeInt *prevEndYr,
+    const TimeInt *prevStartDoy,
+    const TimeInt *prevEndDoy,
+    const TimeInt *prevFirstSimDoy,
+    const TimeInt *prevSpinupLastYr,
+    LOG_INFO *LogInfo
+) {
+#if defined(SWNETCDF)
+    if (FileExists(cacheFileName)) {
+        SW_NCIN_get_prev_settings(
+            (char *) cacheFileName,
+            (TimeInt *) prevStartYr,
+            (TimeInt *) prevEndYr,
+            (TimeInt *) prevStartDoy,
+            (TimeInt *) prevEndDoy,
+            (TimeInt *) prevFirstSimDoy,
+            (TimeInt *) prevSpinupLastYr,
+            LogInfo
+        );
+    }
+#else
+    (void) cacheFileName;
+    (void) prevStartYr;
+    (void) prevEndYr;
+    (void) prevStartDoy;
+    (void) prevEndDoy;
+    (void) prevFirstSimDoy;
+    (void) prevSpinupLastYr;
     (void) LogInfo;
 #endif
 }
@@ -655,7 +761,8 @@ Bool SW_DOM_CheckProgress(
 }
 
 /**
-@brief Create an empty progress netCDF
+@brief Create the progress netCDF or add the progress variable if it is
+missing (see `SW_NCIN_create_progress()`)
 
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
     temporal/spatial information for a set of simulation runs
@@ -701,14 +808,19 @@ void SW_DOM_construct(size_t rng_seed, SW_DOMAIN *SW_Domain) {
     SW_Domain->nActiveSuidsProc = 1;
     SW_Domain->nActiveSuidsTot = 1;
     SW_Domain->nErrBeforeFail = 1;
-    SW_Domain->startSimDay = SW_Domain->startstart;
+    // Domain inputs are read (or set by rSOILWAT2) before construction
+    SW_Domain->firstSimDoy = SW_DOM_calc_firstSimDoy(
+        SW_Domain->startstart,
+        SW_Domain->SW_SpinUp.spinup,
+        SW_Domain->SW_SpinUp.duration
+    );
+    SW_Domain->startSimDay = 1;
     SW_Domain->endSimDay = 0;
+    SW_Domain->SW_SpinUp.lastYear = 0; // spin-up has not run
     SW_Domain->nSitesInSubDom = 1;
 
 #if defined(SWNETCDF)
     int inKey;
-    int outKey;
-    int pd;
 
     SW_Domain->spaceChunk[0] = SW_Domain->spaceChunk[1] = 0;
 
@@ -718,18 +830,12 @@ void SW_DOM_construct(size_t rng_seed, SW_DOMAIN *SW_Domain) {
         SW_Domain->domCounts[inKey][0] = SW_Domain->domCounts[inKey][1] = 0;
     }
 
-    ForEachOutKey(outKey) {
-        ForEachOutPeriod(pd) {
-            SW_Domain->OutDom.netCDFOutput.runOutFileIndex[inKey][pd] = 0;
-            SW_Domain->OutDom.netCDFOutput.outTempStart[inKey][pd] = 0;
-        }
-    }
-
     SW_Domain->SW_PathInputs.weathStartFileIndex = 0;
 
     SW_Domain->availMemory = 0;
 #endif
 
+    /* Initialize output domain including netCDFOutput */
     SW_OUTDOM_construct(&SW_Domain->OutDom);
 }
 
@@ -782,11 +888,7 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         swTRUE,
         swTRUE,
         swTRUE,
-#if defined(SWMPI)
-        swTRUE
-#else
         swFALSE
-#endif
     };
     Bool hasKeys[NUM_DOM_IN_KEYS] = {swFALSE};
 
@@ -811,7 +913,7 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     }
 
     // Set SW_DOMAIN
-    while (GetALine(f, inbuf, LARGE_VALUE)) {
+    while (GetALine(f, inbuf, LARGE_VALUE, LogInfo)) {
         scanRes = sscanf(inbuf, "%16s %s", key, value);
 
         if (scanRes < 2) {
@@ -1010,7 +1112,9 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
             break;
         }
     }
-
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
 
     // Check if all required input was provided
     check_requiredKeys(
@@ -1030,14 +1134,6 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     if (!hasKeys[keyID]) {
         LogError(LogInfo, LOGWARN, "Domain.in: Missing Start Day - using 1\n");
         SW_Domain->startstart = 1;
-    } else if (SW_Domain->startstart > 1) {
-        LogError(
-            LogInfo,
-            LOGWARN,
-            "%s: StartDoy value is > 1, this is currently not fully supported "
-            "and may result in unexpected outputs.",
-            MyFileName
-        );
     }
 
     // Check end day of year
@@ -1054,6 +1150,12 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
             "Domain.in: Missing End Day - using %d\n",
             SW_Domain->endend
         );
+    }
+
+    // Set default for the limit of failed sites
+    keyID = key_to_id("MaxPercSimErrors", possibleKeys, NUM_DOM_IN_KEYS);
+    if (!hasKeys[keyID]) {
+        SW_Domain->maxPercSimErrors = 50.;
     }
 
     // Check bounding box coordinates
@@ -1078,19 +1180,93 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         );
     }
 
-    // Check if scope value is out of range
-    if (SW_Domain->SW_SpinUp.scope < 1 ||
-        SW_Domain->SW_SpinUp.scope > (SW_Domain->endyr - SW_Domain->startyr)) {
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
+
+    // Check start day and spin-up scope
+    SW_DOM_check_time(SW_Domain, LogInfo);
+
+closeFile: { CloseFile(&f, LogInfo); }
+}
+
+/**
+@brief First simulated day of the first year
+
+With spin-up and `StartDoy > 1`, the simulation continues the spin-up through
+days `1 ... StartDoy - 1` of the first year (the "bridge", without output),
+i.e., starts on day 1; otherwise, it starts on StartDoy.
+
+@param[in] startstart First day of output in the first year (StartDoy)
+@param[in] spinup Spin-up is requested
+@param[in] duration Spin-up duration [years]
+
+@return First simulated day of the first year (base1)
+*/
+TimeInt SW_DOM_calc_firstSimDoy(
+    TimeInt startstart, Bool spinup, TimeInt duration
+) {
+    return (spinup && duration > 0) ? 1 : startstart;
+}
+
+/**
+@brief Check the temporal domain
+
+Checks that StartDoy is a valid day of StartYear (and not after EndDoy in a
+single-year simulation) and that spin-up, if any, can sample its scope from
+complete simulation years (see Time_get_complete_years()).
+
+Used by SOILWAT2 (SW_DOM_read()) and by rSOILWAT2 after it set the domain.
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_DOM_check_time(const SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
+    TimeInt nComplete;
+    TimeInt firstCompleteYr;
+    TimeInt lastCompleteYr;
+    const SW_SPINUP *SpinUp = &SW_Domain->SW_SpinUp;
+
+    if (SW_Domain->startstart < 1 ||
+        SW_Domain->startstart > Time_get_lastdoy_y(SW_Domain->startyr) ||
+        (SW_Domain->startyr == SW_Domain->endyr &&
+         SW_Domain->startstart > SW_Domain->endend)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "%s: Invalid Scope (N = %d) for spinup",
-            MyFileName,
-            SW_Domain->SW_SpinUp.scope
+            "Invalid first day of simulation: StartDoy = %u "
+            "(StartYear = %u, EndYear = %u, EndDoy = %u).",
+            SW_Domain->startstart,
+            SW_Domain->startyr,
+            SW_Domain->endyr,
+            SW_Domain->endend
         );
+        return; // Exit function prematurely due to error
     }
 
-closeFile: { CloseFile(&f, LogInfo); }
+    nComplete = Time_get_complete_years(
+        SW_Domain->startyr,
+        SW_Domain->endyr,
+        SW_Domain->startstart,
+        SW_Domain->endend,
+        &firstCompleteYr,
+        &lastCompleteYr
+    );
+
+    if (SpinUp->duration > 0 &&
+        (SpinUp->scope < 1 || SpinUp->scope > nComplete)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Invalid Scope (N = %u) for spinup: spin-up samples from the "
+            "first N complete simulation years, but there are %u complete "
+            "years (a partial first or last year is not complete).",
+            SpinUp->scope,
+            nComplete
+        );
+        return; // Exit function prematurely due to error
+    }
 }
 
 /**
@@ -1141,12 +1317,16 @@ void SW_DOM_SetProgress(
 void SW_DOM_SimSet(
     int worldSize, TimeInt runSimDayLen, SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo
 ) {
-    const TimeInt startTimeVal = 0;
-
     TimeInt endDay;
     TimeInt endDayCalc;
-    TimeInt tempStartDoy;
     Bool simDomDiscrete = SW_Domain->isSimDomDiscrete;
+    TimeInt prevStartYr = SW_Domain->startyr;
+    TimeInt prevEndYr = SW_Domain->endyr;
+    TimeInt prevStartDoy = SW_Domain->startstart;
+    TimeInt prevEndDoy = SW_Domain->endend;
+    TimeInt prevFirstSimDoy = SW_Domain->firstSimDoy;
+    TimeInt prevSpinupLastYr = 0;
+    Bool validEnd;
 
     char *cacheFileName = SW_Domain->SW_PathInputs.txtInFiles[eNCCache];
 
@@ -1159,27 +1339,75 @@ void SW_DOM_SimSet(
     get_start_sim_day(cacheFileName, &SW_Domain->startSimDay, LogInfo);
     checkReturn(LogInfo->stopRun);
 
+    get_prev_time_settings(
+        cacheFileName,
+        &prevStartYr,
+        &prevEndYr,
+        &prevStartDoy,
+        &prevEndDoy,
+        &prevFirstSimDoy,
+        &prevSpinupLastYr,
+        LogInfo
+    );
+    checkReturn(LogInfo->stopRun);
+
+    // Last day of the simulation day counter (base1, day 1 is firstSimDoy)
     endDay = Time_years_to_days(
         SW_Domain->startyr,
         SW_Domain->endyr,
-        SW_Domain->startstart,
+        SW_Domain->firstSimDoy,
         SW_Domain->endend
     );
 
+    validEnd = (Bool) (SW_Domain->endyr >= prevEndYr &&
+                       (SW_Domain->endend >= prevEndDoy ||
+                        SW_Domain->endyr > prevEndYr));
+
     if (SW_Domain->startSimDay > endDay) {
         LogError(LogInfo, LOGERROR, "All simulation days completed.");
+    } else if (!validEnd || prevStartYr != SW_Domain->startyr ||
+               prevStartDoy != SW_Domain->startstart) {
 
-        return;
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "At least one time start/end setting is different from a previous "
+            "run (new vs. old): "
+            "StartYear: %u vs. %u, EndYear: %u < %u, StartDoy: %u vs. %u, "
+            "EndDoy: %u < %u (this is allowed to be smaller than a previous "
+            "run if the new EndYear > the old value).",
+            SW_Domain->startyr,
+            prevStartYr,
+            SW_Domain->endyr,
+            prevEndYr,
+            SW_Domain->startstart,
+            prevStartDoy,
+            SW_Domain->endend,
+            prevEndDoy
+        );
+    } else if (prevFirstSimDoy != SW_Domain->firstSimDoy) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The first simulated day differs from a previous run "
+            "(new vs. old: %u vs. %u); spin-up with StartDoy > 1 simulates "
+            "from day 1 of StartYear: was spin-up turned on or off?",
+            SW_Domain->firstSimDoy,
+            prevFirstSimDoy
+        );
     }
+    checkReturn(LogInfo->stopRun);
 
-    tempStartDoy = SW_Domain->startSimDay;
-    SW_Domain->SW_ConstInfo.ModelSim.year =
-        Time_sim_day_to_year(SW_Domain->startyr, &tempStartDoy);
-    SW_Domain->SW_ConstInfo.ModelSim.doy = tempStartDoy;
+    // Spin-up does not run again when a simulation continues
+    SW_Domain->SW_SpinUp.lastYear = prevSpinupLastYr;
 
-    if (tempStartDoy == startTimeVal) {
-        SW_Domain->SW_ConstInfo.ModelSim.doy = SW_Domain->startstart;
-    }
+    Time_sim_day_to_date(
+        SW_Domain->startyr,
+        SW_Domain->firstSimDoy,
+        SW_Domain->startSimDay,
+        &SW_Domain->SW_ConstInfo.ModelSim.year,
+        &SW_Domain->SW_ConstInfo.ModelSim.doy
+    );
 
     SW_Domain->endSimDay = endDay;
     if (runSimDayLen > 0) {
@@ -1198,15 +1426,50 @@ void SW_DOM_SimSet(
 #endif
 }
 
+/**
+@brief Copy a domain
+
+This is a deep copy except for the per-key netCDF information of output
+variables, which is not copied: a source that holds it is an error
+(see `SW_NCOUT_deepCopy()` for the reasons).
+This function is used only by the unit-test fixture.
+
+@param[in] source Source domain
+@param[out] dest Destination domain
+@param[out] LogInfo Holds information on warnings and errors
+*/
 void SW_DOM_deepCopy(SW_DOMAIN *source, SW_DOMAIN *dest, LOG_INFO *LogInfo) {
 
     memcpy(dest, source, sizeof(*dest));
+    dest->SW_SpinUp.years = NULL; // copied below
+    dest->SW_SpinUp.nYears = 0;
 
     SW_OUTDOM_deepCopy(&source->OutDom, &dest->OutDom, LogInfo);
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
 
     SW_F_deepCopy(&source->SW_PathInputs, &dest->SW_PathInputs, LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
+    }
+
+    if (!isnull(source->SW_SpinUp.years)) {
+        dest->SW_SpinUp.years = (TimeInt *) Mem_Malloc(
+            sizeof(TimeInt) * source->SW_SpinUp.nYears,
+            "SW_DOM_deepCopy",
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        memcpy(
+            dest->SW_SpinUp.years,
+            source->SW_SpinUp.years,
+            sizeof(TimeInt) * source->SW_SpinUp.nYears
+        );
+        dest->SW_SpinUp.nYears = source->SW_SpinUp.nYears;
     }
 
 #if defined(SWNETCDF)
@@ -1216,10 +1479,10 @@ void SW_DOM_deepCopy(SW_DOMAIN *source, SW_DOMAIN *dest, LOG_INFO *LogInfo) {
 
     SW_NC_deepCopy(
         source->nActiveSuidsProc,
-        &dest->OutDom.netCDFOutput,
-        &dest->netCDFInput,
         &source->OutDom.netCDFOutput,
         &source->netCDFInput,
+        &dest->OutDom.netCDFOutput,
+        &dest->netCDFInput,
         LogInfo
     );
     if (LogInfo->stopRun) {
@@ -1256,6 +1519,9 @@ void SW_DOM_init_ptrs(SW_DOMAIN *SW_Domain) {
 
     SW_F_init_ptrs(&SW_Domain->SW_PathInputs);
 
+    SW_Domain->SW_SpinUp.years = NULL;
+    SW_Domain->SW_SpinUp.nYears = 0;
+
 #if defined(SWNETCDF)
     SW_NCIN_init_ptrs(&SW_Domain->netCDFInput);
 
@@ -1270,6 +1536,12 @@ void SW_DOM_deconstruct(SW_DOMAIN *SW_Domain) {
     unsigned int i;
 
     SW_F_deconstruct(&SW_Domain->SW_PathInputs);
+
+    if (!isnull(SW_Domain->SW_SpinUp.years)) {
+        free((void *) SW_Domain->SW_SpinUp.years);
+        SW_Domain->SW_SpinUp.years = NULL;
+    }
+    SW_Domain->SW_SpinUp.nYears = 0;
 
 #if defined(SWNETCDF)
     size_t site;
@@ -1423,11 +1695,12 @@ size_t SW_DOM_calc_dyn_mem(SW_DOMAIN *SW_Domain) {
     // SW_PATH_INPUTS memory
     for (file = 0; file < SW_NFILES; file++) {
         totDomSize +=
-            (strlen(SW_PathInputs->txtInFiles[file] + 1) * sizeof(char));
+            (strlen(SW_PathInputs->txtInFiles[file]) + 1) * sizeof(char);
     }
 
-    totDomSize +=
-        SW_NCIN_calc_dyn_mem(SW_netCDFIn, SW_PathInputs, nSites, n_years);
+    totDomSize += SW_NCIN_calc_dyn_mem(
+        SW_netCDFIn, SW_PathInputs, nSites, n_years, SW_Domain->startstart
+    );
     totDomSize += SW_NCOUT_calc_output_sizes(SW_Domain);
 
     return totDomSize;

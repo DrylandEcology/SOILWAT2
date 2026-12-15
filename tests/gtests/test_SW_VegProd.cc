@@ -1,17 +1,18 @@
 #include "include/generic.h"        // for Bool, swTRUE, swFALSE, GT
 #include "include/SW_Carbon.h"      // for SW_CBN_deconstruct, SW_CBN_alloc_ppm
-#include "include/SW_Control.h"     // for SW_CTL_clear_model
+#include "include/SW_Control.h"     // for SW_CTL_clear_model, SW_CTL_init_run
 #include "include/SW_datastructs.h" // for SW_CLIMATE_CLIM, SW_CLIMATE...
 #include "include/SW_Defines.h"     // for SW_MISSING, NVEGTYPES, ForE...
 #include "include/SW_Main_lib.h"    // for sw_fail_on_error
 #include "include/SW_Model.h"       // for SW_MDL_new_year
 #include "include/SW_VegProd.h"     // for estimatePotNatVegComposition
 #include "include/SW_Weather.h"     // for calcSiteClimate, SW_WTH_read
-#include "include/Times.h"          // for Aug
+#include "include/Times.h"          // for Aug, isleapyear
 #include "tests/gtests/sw_testhelpers.h" // for VegProdFixtureTest, tol6, tol3
 #include "gmock/gmock.h"                 // for HasSubstr, MakePredicateFor...
 #include "gtest/gtest.h"                 // for Test, Message, TestPartResul...
 #include <stddef.h>                      // for NULL
+#include <string.h>                      // for memcmp, memcpy, memset
 
 using ::testing::HasSubstr;
 
@@ -63,12 +64,12 @@ void calcGrassCoverFromL0(double grass[], const double L0[]) {
     }
 }
 
-void assert_decreasing_SWPcrit(SW_VEGPROD_INPUTS *SW_VegProdIn) {
+void assert_decreasing_SWPcrit(SW_VEGPROD_SIM *SW_VegProdSim) {
     int rank;
     int vegtype;
 
     for (rank = 0; rank < NVEGTYPES - 1; rank++) {
-        vegtype = SW_VegProdIn->rank_SWPcrits[rank];
+        vegtype = SW_VegProdSim->rank_SWPcrits[rank];
 
         /*
         sw_printf("Rank=%d is vegtype=%d with SWPcrit=%f\n",
@@ -79,8 +80,9 @@ void assert_decreasing_SWPcrit(SW_VEGPROD_INPUTS *SW_VegProdIn) {
         // Check that SWPcrit of `vegtype` is larger or equal to
         // SWPcrit of the vegetation type with the next larger rank
         ASSERT_GE(
-            SW_VegProdIn->critSoilWater[vegtype],
-            SW_VegProdIn->critSoilWater[SW_VegProdIn->rank_SWPcrits[rank + 1]]
+            SW_VegProdSim->veg.critSoilWater[vegtype],
+            SW_VegProdSim->veg
+                .critSoilWater[SW_VegProdSim->rank_SWPcrits[rank + 1]]
         );
     }
 }
@@ -147,7 +149,8 @@ TEST(VegProdTest, VegProdConstructor) {
     );
     SW_VPD_init_ptrs(&sw.VegProdSim);
 
-    // Provide values for variables utilized by SW_VPD_init_run_calc)
+    // Provide values for variables utilized by SW_VPD_init_run_mem() and
+    // SW_VPD_init_run_calc()
     sw.ModelIn->startyr = 1980;
     sw.ModelIn->endyr = 1981;
     n_years = sw.ModelIn->endyr - sw.ModelIn->startyr + 1;
@@ -155,7 +158,7 @@ TEST(VegProdTest, VegProdConstructor) {
     sw.RunIn.ModelRunIn.isnorth = swTRUE;
     sw.VegProdIn->veg_method = 0;
     sw.SiteIn->methodMaxDepthSoilTemperature = 0;
-    sw.ModelSim->yearIdxSpinSim = 0;
+    sw.RunIn.VegProdRunIn.bare_cov.fCover = 1.; // sum of cover must be > 0
 
     SW_VPD_init_run_mem(
         sw.VegProdIn->veg_method,
@@ -167,7 +170,7 @@ TEST(VegProdTest, VegProdConstructor) {
     );
 
     SW_VPD_init_run_calc(&sw, &LogInfo);
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     ForEachVegType(k) {
         for (yrIdx = 0; yrIdx < n_years; yrIdx++) {
@@ -182,6 +185,38 @@ TEST(VegProdTest, VegProdConstructor) {
     }
 
     SW_VPD_deconstruct(&sw.VegProdSim);
+}
+
+// Test normalization of fractional cover inputs
+TEST(VegProdTest, VegProdFixCoverInputs) {
+    SW_VEGPROD_RUN_INPUTS VegProdRunIn;
+    LOG_INFO LogInfo;
+    // Initialize logs and silence warn/error reporting
+    sw_init_logs(NULL, &LogInfo);
+
+    memset(&VegProdRunIn, 0, sizeof(SW_VEGPROD_RUN_INPUTS));
+
+    // Error if the sum of cover is zero (cannot be normalized)
+    fixVegCoverInputs(&VegProdRunIn, &LogInfo);
+
+    EXPECT_TRUE(LogInfo.stopRun);
+    EXPECT_THAT(
+        LogInfo.errorMsg,
+        HasSubstr("Sum of fractional land cover inputs (0.000000) must be > 0.")
+    );
+    EXPECT_DOUBLE_EQ(VegProdRunIn.bare_cov.fCover, 0.);
+
+    // Normalize if the sum of cover is positive
+    sw_init_logs(NULL, &LogInfo);
+
+    VegProdRunIn.bare_cov.fCover = 1.;
+    VegProdRunIn.veg.cov[SW_SHRUB].fCover = 3.;
+
+    fixVegCoverInputs(&VegProdRunIn, &LogInfo);
+
+    EXPECT_FALSE(LogInfo.stopRun);
+    EXPECT_DOUBLE_EQ(VegProdRunIn.bare_cov.fCover, 0.25);
+    EXPECT_DOUBLE_EQ(VegProdRunIn.veg.cov[SW_SHRUB].fCover, 0.75);
 }
 
 // Test the application of the biomass CO2-effect
@@ -227,29 +262,31 @@ TEST(VegProdTest, VegProdSumming) {
 TEST_F(VegProdFixtureTest, VegProdrank) {
     int k;
     // Check `get_critical_rank` for normal inputs, e.g., -2.0, -2.0, -3.5, -3.9
-    get_critical_rank(SW_Run.VegProdIn);
-    assert_decreasing_SWPcrit(SW_Run.VegProdIn);
+    get_critical_rank(&SW_Run.VegProdSim);
+    assert_decreasing_SWPcrit(&SW_Run.VegProdSim);
 
 
     // Check `get_critical_rank` for constant values
-    ForEachVegType(k) { SW_Run.VegProdIn->critSoilWater[k] = 0.; }
+    ForEachVegType(k) { SW_Run.VegProdSim.veg.critSoilWater[k] = 0.; }
 
-    get_critical_rank(SW_Run.VegProdIn);
-    assert_decreasing_SWPcrit(SW_Run.VegProdIn);
+    get_critical_rank(&SW_Run.VegProdSim);
+    assert_decreasing_SWPcrit(&SW_Run.VegProdSim);
 
 
     // Check `get_critical_rank` for increasing values
-    ForEachVegType(k) { SW_Run.VegProdIn->critSoilWater[k] = k; }
+    ForEachVegType(k) { SW_Run.VegProdSim.veg.critSoilWater[k] = k; }
 
-    get_critical_rank(SW_Run.VegProdIn);
-    assert_decreasing_SWPcrit(SW_Run.VegProdIn);
+    get_critical_rank(&SW_Run.VegProdSim);
+    assert_decreasing_SWPcrit(&SW_Run.VegProdSim);
 
 
     // Check `get_critical_rank` for decreasing values
-    ForEachVegType(k) { SW_Run.VegProdIn->critSoilWater[k] = NVEGTYPES - k; }
+    ForEachVegType(k) {
+        SW_Run.VegProdSim.veg.critSoilWater[k] = NVEGTYPES - k;
+    }
 
-    get_critical_rank(SW_Run.VegProdIn);
-    assert_decreasing_SWPcrit(SW_Run.VegProdIn);
+    get_critical_rank(&SW_Run.VegProdSim);
+    assert_decreasing_SWPcrit(&SW_Run.VegProdSim);
 }
 
 TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
@@ -298,8 +335,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
     double RelAbundanceL2Expected[7];
     double grassOutputExpected[3];
 
-    SW_Run.ModelIn->startyr = 1980;
-    SW_Run.ModelIn->endyr = 2010;
+    swtest_set_simulation_years(&SW_Domain, 1980, 2010);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     SW_Run.VegProdIn->veg_method = VEG_METHOD_LONG_EST;
@@ -317,7 +353,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -335,12 +371,12 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         swFALSE,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Allocate arrays needed for `calcSiteClimate()` and
     // `averageClimateAcrossYears()`
     allocateClimateStructs(n_years, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Calculate climate of the site and add results to "climateOutput"
     calcSiteClimate(
@@ -428,7 +464,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Loop through RelAbundanceL0 and test results
@@ -512,7 +548,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Loop through RelAbundanceL0 and test results
     for (index = 0; index < 8; index++) {
@@ -600,7 +636,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Loop through RelAbundanceL0 and test results.
     for (index = 0; index < nTypes; index++) {
@@ -656,12 +692,11 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         &SW_Run.RunIn.VegProdRunIn,
         SW_Run.RunIn.weathRunAllHist,
         SW_Run.ModelIn,
-        &SW_Domain.SW_ConstInfo.ModelSim,
         SW_Run.RunIn.ModelRunIn.isnorth,
         SW_Run.VegProdIn->veg_method,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Loop through RelAbundanceL2 and test results
     for (index = 0; index < NVEGTYPES; index++) {
@@ -762,7 +797,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Loop through RelAbundanceL0 and test results.
     for (index = 0; index < 8; index++) {
@@ -851,7 +886,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Loop through RelAbundanceL0 and test results.
@@ -896,7 +931,8 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    // expect error: don't exit test program via `sw_fail_on_error(&LogInfo)`
+    // expect error: don't exit test program via `sw_fail_on_error(ROOT_PROC,
+    // &LogInfo)`
 
     // Expect failure
     EXPECT_THAT(
@@ -931,7 +967,8 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegNotFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    // expect error: don't exit test program via `sw_fail_on_error(&LogInfo)`
+    // expect error: don't exit test program via `sw_fail_on_error(ROOT_PROC,
+    // &LogInfo)`
 
     // Expect failure
     EXPECT_THAT(
@@ -1005,7 +1042,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegFullVegetation) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -1023,12 +1060,12 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegFullVegetation) {
         swFALSE,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Allocate arrays needed for `calcSiteClimate()` and
     // `averageClimateAcrossYears()`
     allocateClimateStructs(31, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Calculate climate of the site and add results to "climateOutput"
     calcSiteClimate(
@@ -1091,7 +1128,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Loop through RelAbundanceL0 and test results.
@@ -1175,7 +1212,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Loop through RelAbundanceL0 and test results.
@@ -1263,7 +1300,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Loop through RelAbundanceL0 and test results.
     for (index = 0; index < nTypes; index++) {
@@ -1350,7 +1387,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Loop through RelAbundanceL0 and test results.
     for (index = 0; index < nTypes; index++) {
@@ -1441,7 +1478,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Loop through RelAbundanceL0 and test results.
     for (index = 0; index < nTypes; index++) {
@@ -1532,7 +1569,7 @@ TEST_F(VegProdFixtureTest, VegProdEstimateVegFullVegetation) {
         RelAbundanceL2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Loop through RelAbundanceL0 and test results.
@@ -1597,7 +1634,7 @@ TEST_F(VegProdFixtureTest, EstimateVegInputGreaterThanOne1DeathTest) {
     // Allocate arrays needed for `calcSiteClimate()` and
     // `averageClimateAcrossYears()`
     allocateClimateStructs(31, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     /*  ===============================================================
      Test for fail when input sum is greater than one with the values:
@@ -1617,7 +1654,7 @@ TEST_F(VegProdFixtureTest, EstimateVegInputGreaterThanOne1DeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -1635,7 +1672,7 @@ TEST_F(VegProdFixtureTest, EstimateVegInputGreaterThanOne1DeathTest) {
         swFALSE,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Calculate climate of the site and add results to "climateOutput"
     calcSiteClimate(
@@ -1670,7 +1707,8 @@ TEST_F(VegProdFixtureTest, EstimateVegInputGreaterThanOne1DeathTest) {
         RelAbundanceL2,
         &LogInfo
     );
-    // expect error: don't exit test program via `sw_fail_on_error(&LogInfo)`
+    // expect error: don't exit test program via `sw_fail_on_error(ROOT_PROC,
+    // &LogInfo)`
 
     // Detect failure by error message
     EXPECT_THAT(
@@ -1720,7 +1758,7 @@ TEST_F(VegProdFixtureTest, EstimateVegInputGreaterThanOne2DeathTest) {
     // Allocate arrays needed for `calcSiteClimate()` and
     // `averageClimateAcrossYears()`
     allocateClimateStructs(31, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     SumGrassesFraction = .5;
@@ -1755,7 +1793,7 @@ TEST_F(VegProdFixtureTest, EstimateVegInputGreaterThanOne2DeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -1773,7 +1811,7 @@ TEST_F(VegProdFixtureTest, EstimateVegInputGreaterThanOne2DeathTest) {
         swFALSE,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Calculate climate of the site and add results to "climateOutput"
@@ -1809,7 +1847,8 @@ TEST_F(VegProdFixtureTest, EstimateVegInputGreaterThanOne2DeathTest) {
         RelAbundanceL2,
         &LogInfo
     );
-    // expect error: don't exit test program via `sw_fail_on_error(&LogInfo)`
+    // expect error: don't exit test program via `sw_fail_on_error(ROOT_PROC,
+    // &LogInfo)`
 
     // Detect failure by error message
     EXPECT_THAT(
@@ -1861,12 +1900,12 @@ TEST_F(VegProdFixtureTest, CalcAnnClimConditions) {
 
     SW_WTH_deconstruct(&SW_Run.RunIn.weathRunAllHist);
     SW_WTH_allocateAllWeather(&SW_Run.RunIn.weathRunAllHist, 1, &LogInfo);
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     clear_hist_weather(1, SW_Run.RunIn.weathRunAllHist, NULL);
 
     SW_VPD_alloc_nyear_arrays(1, swFALSE, &SW_VegProdSim, &LogInfo);
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_MDL_construct(&SW_ModelSim);
     SW_ModelSim.year = 1980;
@@ -1984,6 +2023,126 @@ TEST_F(VegProdFixtureTest, CalcAnnClimConditions) {
     SW_WTH_deconstruct(&SW_Run.RunIn.weathRunAllHist);
 }
 
+TEST_F(VegProdFixtureTest, VegProdCalcDailyVegAfterRestart) {
+    /*  ================================================================
+            Tests that `SW_VPD_calc_daily_veg()` recalculates the daily
+            vegetation arrays that `SW_VPD_new_year()` produced, i.e.,
+            the daily arrays after a restart within a year (where they
+            are not restored from a cache file) are identical to those
+            of an uninterrupted simulation;
+            for a leap year and a non-leap year
+
+            Note: this tests the recalculation, not its call site;
+            that `begin_year_site()` calls `SW_VPD_calc_daily_veg()` after
+            a restart within a year is checked only by the restart runs
+            of the ncTestRuns
+        ================================================================  */
+    const int nDailyVars = 10;
+    const TimeInt nTestYears = 2;
+    TimeInt testYear;
+    TimeInt doy;
+    int k;
+    int iv;
+    int nDiffs;
+
+    VegTypeSim *vegSim = &SW_Run.VegProdSim.veg;
+    VegTypeSim expVegSim;
+
+    double(*dailyArrays[])[MAX_DAYS + 1] = {
+        vegSim->litter_daily,
+        vegSim->biomass_daily,
+        vegSim->pct_live_daily,
+        vegSim->veg_height_daily,
+        vegSim->lai_conv_daily,
+        vegSim->lai_live_daily,
+        vegSim->bLAI_total_daily,
+        vegSim->biolive_daily,
+        vegSim->biodead_daily,
+        vegSim->total_agb_daily
+    };
+    double(*expDailyArrays[])[MAX_DAYS + 1] = {
+        expVegSim.litter_daily,
+        expVegSim.biomass_daily,
+        expVegSim.pct_live_daily,
+        expVegSim.veg_height_daily,
+        expVegSim.lai_conv_daily,
+        expVegSim.lai_live_daily,
+        expVegSim.bLAI_total_daily,
+        expVegSim.biolive_daily,
+        expVegSim.biodead_daily,
+        expVegSim.total_agb_daily
+    };
+
+    // Example inputs start with a leap year (1980)
+    ASSERT_EQ(isleapyear(SW_Run.ModelIn->startyr), swTRUE);
+
+    // Allocate and calculate run-specific values, e.g., co2_multipliers
+    SW_CTL_init_run(&SW_Run, &LogInfo, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (testYear = 0; testYear < nTestYears; testYear++) {
+        SW_Run.ModelSim->year = SW_Run.ModelIn->startyr + testYear;
+        SW_MDL_new_year(SW_Run.ModelIn, SW_Run.ModelSim);
+
+        // Uninterrupted simulation: daily arrays from `SW_VPD_new_year()`;
+        // no dynamic vegetation or soil temperature boundary, i.e.,
+        // annual predictors are not needed
+        SW_VPD_new_year(
+            SW_Run.RunIn.weathRunAllHist,
+            SW_Run.ModelSim,
+            &SW_Run.VegProdSim,
+            &SW_Run.SoilSim,
+            SW_Run.VegProdIn->isBiomAsIf100Cover,
+            VEG_METHOD_FILE,
+            SW_Run.ModelSim->yearIdx,
+            SW_Run.VegProdIn->nYearsDynamicShort,
+            SW_Run.VegProdIn->nYearsDynamicLong,
+            0,
+            &SW_Run.RunIn.VegProdRunIn,
+            vegSim,
+            &SW_Run.VegProdIn->veg,
+            &LogInfo
+        );
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+        memcpy(&expVegSim, vegSim, sizeof(VegTypeSim));
+
+        // Restart within the year: daily arrays hold other values
+        for (iv = 0; iv < nDailyVars; iv++) {
+            ForEachVegType(k) {
+                for (doy = 0; doy <= MAX_DAYS; doy++) {
+                    dailyArrays[iv][k][doy] = SW_MISSING;
+                }
+            }
+        }
+
+        SW_VPD_calc_daily_veg(
+            SW_Run.ModelSim,
+            &SW_Run.RunIn.VegProdRunIn,
+            SW_Run.VegProdIn->isBiomAsIf100Cover,
+            vegSim,
+            &SW_Run.VegProdIn->veg
+        );
+
+        // Daily arrays are base1 and cover all days of the year;
+        // values must be identical (bitwise)
+        nDiffs = 0;
+        for (iv = 0; iv < nDailyVars; iv++) {
+            ForEachVegType(k) {
+                if (memcmp(
+                        &dailyArrays[iv][k][1],
+                        &expDailyArrays[iv][k][1],
+                        sizeof(double) * SW_Run.ModelSim->lastdoy
+                    ) != 0) {
+                    nDiffs++;
+                }
+            }
+        }
+
+        EXPECT_EQ(nDiffs, 0) << "year = " << SW_Run.ModelSim->year;
+    }
+}
+
 TEST_F(VegProdFixtureTest, CalcVegPredictorVals) {
     /*  ================================================================
             Tests the vegetation function `calc_veg_predictor_vals()`
@@ -2009,7 +2168,7 @@ TEST_F(VegProdFixtureTest, CalcVegPredictorVals) {
     SW_VPD_init_ptrs(&SW_VegProdSim);
 
     SW_VPD_alloc_nyear_arrays(numYears, swFALSE, &SW_VegProdSim, &LogInfo);
-    sw_fail_on_error(&LogInfo); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_MDL_construct(&SW_ModelSim);
     SW_ModelSim.year = 1980;
@@ -2215,9 +2374,10 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
     SW_CARBON_INPUTS vt2_carbon;
 
     const TimeInt startyr = SW_Run.ModelIn->startyr;
-    const TimeInt endyr = SW_Run.ModelIn->endyr;
 
-    const TimeInt n_years = endyr - startyr + 1;
+    // Shorten simulation period
+    const TimeInt n_years =
+        swtest_shorten_simulation(&SW_Domain, swtest_nYearsShort);
 
     // Store default cover of vt1 and vt2 combined
     tc = SW_Run.RunIn.VegProdRunIn.veg.cov[vt1].fCover +
@@ -2228,7 +2388,7 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
     SW_Run.RunIn.VegProdRunIn.veg.cov[vt2].fCover = 0.;
 
     // Set parameters of vt2 equal to parameters of vt1 (if not already)
-    SW_Run.VegProdIn->veg.SWPcrit[vt2] = SW_Run.VegProdIn->veg.SWPcrit[vt1];
+    SW_Run.VegProdSim.veg.SWPcrit[vt2] = SW_Run.VegProdSim.veg.SWPcrit[vt1];
     SW_Run.VegProdIn->veg.veg_kdead[vt2] = SW_Run.VegProdIn->veg.veg_kdead[vt1];
 
     ForEachSoilLayer(i, SW_Run.RunIn.SiteRunIn.n_layers) {
@@ -2246,18 +2406,23 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
 
     // Run with vt1
     SW_RUN_deepCopy(&SW_Run, &run_vt1, copyWeather, n_years, &LogInfo);
-    sw_fail_on_error(&LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     run_vt1.CarbonIn = &vt1_carbon;
     run_vt1.CarbonIn->ppmVegRef = SW_Run_Template.CarbonIn->ppmVegRef;
 
     SW_CBN_alloc_ppm(n_years, &run_vt1.CarbonIn->ppm, &LogInfo);
-    sw_fail_on_error(&LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     run_vt1.RunIn.VegProdRunIn.veg.cov[vt1].fCover = tc;
 
     SW_CTL_init_run(&run_vt1, &LogInfo, &LogInfo);
-    sw_fail_on_error(&LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &run_vt1, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_CTL_run_single_site(
         run_vt1.ModelIn->startyr,
@@ -2267,7 +2432,7 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
         &run_vt1,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 #if defined(SWNETCDF)
     SW_WTH_allocateAllWeather(
@@ -2277,18 +2442,23 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
 
     // Run with vt2
     SW_RUN_deepCopy(&SW_Run, &run_vt2, copyWeather, n_years, &LogInfo);
-    sw_fail_on_error(&LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     run_vt2.CarbonIn = &vt2_carbon;
     run_vt2.CarbonIn->ppmVegRef = SW_Run_Template.CarbonIn->ppmVegRef;
 
     SW_CBN_alloc_ppm(n_years, &run_vt2.CarbonIn->ppm, &LogInfo);
-    sw_fail_on_error(&LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     run_vt2.RunIn.VegProdRunIn.veg.cov[vt2].fCover = tc;
 
     SW_CTL_init_run(&run_vt2, &LogInfo, &LogInfo);
-    sw_fail_on_error(&LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    SW_CTL_prepare_simulation(
+        &SW_Domain, NULL, &SW_Run_Template, &run_vt2, &LogInfo, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_Domain.SW_ConstInfo.ModelSim.yearIdx = 0;
     SW_Domain.SW_ConstInfo.ModelSim.inputYearIdx = 0;
@@ -2311,7 +2481,7 @@ TEST_F(VegProdFixtureTest, VegetationTypeEquivalency) {
         &run_vt2,
         &LogInfo
     );
-    sw_fail_on_error(&LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Expect that relevant simulation values of vt1 and vt2 are identical
