@@ -9,7 +9,7 @@
 #include "gtest/gtest.h"                 // for Test, EXPECT_EQ, CmpHelperGT
 #include <limits.h>                      // for UINT_MAX
 #include <limits>                        // for numeric_limits
-#include <math.h>                        // for fmax, ceil, fminf, NAN
+#include <math.h>                        // for exp, pow, sqrt, fmax, ceil, ...
 #include <stdio.h>                       // for NULL
 
 
@@ -740,6 +740,112 @@ TEST(SWFlowTempTest, SWFlowTempSoilLayerInterpolationFunctions) {
     delete[] wp2;
 }
 
+// Test lyrTemp_to_lyrSoil_temperature: soil layer values are point values at
+// the bottom depth of each soil layer, interpolated between the two bracketing
+// profile nodes; mean temperature linearly and diurnal range exponentially
+TEST(SWFlowTempTest, SWFlowTempLyrTempToLyrSoilTemperature) {
+    // profile nodes k: surface (k = 0), 15, ..., 90 cm, and
+    // lower boundary at 105 cm (k = nRgr + 1)
+    unsigned int const nRgr = 6;
+    double const deltaX = 15.;
+    double const R0 = 20.; // surface diurnal range [C]
+    double const tol = 1e-9;
+
+    double depthsR[nRgr + 1];
+    double avgLyrTempR[nRgr + 2];
+    double temperatureRangeR[nRgr + 2];
+    double zeroRangeR[nRgr + 2] = {0.};
+    unsigned int k;
+
+    // curved profiles: extrapolation or averaging across intervals would
+    // produce different values than interpolation within an interval
+    avgLyrTempR[0] = 25.;
+    temperatureRangeR[0] = R0;
+    for (k = 0; k <= nRgr; k++) {
+        depthsR[k] = deltaX * (k + 1.);
+        avgLyrTempR[k + 1] = 5. + 20. * exp(-depthsR[k] / 30.);
+        temperatureRangeR[k + 1] = R0 * exp(-sqrt(depthsR[k]));
+    }
+    temperatureRangeR[nRgr + 1] = 0.; // lower boundary: constant temperature
+
+    // soil layers (bottom depths): within the first interval, on a node,
+    // below the surface interval, containing a node, ending on a node
+    // and containing a node, and ending in the last interval
+    unsigned int const nlyrs = 6;
+    double const depths[nlyrs] = {2., 15., 20., 40., 60., 100.};
+    // upper node of the interval that contains the bottom depth
+    unsigned int const iUpper[nlyrs] = {0, 0, 1, 2, 3, 6};
+    double meanTempSoil[nlyrs];
+    double temperatureRange[nlyrs];
+    double f;
+    double expRange;
+
+    lyrTemp_to_lyrSoil_temperature(
+        nRgr,
+        depthsR,
+        avgLyrTempR,
+        nlyrs,
+        depths,
+        meanTempSoil,
+        temperatureRangeR,
+        temperatureRange
+    );
+
+    for (k = 0; k < nlyrs; k++) {
+        f = (depths[k] - deltaX * iUpper[k]) / deltaX;
+
+        EXPECT_NEAR(
+            meanTempSoil[k],
+            (1. - f) * avgLyrTempR[iUpper[k]] + f * avgLyrTempR[iUpper[k] + 1],
+            tol
+        );
+
+        if (iUpper[k] < nRgr) {
+            expRange = pow(temperatureRangeR[iUpper[k]], 1. - f) *
+                       pow(temperatureRangeR[iUpper[k] + 1], f);
+        } else {
+            // last interval: linear towards zero at the lower boundary
+            expRange = (1. - f) * temperatureRangeR[iUpper[k]];
+        }
+        EXPECT_NEAR(temperatureRange[k], expRange, tol);
+        EXPECT_GT(temperatureRange[k], 0.);
+    }
+
+    // a value depends only on the bottom depth, not on the layer width:
+    // a single layer 0-60 cm equals the layer 40-60 cm
+    double const depthOne[] = {60.};
+    double meanTempOne[1];
+    double rangeOne[1];
+
+    lyrTemp_to_lyrSoil_temperature(
+        nRgr,
+        depthsR,
+        avgLyrTempR,
+        1,
+        depthOne,
+        meanTempOne,
+        temperatureRangeR,
+        rangeOne
+    );
+    EXPECT_DOUBLE_EQ(meanTempOne[0], meanTempSoil[4]);
+    EXPECT_DOUBLE_EQ(rangeOne[0], temperatureRange[4]);
+
+    // zero diurnal range at the surface (e.g., under snow): zero everywhere
+    lyrTemp_to_lyrSoil_temperature(
+        nRgr,
+        depthsR,
+        avgLyrTempR,
+        nlyrs,
+        depths,
+        meanTempSoil,
+        zeroRangeR,
+        temperatureRange
+    );
+    for (k = 0; k < nlyrs; k++) {
+        EXPECT_DOUBLE_EQ(temperatureRange[k], 0.);
+    }
+}
+
 // Test set layer to frozen or unfrozen 'set_frozen_unfrozen'
 TEST(SWFlowTempTest, SWFlowTempSetFrozenUnfrozen) {
     double lyrFrozen[MAX_LAYERS] = {0};
@@ -840,6 +946,7 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureTodayFunction) {
         wpR[i] = 1.5; // wp will always be less than fc
         vwcR[i] = 1.6;
         bDensityR[i] = 1.5;
+        depthsR[i] = deltaX * (i + 1.);
     }
 
     soil_temperature_today(
@@ -868,6 +975,15 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureTodayFunction) {
     // Check that values that are set, are set right.
     EXPECT_EQ(sTempR[0], T1);
     EXPECT_EQ(sTempR[nRgr + 1], sTconst);
+
+    // Diurnal range: surface range at the surface, positive and decreasing
+    // with depth, and zero at the lower boundary (constant temperature)
+    EXPECT_EQ(temperatureRangeR[0], surface_range);
+    for (i = 1; i <= nRgr; i++) {
+        EXPECT_GT(temperatureRangeR[i], 0.);
+        EXPECT_LT(temperatureRangeR[i], temperatureRangeR[i - 1]);
+    }
+    EXPECT_EQ(temperatureRangeR[nRgr + 1], 0.);
 
     // Check that when  ptr_stError is FALSE, sTempR values are realisitic and
     // pass check in code (between -100 and 100)

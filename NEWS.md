@@ -16,8 +16,8 @@
   * Evaporation from saturated soils and from soils shallower than 15 cm
   * Saturated and minimum soil water content for some soil inputs
   * Snowmelt in the southern hemisphere
-  * Derived metrics `"ddd5C30bar000to100cm"` and `"wdd5C15bar000to100cm"`
-    (#538)
+  * Derived metrics `"ddd5C30bar000to100cm"` and `"wdd5C15bar000to100cm"` (#538)
+  * Soil temperature (#310)
 
 * The simulation approach is now space-before-time instead of time-before-space
   (#485; @N1ckP3rsl3y).
@@ -142,6 +142,11 @@
   soil layer width (@N1ckP3rsl3y).
 * Seasonality of snowmelt is now correct in the southern hemisphere
   (@N1ckP3rsl3y).
+* Soil temperature of each soil layer is now interpolated at its bottom depth,
+  the daily range exponentially; the range was overestimated near the surface
+  and zero below some depths, and mean temperature of soil layers spanning a
+  soil temperature node other than the shallowest one averaged extrapolated
+  values (#310; @N1ckP3rsl3y, @dschlaep).
 * A partial last simulation year (`"EndDoy"` before December 31) no longer
   corrupts annual climate predictors; missing weather after `"EndDoy"` that the
   predictors need is now an error (@dschlaep).

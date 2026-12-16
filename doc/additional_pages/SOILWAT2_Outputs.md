@@ -175,6 +175,26 @@ Thus, `min` and `max` should bracket all values that may be simulated,
 not only the values of a specific simulation run.
 
 
+### Soil temperature
+Output group `SOILTEMP` contains the daily maximum, minimum, and mean
+soil temperature of each soil layer.
+  * Soil temperature is simulated at the nodes of a soil temperature profile:
+    the soil surface and every `deltaX` cm down to the maximum depth
+    (inputs of `"siteparam.in"`). The deepest node is the lower boundary with
+    a constant temperature and without a diurnal temperature range.
+  * Soil layer values are point values at the bottom depth of each soil layer;
+    they are not averages across the width of a soil layer.
+  * Soil layer values are interpolated between the two nodes that bracket
+    the bottom depth of the soil layer: mean temperature linearly with depth
+    and the diurnal temperature range exponentially with depth, consistent
+    with the exponential damping of the diurnal range with depth
+    (Parton 1984 \cite Parton1984).
+  * Daily maximum and minimum soil temperature are the daily mean plus and
+    minus half of the diurnal temperature range.
+  * The frozen state of soil layers (output group `FROZEN`) is based on the
+    same mean soil temperature at the bottom depth of each soil layer.
+
+
 ### Derived metrics
 Output groups `DERIVEDSUM` and `DERIVEDAVG` contain metrics that are derived
 from daily simulated values and then summed or averaged across each output

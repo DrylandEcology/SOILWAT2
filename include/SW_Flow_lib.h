@@ -298,15 +298,13 @@ void soil_temperature(
 );
 
 void lyrTemp_to_lyrSoil_temperature(
-    double cor[MAX_ST_RGR][MAX_LAYERS + 1],
     unsigned int nlyrTemp,
-    double depth_Temp[],
-    double avgLyrTempR[],
+    const double depth_Temp[],
+    const double avgLyrTempR[],
     unsigned int nlyrSoil,
-    double depth_Soil[],
-    double width_Soil[],
+    const double depth_Soil[],
     double avgLyrTemp[],
-    double temperatureRangeR[],
+    const double temperatureRangeR[],
     double temperatureRange[]
 );
 
