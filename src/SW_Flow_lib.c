@@ -214,7 +214,7 @@ calls to surface_temperature_under_snow to account for the new parameters
 #include "include/SW_datastructs.h" // for LOG_INFO, SW_SITE_*, SW_ST_SIM
 #include "include/SW_Defines.h"     // for MAX_LAYERS, MAX_ST_RGR, TimeInt
 #include "include/SW_SoilWater.h"   // for SW_SWRC_SWCtoSWP
-#include <math.h>                   // for fabs, exp, log10, copysign, isfinite
+#include <math.h>                   // for fabs, exp, log, log10, isfinite, ...
 
 /* =================================================== */
 /*                  Local Variables                    */
@@ -1555,119 +1555,117 @@ void hydraulic_redistribution(
 }
 
 /**
-@brief Interpolate soil temperature layer temperature values to
-input soil profile depths/layers.
+@brief Interpolate the soil temperature profile to the soil layers.
 
-@param[in] cor Two dimensional array containing soil temperature data.
-@param[in] nlyrTemp The number of soil temperature layers.
-@param[in] depth_Temp Depths of soil temperature layers (cm).
-@param[in] avgLyrTempR Temperature values of soil temperature layers (&deg;C).
+Soil layer values are point values at the bottom depth of each soil layer
+(`depth_Soil`); they are not averages across the width of a soil layer.
+This is consistent with `lyrSoil_to_lyrTemp_temperature()`, which
+interpolates in the opposite direction.
+
+The value of a soil layer is interpolated between the two nodes of the
+soil temperature profile that bracket the bottom depth of the soil layer
+(without extrapolation):
+    - mean soil temperature: linearly with depth;
+    - diurnal soil temperature range: exponentially with depth, i.e.,
+      linearly in the logarithm of the range, consistent with the
+      exponential damping of the range with depth @cite Parton1984;
+      linearly if the range of one of the two nodes is zero, e.g.,
+      at the lower boundary (constant temperature) or if the surface
+      range is zero.
+
+The nodes of the soil temperature profile are the surface (index 0, at
+0 cm) and the nodes at `depth_Temp[0]`, ..., `depth_Temp[nlyrTemp]`
+(indices 1, ..., `nlyrTemp + 1`), where the last node is the lower boundary.
+
+@param[in] nlyrTemp Number of soil temperature layers, i.e., number of nodes
+    between the surface and the lower boundary.
+@param[in] depth_Temp Depths of the nodes below the surface (cm);
+    `depth_Temp[nlyrTemp]` is the depth of the lower boundary.
+@param[in] avgLyrTempR Mean temperature of the nodes
+    0, ..., `nlyrTemp + 1` (&deg;C).
 @param[in] nlyrSoil Number of soil layers.
-@param[in] depth_Soil Depths of soil layers (cm).
-@param[in] width_Soil Witdths of soil layers (cm).
-@param[out] avgLyrTemp Temperature values of soil layers (&deg;C).
-@param[in] temperatureRangeR Temperature ranges of each layers based on
-    avgLyrTempR
-@param[out] temperatureRange Temperature range values at each soil layer
+@param[in] depth_Soil Bottom depths of the soil layers (cm); increasing and
+    not deeper than the lower boundary.
+@param[out] avgLyrTemp Mean temperature at the bottom depth of each soil
+    layer (&deg;C).
+@param[in] temperatureRangeR Diurnal temperature range of the nodes
+    0, ..., `nlyrTemp + 1` (&deg;C); not negative.
+@param[out] temperatureRange Diurnal temperature range at the bottom depth of
+    each soil layer (&deg;C).
 */
 void lyrTemp_to_lyrSoil_temperature(
-    double cor[MAX_ST_RGR][MAX_LAYERS + 1],
     unsigned int nlyrTemp,
-    double depth_Temp[],
-    double avgLyrTempR[],
+    const double depth_Temp[],
+    const double avgLyrTempR[],
     unsigned int nlyrSoil,
-    double depth_Soil[],
-    double width_Soil[],
+    const double depth_Soil[],
     double avgLyrTemp[],
-    double temperatureRangeR[],
+    const double temperatureRangeR[],
     double temperatureRange[]
 ) {
 #ifdef SWDEBUG
     int debug = 0;
 #endif
 
-    // i: index to soil temperature layer (i = 0 is surface)
-    // j: index to soil layer (j = 0 is first soil layer)
+    // i: index of the profile interval between nodes i and i + 1, i.e.,
+    //    between the depth of node i (0 cm for the surface) and depth_Temp[i]
+    // j: index of the soil layer
     unsigned int i = 0;
     unsigned int j;
-    unsigned int n;
-    double acc;
+    double depthUpper;
+    double depthLower;
 
-    // interpolate soil temperature values for depth of soil profile layers
     for (j = 0; j < nlyrSoil; j++) {
-        avgLyrTemp[j] = 0.0;
-        temperatureRange[j] = 0.0;
-        acc = 0.0;
-        n = 0;
-        while (LT(acc, width_Soil[j]) && i <= nlyrTemp) {
-            if (EQ(cor[i][j], 0.0)) {
-                // zero cor values indicate next soil temperature layer
-                i++;
-
-                if (i > nlyrTemp) {
-                    // no soil temperature layer left to interpolate with
-                    break;
-                }
-            }
-
-            if (GT(cor[i][j], 0.0)) {
-                // there are soil layers to add; index i = 0 is soil surface
-                if (!(i == 0 && LT(acc + cor[i][j], width_Soil[j]))) {
-                    // don't use soil surface temperature if there is other
-                    // sufficient soil temperature to interpolate
-                    avgLyrTemp[j] += interpolation(
-                        // depth of `avgLyrTempR[i]`:
-                        (i > 0) ? depth_Temp[i - 1] : 0.0,
-                        // depth of `avgLyrTempR[i + 1]`:
-                        depth_Temp[i],
-                        avgLyrTempR[i],
-                        avgLyrTempR[i + 1],
-                        depth_Soil[j]
-                    );
-
-                    // TODO: linear interpolation is not the most appropriate
-                    // here because it leads easily to negative values which are
-                    // impossible for a range
-                    temperatureRange[j] += fmax(
-                        0.,
-                        interpolation(
-                            (i > 0) ? depth_Temp[i - 1] : 0.0,
-                            depth_Temp[i],
-                            temperatureRangeR[i],
-                            temperatureRangeR[i + 1],
-                            depth_Soil[j]
-                        )
-                    );
-
-                    n++; // add weighting by layer width
-                }
-                acc += cor[i][j];
-                if (LT(acc, width_Soil[j])) {
-                    i++;
-                }
-
-            } else if (LT(cor[i][j], 0.0)) {
-                // negative cor values indicate copying values
-                // from deepest soil layer
-                break;
-            }
+        // find the interval that contains the bottom depth of the soil layer;
+        // soil layer depths increase, thus, continue from the previous layer
+        while (i < nlyrTemp && GT(depth_Soil[j], depth_Temp[i])) {
+            i++;
         }
 
-        if (n > 0) {
-            avgLyrTemp[j] = avgLyrTemp[j] / n;
-            temperatureRange[j] = temperatureRange[j] / n;
+        depthUpper = (i > 0) ? depth_Temp[i - 1] : 0.;
+        depthLower = depth_Temp[i];
+
+        avgLyrTemp[j] = interpolation(
+            depthUpper,
+            depthLower,
+            avgLyrTempR[i],
+            avgLyrTempR[i + 1],
+            depth_Soil[j]
+        );
+
+        if (GT(temperatureRangeR[i], 0.) && GT(temperatureRangeR[i + 1], 0.)) {
+            // exponential damping with depth: linear in log(range)
+            const double logRange = interpolation(
+                depthUpper,
+                depthLower,
+                log(temperatureRangeR[i]),
+                log(temperatureRangeR[i + 1]),
+                depth_Soil[j]
+            );
+            temperatureRange[j] = exp(logRange);
+        } else {
+            // without extrapolation, the interpolated range lies between
+            // the (non-negative) ranges of the two nodes
+            temperatureRange[j] = interpolation(
+                depthUpper,
+                depthLower,
+                temperatureRangeR[i],
+                temperatureRangeR[i + 1],
+                depth_Soil[j]
+            );
         }
 
 #ifdef SWDEBUG
         if (debug) {
             sw_printf(
-                "\nConf T : i=%i, j=%i, n=%i, avgLyrTemp[%i]=%2.2f, acc=%2.2f",
+                "\nConf T : i=%u, j=%u, avgLyrTemp[%u]=%2.2f, "
+                "temperatureRange[%u]=%2.2f",
                 i,
                 j,
-                n,
                 j,
                 avgLyrTemp[j],
-                acc
+                j,
+                temperatureRange[j]
             );
         }
 #endif
@@ -2565,7 +2563,9 @@ The function
 @param[out] LogInfo Holds information on warnings and errors
 
 @note
-avgLyrTempR[0] and temperatureRangeR[0] represent soil surface conditions.
+avgLyrTempR[0] and temperatureRangeR[0] represent soil surface conditions;
+avgLyrTempR[nRgr + 1] and temperatureRangeR[nRgr + 1] represent the lower
+boundary with constant temperature (sTconst) and a diurnal range of zero.
 */
 void soil_temperature_today(
     double *ptr_dTime,
@@ -2618,8 +2618,9 @@ void soil_temperature_today(
     temperatureRangeR[0] = surface_range;
 
     // lower boundary condition; assuming that lowest layer is the depth of
-    // constant soil temperature
+    // constant soil temperature, i.e., without a diurnal range
     avgLyrTempR[nRgr + 1] = sTconst;
+    temperatureRangeR[nRgr + 1] = 0.;
 
 
     //------ Mean soil temperature
@@ -3161,17 +3162,24 @@ avgLyrTemp - soil layer temperatures in celsius
 Equations based on Eitzinger, Parton, and Hartman 2000. @cite Eitzinger2000,
 Parton 1978. @cite Parton1978, Parton 1984. @cite Parton1984
 
+Soil temperature is simulated at the nodes of a soil temperature profile
+(every `deltaX` cm down to `theMaxDepth`) and then interpolated to the
+bottom depth of each soil layer, see `lyrTemp_to_lyrSoil_temperature()`;
+soil layer values are point values at the bottom depth of a soil layer and
+not averages across its width. Minimum and maximum soil temperature are
+the mean soil temperature minus and plus half of the diurnal range.
+
 @param[in,out] SW_StRegSimVals Struct of type SW_StRegSimVals which keeps
      track of variables used within `soil_temperature()`
 @param[out] minTempSurface Minimum surface temperature (&deg;C)
 @param[out] meanTempSurface Average surface temperature (&deg;C)
 @param[out] maxTempSurface Maxmimum surface temperature (&deg;C)
-@param[out] minTempSoil An array holding all of the layers minimum
-    temperature (&deg;C)
-@param[in,out] meanTempSoil Temperature values of soil layers
-    (yesterday's values for input; today's values as output)  (&deg;C).
-@param[out] maxTempSoil An array holding all of the layers maximum
-    temperature (&deg;C)
+@param[out] minTempSoil Minimum temperature at the bottom depth of each soil
+    layer (&deg;C)
+@param[in,out] meanTempSoil Mean temperature at the bottom depth of each soil
+    layer (yesterday's values for input; today's values as output) (&deg;C).
+@param[out] maxTempSoil Maximum temperature at the bottom depth of each soil
+    layer (&deg;C)
 @param[out] lyrFrozen Frozen information at each layer.
 @param[in] methodSurfaceTemperature The requested method to estimate
     average surface temperature, see `surface_temperature()`.
@@ -3420,13 +3428,11 @@ void soil_temperature(
     // convert soil temperature of soil temperature profile 'avgLyrTempR' to
     // soil profile layers 'meanTempSoil'
     lyrTemp_to_lyrSoil_temperature(
-        SW_StRegSimVals->tlyrs_by_slyrs,
         nRgr,
         SW_StRegSimVals->depthsR,
         avgLyrTempR,
         nlyrs,
         depths,
-        width,
         meanTempSoil,
         temperatureRangeR,
         temperatureRange
