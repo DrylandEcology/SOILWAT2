@@ -162,6 +162,8 @@
   nc-output files do not cover the requested time period (@dschlaep).
 * Changing `"EndYear"` before a simulation is complete now produces an error
   if output would be split over files with different names (@dschlaep).
+* Packed nc-inputs are now unpacked correctly for all numeric `"scale_factor"`
+  and `"add_offset"` including short and float types (@dschlaep).
 
 
 ## Changes to inputs

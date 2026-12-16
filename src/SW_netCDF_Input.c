@@ -8212,6 +8212,117 @@ static void get_proj_nc_units(
 #endif /* SWNETCDF & SWUDUNITS */
 
 /**
+@brief Read the packing attributes `scale_factor` and `add_offset` of an
+input variable
+
+Each attribute is converted to double, whatever its numeric type in the
+file (e.g., float or short). An attribute that is absent has its default
+value (`scale_factor` = 1, `add_offset` = 0). An attribute must be numeric
+and hold exactly one value (CF conventions).
+
+@param[in] ncFileID Identifier of the open netCDF file
+@param[in] varID Identifier of the variable
+@param[in] varName Name of the variable (for messages)
+@param[in] fileName Name of the file (for messages)
+@param[out] scaleAdd Values of `scale_factor` (first element) and
+    `add_offset` (second element)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void get_unpack_atts(
+    int ncFileID,
+    int varID,
+    const char *varName,
+    const char *fileName,
+    double scaleAdd[],
+    LOG_INFO *LogInfo
+) {
+    const int numUnpackAtts = 2;
+    const double defaults[] = {1.0, 0.0};
+    const char *unpackAttNames[] = {"scale_factor", "add_offset"};
+
+    int attNum;
+    size_t attSize = 0;
+    Bool attExists = swFALSE;
+    nc_type attType = NC_NAT;
+    int result;
+
+    for (attNum = 0; attNum < numUnpackAtts; attNum++) {
+        scaleAdd[attNum] = defaults[attNum];
+
+        att_exists(
+            ncFileID,
+            varID,
+            unpackAttNames[attNum],
+            &attSize,
+            &attExists,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        if (!attExists) {
+            continue;
+        }
+
+        result =
+            nc_inq_atttype(ncFileID, varID, unpackAttNames[attNum], &attType);
+        if (result != NC_NOERR || attType == NC_CHAR || attType == NC_STRING) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Attribute '%s' of variable '%s' (%s) must be numeric.",
+                unpackAttNames[attNum],
+                varName,
+                fileName
+            );
+            return; // Exit function prematurely due to error
+        }
+
+        /* Check the size after the type: the size of a text attribute is
+           its number of characters, not its number of values */
+        if (attSize != 1) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Attribute '%s' of variable '%s' (%s) must hold one value "
+                "(found %zu).",
+                unpackAttNames[attNum],
+                varName,
+                fileName,
+                attSize
+            );
+            return; // Exit function prematurely due to error
+        }
+
+        /* Convert from any numeric type (an untyped read would copy the
+           bytes of, e.g., a float into part of the double) */
+        if (nc_get_att_double(
+                ncFileID, varID, unpackAttNames[attNum], &scaleAdd[attNum]
+            ) != NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Could not read attribute '%s' of variable '%s' (%s).",
+                unpackAttNames[attNum],
+                varName,
+                fileName
+            );
+            return; // Exit function prematurely due to error
+        }
+    }
+}
+
+#ifdef SWDEBUG
+// since `get_unpack_atts` is static we cannot do unit tests unless
+// we set it up as an externed function pointer
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+void (*test_get_unpack_atts)(int, int, const char *, const char *, double[], LOG_INFO *) =
+    &get_unpack_atts;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
+
+/**
 @brief Before reading inputs, it is best to get certain information
 to not have the need to query the information during the simulations
 and being read many times; the information this function gathers is:
@@ -8230,13 +8341,7 @@ holds basic information about input files and values
 static void get_invar_information(
     SW_NETCDF_IN *SW_netCDFIn, SW_PATH_INPUTS *SW_PathInputs, LOG_INFO *LogInfo
 ) {
-    const int scaleIndex = 0;
-    const double scale = 1.0;
-    const double add = 0.0;
-
     int inKey;
-    int attNum;
-    const int numUnpackAtts = 2;
     int *varID;
     int ncFileID = -1;
     int varNum;
@@ -8246,17 +8351,11 @@ static void get_invar_information(
     char *fileName;
     char *varName;
     nc_type *varType;
-    size_t attSize = 0; /* Not used */
-    Bool scaleAddAttExists = swFALSE;
     int startVar;
     Bool **missValFlags;
     size_t **numSoilVarLyrs = &SW_PathInputs->numSoilVarLyrs;
     unsigned int weathFileIndex = SW_PathInputs->weathStartFileIndex;
     Bool projCRS;
-
-    double *attVal;
-
-    char *unpackAttNames[] = {(char *) "scale_factor", (char *) "add_offset"};
 
     ForEachNCInKey(inKey) {
         if (!readInVars[inKey][0] || inKey == eSW_InDomain) {
@@ -8340,36 +8439,17 @@ static void get_invar_information(
                 goto closeFile;
             }
 
-            for (attNum = 0; attNum < numUnpackAtts; attNum++) {
-                /* Get flags for if the variable has scale and add factors */
-                att_exists(
-                    ncFileID,
-                    *varID,
-                    unpackAttNames[attNum],
-                    &attSize,
-                    &scaleAddAttExists,
-                    LogInfo
-                );
-                if (LogInfo->stopRun) {
-                    goto closeFile;
-                }
-
-                attVal =
-                    &SW_PathInputs->scaleAndAddFactVals[inKey][varNum][attNum];
-
-                *attVal = (attNum == scaleIndex) ? scale : add;
-                if (scaleAddAttExists) {
-                    get_att_vals(
-                        ncFileID,
-                        *varID,
-                        unpackAttNames[attNum],
-                        attVal,
-                        LogInfo
-                    );
-                    if (LogInfo->stopRun) {
-                        goto closeFile;
-                    }
-                }
+            /* Get scale and add factors (defaults if absent) */
+            get_unpack_atts(
+                ncFileID,
+                *varID,
+                varName,
+                fileName,
+                SW_PathInputs->scaleAndAddFactVals[inKey][varNum],
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                goto closeFile;
             }
 
             /* Get missing value information (if any) */
