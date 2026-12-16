@@ -24,7 +24,8 @@ History:
 #include "include/SW_Output.h"          // for ForEachOutKey
 
 #if !defined(SWNETCDF)
-#include "include/Times.h" // for Time_years_to_days
+#include "include/SW_Model.h" // for SW_MDL_season_of_month
+#include "include/Times.h" // for Time_years_to_days, doy2week, doy2month, ...
 #else
 #include <netcdf.h>
 #endif
@@ -62,11 +63,40 @@ const IntUS ncol_TimeOUT[SW_OUTNPERIODS] = {2, 2, 2, 2, 1};
 
 
 /* =================================================== */
+/*             Local Function Definitions              */
+/* --------------------------------------------------- */
+
+#if !defined(SWNETCDF)
+/**
+@brief Number of output weeks in a calendar year
+
+Weeks restart on January 1; a partial week at the end of a year is a week
+of its own.
+
+@param[in] year Calendar year
+
+@return Number of output weeks in `year`
+*/
+static TimeInt weeks_in_year(TimeInt year) {
+    return doy2week(Time_get_lastdoy_y(year)) + 1;
+}
+#endif
+
+
+/* =================================================== */
 /*             Global Function Definitions             */
 /* --------------------------------------------------- */
 
 /**
-@brief Determine number of years/seasons/months/weeks/days in simulation period
+@brief Determine number of rows (years/seasons/months/weeks/days) of
+array-based output
+
+Rows are aligned to the calendar (see SW_OUT_calendar_row()): there is one
+row for every day, week, month, season, and year of the simulated calendar
+years, including periods that are not output (incomplete periods before
+the first output day or after the last simulated day; their values remain
+as initialized, see SW_OUT_init_outarray()). The December-February season
+of the last year is omitted (it ends after the last year).
 
 @param[in] SW_ModelIn Struct of type SW_MODEL_INPUTS holding basic input
     time information about the simulation
@@ -85,6 +115,8 @@ void SW_OUT_set_nrow(
     int outKey;
 
 #if defined(SWNETCDF)
+    // netCDF output is written step by step,
+    // no calendar-aligned arrays are allocated
     OutPeriod outPd;
 
     ForEachOutKey(outKey) {
@@ -98,39 +130,45 @@ void SW_OUT_set_nrow(
     (void) SW_ModelIn;
 
 #else
+    // compute the full calendar-aligned row counts required for
+    // the in-memory output arrays
+
+    TimeInt lastYr;
+    TimeInt year;
     size_t n_yrs;
+    size_t nWeeks = 0;
 
 #if defined(STEPWAT)
+    // STEPWAT2 simulates years `startyr` to `startyr + runModelYears - 1`
     n_yrs = SW_ModelIn->runModelYears;
 #else
     n_yrs = SW_ModelIn->endyr - SW_ModelIn->startyr + 1;
 #endif
+
+    lastYr = SW_ModelIn->startyr + (TimeInt) n_yrs - 1;
+
+    for (year = SW_ModelIn->startyr; year <= lastYr; year++) {
+        nWeeks += weeks_in_year(year);
+    }
 
     ForEachOutKey(outKey) {
         nrow_OUT[outKey][eSW_Year] = n_yrs * use_OutPeriod[eSW_Year];
         nrow_OUT[outKey][eSW_Month] =
             n_yrs * MAX_MONTHS * use_OutPeriod[eSW_Month];
 
-        // 4th season (DJF) of last year is omitted (Jan-Feb occur after end)
+        // December-February of the last year is omitted (ends after it)
         nrow_OUT[outKey][eSW_Season] =
-            (use_OutPeriod[eSW_Season]) ?
-                n_yrs * SW_OUTNSEASONS * use_OutPeriod[eSW_Season] - 1 :
-                0;
-        nrow_OUT[outKey][eSW_Week] =
-            n_yrs * MAX_WEEKS * use_OutPeriod[eSW_Week];
+            (use_OutPeriod[eSW_Season]) ? n_yrs * MAX_SEASONS - 1 : 0;
+        nrow_OUT[outKey][eSW_Week] = nWeeks * use_OutPeriod[eSW_Week];
         nrow_OUT[outKey][eSW_Day] = 0;
 
         if (use_OutPeriod[eSW_Day]) {
-            // STEPWAT2 simulates years `startyr` to `startyr + n_yrs - 1`
-            // but sets `endyr = startyr + n_yrs` (one extra year of rows)
             nrow_OUT[outKey][eSW_Day] = Time_years_to_days(
-                SW_ModelIn->startyr,
-                SW_ModelIn->endyr,
-                SW_ModelIn->startstart,
-                SW_ModelIn->endend
+                SW_ModelIn->startyr, lastYr, 1, Time_get_lastdoy_y(lastYr)
             );
         }
     }
+
 
 #endif
 
@@ -146,6 +184,146 @@ void SW_OUT_set_nrow(
     }
 #endif
 }
+
+#if !defined(SWNETCDF)
+/**
+@brief Row of an output period in array-based output (calendar-aligned)
+
+Rows are aligned to the calendar of the simulated years, i.e., row 0 is
+January 1 (days), the first week, January (months), the March-May season
+(seasons), or the first year of the simulation, whether or not that
+period is output (see SW_OUT_set_nrow(), SW_OUT_init_outarray()).
+
+@param[in] pd Output period
+@param[in] startYr First calendar year of the simulation
+@param[in] year Calendar year of the current day
+@param[in] doy Current day of year (base1)
+
+@return Row (base0) of the period of `pd` that contains the current day;
+    the December-February season belongs to the year of its December
+    (undefined for January-February of `startYr`, which is never a
+    complete season)
+*/
+size_t SW_OUT_calendar_row(
+    OutPeriod pd, TimeInt startYr, TimeInt year, TimeInt doy
+) {
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    TimeInt month;
+    TimeInt y;
+    const size_t yearIdx = (size_t) (year - startYr);
+    size_t row = 0;
+
+    switch (pd) {
+    case eSW_Day:
+        row = doy - 1;
+        if (year > startYr) {
+            row += Time_years_to_days(
+                startYr, year - 1, 1, Time_get_lastdoy_y(year - 1)
+            );
+        }
+        break;
+
+    case eSW_Week:
+        for (y = startYr; y < year; y++) {
+            row += weeks_in_year(y);
+        }
+        row += doy2week(doy);
+        break;
+
+    case eSW_Month:
+    case eSW_Season:
+        Time_init_model(days_in_month);
+        Time_new_year(year, days_in_month, cum_monthdays);
+        month = doy2month(doy, cum_monthdays);
+
+        if (pd == eSW_Month) {
+            row = (MAX_MONTHS * yearIdx) + month;
+        } else {
+            row = (MAX_SEASONS * yearIdx) + SW_MDL_season_of_month(month);
+            if (month <= Feb) {
+                // season started in December of the previous year
+                row = (row >= MAX_SEASONS) ? row - MAX_SEASONS : 0;
+            }
+        }
+        break;
+
+    default: // eSW_Year
+        row = yearIdx;
+        break;
+    }
+
+    return row;
+}
+
+/**
+@brief Initialize an array of array-based output (one output key and period)
+
+Fills the time columns (see \ref ncol_TimeOUT) of every row with the period
+of the row (see SW_OUT_calendar_row()), i.e., also of rows of periods that
+are not output, and every value column with `fillValue`. The year of a
+December-February season is the year of its December.
+
+@param[out] p Output array (column-major) with `nrow` rows and `ncol`
+    columns (time columns followed by value columns)
+@param[in] nrow Number of rows (see SW_OUT_set_nrow())
+@param[in] ncol Number of columns (time and value columns)
+@param[in] pd Output period
+@param[in] startYr First calendar year of the simulation
+@param[in] fillValue Value of value columns, e.g., `NA_REAL` (rSOILWAT2)
+*/
+void SW_OUT_init_outarray(
+    double *p,
+    size_t nrow,
+    size_t ncol,
+    OutPeriod pd,
+    TimeInt startYr,
+    double fillValue
+) {
+    size_t row = 0;
+    size_t col;
+    TimeInt year = startYr;
+    TimeInt k;
+    TimeInt nPerYear;
+
+    // Time columns: year and (except for years) period within the year
+    while (row < nrow) {
+        switch (pd) {
+        case eSW_Day:
+            nPerYear = Time_get_lastdoy_y(year);
+            break;
+        case eSW_Week:
+            nPerYear = weeks_in_year(year);
+            break;
+        case eSW_Month:
+            nPerYear = MAX_MONTHS;
+            break;
+        case eSW_Season:
+            nPerYear = MAX_SEASONS;
+            break;
+        default: // eSW_Year
+            nPerYear = 1;
+            break;
+        }
+
+        for (k = 0; k < nPerYear && row < nrow; k++) {
+            p[row] = year;
+            if (ncol_TimeOUT[pd] > 1) {
+                p[row + nrow] = k + 1; // doy, week, month, season (base1)
+            }
+            row++;
+        }
+        year++;
+    }
+
+    // Value columns
+    for (col = ncol_TimeOUT[pd]; col < ncol; col++) {
+        for (row = 0; row < nrow; row++) {
+            p[row + nrow * col] = fillValue;
+        }
+    }
+}
+#endif
 
 /**
 @brief For each out key, the p_OUT array is set to NULL.
@@ -306,9 +484,9 @@ void SW_OUT_construct_outarray(
                    write junk values */
                 size++;
 #endif
-                if (nActiveSites == 0) {
-                    /* Don't allocate output arrays if a process has no
-                       active sites; only useful for SWMPI */
+                if (nActiveSites == 0 || size == 0) {
+                    /* No allocation if a process has no active sites (only
+                       useful for SWMPI) or if an output array is empty */
                     continue;
                 }
 

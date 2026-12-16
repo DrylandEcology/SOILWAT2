@@ -27,7 +27,7 @@ transmission_daily, snow_density_daily each of [MAX_DAYS]
 #define SW_SKY_H
 
 #include "include/SW_datastructs.h" // for LOG_INFO, SW_MODEL, SW_SKY_INPUTS
-#include "include/SW_Defines.h"     // for MAX_MONTHS
+#include "include/SW_Defines.h"     // for MAX_MONTHS, TimeInt
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,12 +41,21 @@ void SW_SKY_read(
 );
 void SW_SKY_new_year(
     SW_MODEL_SIM *SW_ModelSim,
-    int yearIdxSpinSim,
-    double snow_density[MAX_MONTHS],
-    double snow_density_daily[MAX_DAYS + 1]
+    SW_SKY_INPUTS *SkyRunIn,
+    Bool use_shortWaveRadMonthly,
+    LOG_INFO *LogInfo
 );
-void SW_SKY_init_run(SW_SKY_INPUTS *SkyRunIn, LOG_INFO *LogInfo);
-void checkSky(SW_SKY_INPUTS *SkyRunIn, LOG_INFO *LogInfo);
+void SW_SKY_init_run(
+    SW_SKY_INPUTS *SkyRunIn,
+    const SW_WEATHER_INPUTS *WeatherIn,
+    const SW_MODEL_RUN_INPUTS *ModelRunIn,
+    TimeInt startyr,
+    SW_ATMD_SIM *SW_AtmDem,
+    LOG_INFO *LogInfo
+);
+void checkSky(
+    SW_SKY_INPUTS *SkyRunIn, Bool use_shortWaveRadMonthly, LOG_INFO *LogInfo
+);
 
 #ifdef __cplusplus
 }

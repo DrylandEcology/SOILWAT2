@@ -210,6 +210,20 @@ Compilation: `make CPPFLAGS="-DSW_WEEKDAYS=\'P\'"` */
 #define ACTUAL_VP 12
 #define SHORT_WR 13
 
+/** Number of user options that describe shortwave radiation inputs
+(values 0, 1, 2), see #SW_WEATHER_INPUTS.desc_rsds and solar_radiation() */
+#define N_DESC_RSDS 3
+
+/** Description of shortwave radiation values that represent the
+clearness index (internal use only; not a user option),
+see solar_radiation() */
+#define DESC_RSDS_CLEARNESSINDEX 3
+
+/** Minimum mean daily extraterrestrial horizontal irradiation of a month
+[MJ m-2 d-1] for which a mean monthly clearness index is calculated from
+mean monthly shortwave radiation, see clearnessindex_monthly() */
+#define MIN_HOH_CLEARNESSINDEX 1.
+
 
 /** Count of options that fix daily weather inputs, see #FixWeatherType */
 #define NFIXWEATHER 3
@@ -395,6 +409,16 @@ typedef cv_converter sw_converter_t; /* udunits unit converter */
 #else
 typedef int sw_converter_t;
 #endif
+
+/**
+ * @brief Exit status of SOILWAT2 if a stop request (signal) ended the run
+ * before the end of the requested simulation
+ *
+ * A complete run ends with `EXIT_SUCCESS` (0) and a run that stops because
+ * of an error with `EXIT_FAILURE` (1). In nc and mpi mode, the next run
+ * continues the simulation from the cache file.
+ */
+#define SW_EXIT_STOPPED 3
 
 /* =================================================== */
 /*                   Parallel Support                  */

@@ -40,7 +40,7 @@ void sw_init_logs(FILE *logInitPtr, LOG_INFO *LogInfo);
 
 void sw_write_warnings(const char *header, LOG_INFO *LogInfo);
 
-void sw_wrapup_logs(int rank, LOG_INFO *LogInfo);
+void sw_wrapup_logs(int rank, int worldSize, LOG_INFO *LogInfo);
 
 void sw_finalize_program(
     int rank,

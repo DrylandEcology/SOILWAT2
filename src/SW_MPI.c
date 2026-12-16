@@ -4,7 +4,7 @@
 #include "include/generic.h"        // for Bool
 #include "include/myMemory.h"       // for Mem_Copy
 #include "include/SW_datastructs.h" // for SW_WALLTIME, LOG_INFO
-#include "include/SW_Defines.h"     // for ROOT_PROC, MAX_FILENAMESIZE
+#include "include/SW_Defines.h"     // for ROOT_PROC, MAX_FILENAMESIZE, MAX_...
 #include "include/SW_MPI.h"         // for SW_MPI_SIZE_T, SW_MPI_FAIL_MPI
 
 /* =================================================== */
@@ -232,6 +232,11 @@ Bool SW_MPI_setup_fail(Bool stopRun, MPI_Comm comm) {
 @brief Gather timing and # warning/error information from all processes,
 average what is necessary and wall time for use outside of the function
 
+If at least one process stopped due to a program-level (fatal) error, then
+all processes are set to stop and receive the error message of the lowest rank
+with such an error; i.e., write the error messages of each process to its
+logfile before calling this function.
+
 @param[in] rank Process number known to MPI for the current process (aka rank)
 @param[in] worldSize Total number of processes created by the MPI run
 @param[in] nActiveSites Number of active sites the process controls
@@ -240,7 +245,9 @@ average what is necessary and wall time for use outside of the function
     information for the program run; on the root process, return
     an updated version containing overall (possibly averaged) timing
     information
-@param[in] LogInfo Holds information on warnings and errors
+@param[out] errorRank Lowest rank that stopped due to a program-level (fatal)
+    error; equal to `worldSize` if there was no such error
+@param[in,out] LogInfo Holds information on warnings and errors
 */
 void SW_MPI_get_end_info(
     int rank,
@@ -248,6 +255,7 @@ void SW_MPI_get_end_info(
     size_t nActiveSites,
     size_t nActiveSitesTot,
     SW_WALLTIME *SW_WallTime,
+    int *errorRank,
     LOG_INFO *LogInfo
 ) {
     SW_WALLTIME overallTiming;
@@ -262,6 +270,7 @@ void SW_MPI_get_end_info(
     size_t totWarnErr = 0;
     size_t nWarningsTot = 0;
     size_t nProgLevelError = LogInfo->stopRun ? 1 : 0;
+    int ownErrorRank = LogInfo->stopRun ? rank : worldSize;
 
     size_t *warnErrSrc[] = {
         &LogInfo->numDomainErrors, &LogInfo->numDomainWarnings
@@ -370,6 +379,22 @@ void SW_MPI_get_end_info(
         ROOT_PROC,
         MPI_COMM_WORLD
     );
+
+    /* Share program-level (fatal) error (if any) with all processes */
+    SW_MPI_Allreduce(
+        &ownErrorRank, errorRank, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD
+    );
+
+    if (*errorRank < worldSize) {
+        SW_MPI_Bcast(
+            MPI_CHAR,
+            LogInfo->errorMsg,
+            MAX_LOG_SIZE,
+            *errorRank,
+            MPI_COMM_WORLD
+        );
+        LogInfo->stopRun = swTRUE;
+    }
 
     LogInfo->avgWarnsPerSite =
         (nActiveSitesTot > 0) ?

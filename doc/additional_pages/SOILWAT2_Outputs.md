@@ -68,6 +68,18 @@ yearly time steps.
       February from the following year).
     * Strided `netCDF` output includes a season 4 in the first of the two
       strides which intersect the season.
+  * Only complete weeks, months, seasons, and years are output, i.e.,
+    periods within the first (`StartDoy`) and last (`EndDoy`) day of
+    output (see \ref domainin); for example, a simulation that starts on
+    April 9 produces monthly output from May and yearly output from the
+    second year on. Daily output starts on `StartDoy`.
+  * The time axis of `netCDF` output files starts on January 1 of the first
+    year of the file (seasons: on March 1) also if `StartDoy` > 1;
+    time steps before the first output contain fill values.
+  * Rows of in-memory output (rSOILWAT2, STEPWAT2) are aligned to the
+    calendar: one row per day, week, month, season (from March-May of the
+    first year), and year from January 1 of the first year; in rSOILWAT2,
+    rows of periods that are not output contain missing values (`NA`).
 
 
 ### Selecting outputs
@@ -79,7 +91,7 @@ Two input files select and describe outputs.
   * for each output group (`KEY`) whether it is produced and how daily values
     are summarized across an output period (`SUMTYPE`: `OFF`, `SUM`, `AVG`,
     or `FIN`),
-  * the output directory (`outputDir`), and
+  * the output directory (`outputDir`; required once, on any line), and
   * the names of the output files in text-mode.
 
 The comments in \ref outsetupin describe the variables, and their units,

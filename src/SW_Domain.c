@@ -587,6 +587,9 @@ freeMem:
 @brief Interface function to get the starting day of the simulation from
 progress file
 
+The version of an existing cache file is checked first,
+because this is the first time that values are read from it.
+
 @param[in] cacheFileName Name of the program's generated cache file
 @param[out] startDay Start day value read from progress file
 @param[out] LogInfo Holds information dealing with logfile output
@@ -599,6 +602,9 @@ static void get_start_sim_day(
 
 #if defined(SWNETCDF)
     if (FileExists(cacheFileName)) {
+        SW_NCIN_validate_cache_version(cacheFileName, LogInfo);
+        checkReturn(LogInfo->stopRun);
+
         SW_NCIN_get_start_sim_day((char *) cacheFileName, startDay, LogInfo);
     }
 #else
@@ -616,6 +622,10 @@ nc/mpi-mode in a previous run
 @param[out] prevEndYr The recorded end year of the previous program run
 @param[out] prevStartDoy The recorded start doy used in the previous program run
 @param[out] prevEndDoy The recorded end doy used in the previous program run
+@param[out] prevFirstSimDoy The recorded first simulated day of the first
+    year (see \ref SW_DOMAIN.firstSimDoy) of the previous program run
+@param[out] prevSpinupLastYr The recorded last sampled spin-up year
+    of the previous program run (0 if none)
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_prev_time_settings(
@@ -624,6 +634,8 @@ static void get_prev_time_settings(
     const TimeInt *prevEndYr,
     const TimeInt *prevStartDoy,
     const TimeInt *prevEndDoy,
+    const TimeInt *prevFirstSimDoy,
+    const TimeInt *prevSpinupLastYr,
     LOG_INFO *LogInfo
 ) {
 #if defined(SWNETCDF)
@@ -634,6 +646,8 @@ static void get_prev_time_settings(
             (TimeInt *) prevEndYr,
             (TimeInt *) prevStartDoy,
             (TimeInt *) prevEndDoy,
+            (TimeInt *) prevFirstSimDoy,
+            (TimeInt *) prevSpinupLastYr,
             LogInfo
         );
     }
@@ -643,6 +657,8 @@ static void get_prev_time_settings(
     (void) prevEndYr;
     (void) prevStartDoy;
     (void) prevEndDoy;
+    (void) prevFirstSimDoy;
+    (void) prevSpinupLastYr;
     (void) LogInfo;
 #endif
 }
@@ -745,7 +761,8 @@ Bool SW_DOM_CheckProgress(
 }
 
 /**
-@brief Create an empty progress netCDF
+@brief Create the progress netCDF or add the progress variable if it is
+missing (see `SW_NCIN_create_progress()`)
 
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
     temporal/spatial information for a set of simulation runs
@@ -791,14 +808,19 @@ void SW_DOM_construct(size_t rng_seed, SW_DOMAIN *SW_Domain) {
     SW_Domain->nActiveSuidsProc = 1;
     SW_Domain->nActiveSuidsTot = 1;
     SW_Domain->nErrBeforeFail = 1;
-    SW_Domain->startSimDay = SW_Domain->startstart;
+    // Domain inputs are read (or set by rSOILWAT2) before construction
+    SW_Domain->firstSimDoy = SW_DOM_calc_firstSimDoy(
+        SW_Domain->startstart,
+        SW_Domain->SW_SpinUp.spinup,
+        SW_Domain->SW_SpinUp.duration
+    );
+    SW_Domain->startSimDay = 1;
     SW_Domain->endSimDay = 0;
+    SW_Domain->SW_SpinUp.lastYear = 0; // spin-up has not run
     SW_Domain->nSitesInSubDom = 1;
 
 #if defined(SWNETCDF)
     int inKey;
-    int outKey;
-    int pd;
 
     SW_Domain->spaceChunk[0] = SW_Domain->spaceChunk[1] = 0;
 
@@ -808,18 +830,12 @@ void SW_DOM_construct(size_t rng_seed, SW_DOMAIN *SW_Domain) {
         SW_Domain->domCounts[inKey][0] = SW_Domain->domCounts[inKey][1] = 0;
     }
 
-    ForEachOutKey(outKey) {
-        ForEachOutPeriod(pd) {
-            SW_Domain->OutDom.netCDFOutput.runOutFileIndex[inKey][pd] = 0;
-            SW_Domain->OutDom.netCDFOutput.outTempStart[inKey][pd] = 0;
-        }
-    }
-
     SW_Domain->SW_PathInputs.weathStartFileIndex = 0;
 
     SW_Domain->availMemory = 0;
 #endif
 
+    /* Initialize output domain including netCDFOutput */
     SW_OUTDOM_construct(&SW_Domain->OutDom);
 }
 
@@ -872,11 +888,7 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         swTRUE,
         swTRUE,
         swTRUE,
-#if defined(SWMPI)
-        swTRUE
-#else
         swFALSE
-#endif
     };
     Bool hasKeys[NUM_DOM_IN_KEYS] = {swFALSE};
 
@@ -893,7 +905,6 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     char *errDim = NULL;
 
     Bool doDoubleConv;
-    TimeInt n_years;
 
     MyFileName = SW_Domain->SW_PathInputs.txtInFiles[eDomain];
     f = OpenFile(MyFileName, "r", LogInfo);
@@ -1123,14 +1134,6 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     if (!hasKeys[keyID]) {
         LogError(LogInfo, LOGWARN, "Domain.in: Missing Start Day - using 1\n");
         SW_Domain->startstart = 1;
-    } else if (SW_Domain->startstart > 1) {
-        LogError(
-            LogInfo,
-            LOGWARN,
-            "%s: StartDoy value is > 1, this is currently not fully supported "
-            "and may result in unexpected outputs.",
-            MyFileName
-        );
     }
 
     // Check end day of year
@@ -1147,6 +1150,12 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
             "Domain.in: Missing End Day - using %d\n",
             SW_Domain->endend
         );
+    }
+
+    // Set default for the limit of failed sites
+    keyID = key_to_id("MaxPercSimErrors", possibleKeys, NUM_DOM_IN_KEYS);
+    if (!hasKeys[keyID]) {
+        SW_Domain->maxPercSimErrors = 50.;
     }
 
     // Check bounding box coordinates
@@ -1171,21 +1180,93 @@ void SW_DOM_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         );
     }
 
-    // Check if scope value is out of range
-    n_years = SW_Domain->endyr - SW_Domain->startyr + 1;
-    if (SW_Domain->SW_SpinUp.duration > 0 &&
-        (SW_Domain->SW_SpinUp.scope < 1 || SW_Domain->SW_SpinUp.scope > n_years
-        )) {
+    if (LogInfo->stopRun) {
+        goto closeFile;
+    }
+
+    // Check start day and spin-up scope
+    SW_DOM_check_time(SW_Domain, LogInfo);
+
+closeFile: { CloseFile(&f, LogInfo); }
+}
+
+/**
+@brief First simulated day of the first year
+
+With spin-up and `StartDoy > 1`, the simulation continues the spin-up through
+days `1 ... StartDoy - 1` of the first year (the "bridge", without output),
+i.e., starts on day 1; otherwise, it starts on StartDoy.
+
+@param[in] startstart First day of output in the first year (StartDoy)
+@param[in] spinup Spin-up is requested
+@param[in] duration Spin-up duration [years]
+
+@return First simulated day of the first year (base1)
+*/
+TimeInt SW_DOM_calc_firstSimDoy(
+    TimeInt startstart, Bool spinup, TimeInt duration
+) {
+    return (spinup && duration > 0) ? 1 : startstart;
+}
+
+/**
+@brief Check the temporal domain
+
+Checks that StartDoy is a valid day of StartYear (and not after EndDoy in a
+single-year simulation) and that spin-up, if any, can sample its scope from
+complete simulation years (see Time_get_complete_years()).
+
+Used by SOILWAT2 (SW_DOM_read()) and by rSOILWAT2 after it set the domain.
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_DOM_check_time(const SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
+    TimeInt nComplete;
+    TimeInt firstCompleteYr;
+    TimeInt lastCompleteYr;
+    const SW_SPINUP *SpinUp = &SW_Domain->SW_SpinUp;
+
+    if (SW_Domain->startstart < 1 ||
+        SW_Domain->startstart > Time_get_lastdoy_y(SW_Domain->startyr) ||
+        (SW_Domain->startyr == SW_Domain->endyr &&
+         SW_Domain->startstart > SW_Domain->endend)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "%s: Invalid Scope (N = %d) for spinup",
-            MyFileName,
-            SW_Domain->SW_SpinUp.scope
+            "Invalid first day of simulation: StartDoy = %u "
+            "(StartYear = %u, EndYear = %u, EndDoy = %u).",
+            SW_Domain->startstart,
+            SW_Domain->startyr,
+            SW_Domain->endyr,
+            SW_Domain->endend
         );
+        return; // Exit function prematurely due to error
     }
 
-closeFile: { CloseFile(&f, LogInfo); }
+    nComplete = Time_get_complete_years(
+        SW_Domain->startyr,
+        SW_Domain->endyr,
+        SW_Domain->startstart,
+        SW_Domain->endend,
+        &firstCompleteYr,
+        &lastCompleteYr
+    );
+
+    if (SpinUp->duration > 0 &&
+        (SpinUp->scope < 1 || SpinUp->scope > nComplete)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Invalid Scope (N = %u) for spinup: spin-up samples from the "
+            "first N complete simulation years, but there are %u complete "
+            "years (a partial first or last year is not complete).",
+            SpinUp->scope,
+            nComplete
+        );
+        return; // Exit function prematurely due to error
+    }
 }
 
 /**
@@ -1236,16 +1317,15 @@ void SW_DOM_SetProgress(
 void SW_DOM_SimSet(
     int worldSize, TimeInt runSimDayLen, SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo
 ) {
-    const TimeInt startTimeVal = 0;
-
     TimeInt endDay;
     TimeInt endDayCalc;
-    TimeInt tempStartDoy;
     Bool simDomDiscrete = SW_Domain->isSimDomDiscrete;
     TimeInt prevStartYr = SW_Domain->startyr;
     TimeInt prevEndYr = SW_Domain->endyr;
     TimeInt prevStartDoy = SW_Domain->startstart;
     TimeInt prevEndDoy = SW_Domain->endend;
+    TimeInt prevFirstSimDoy = SW_Domain->firstSimDoy;
+    TimeInt prevSpinupLastYr = 0;
     Bool validEnd;
 
     char *cacheFileName = SW_Domain->SW_PathInputs.txtInFiles[eNCCache];
@@ -1265,14 +1345,17 @@ void SW_DOM_SimSet(
         &prevEndYr,
         &prevStartDoy,
         &prevEndDoy,
+        &prevFirstSimDoy,
+        &prevSpinupLastYr,
         LogInfo
     );
     checkReturn(LogInfo->stopRun);
 
+    // Last day of the simulation day counter (base1, day 1 is firstSimDoy)
     endDay = Time_years_to_days(
         SW_Domain->startyr,
         SW_Domain->endyr,
-        SW_Domain->startstart,
+        SW_Domain->firstSimDoy,
         SW_Domain->endend
     );
 
@@ -1302,17 +1385,29 @@ void SW_DOM_SimSet(
             SW_Domain->endend,
             prevEndDoy
         );
+    } else if (prevFirstSimDoy != SW_Domain->firstSimDoy) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "The first simulated day differs from a previous run "
+            "(new vs. old: %u vs. %u); spin-up with StartDoy > 1 simulates "
+            "from day 1 of StartYear: was spin-up turned on or off?",
+            SW_Domain->firstSimDoy,
+            prevFirstSimDoy
+        );
     }
     checkReturn(LogInfo->stopRun);
 
-    tempStartDoy = SW_Domain->startSimDay;
-    SW_Domain->SW_ConstInfo.ModelSim.year =
-        Time_sim_day_to_year(SW_Domain->startyr, &tempStartDoy);
-    SW_Domain->SW_ConstInfo.ModelSim.doy = tempStartDoy;
+    // Spin-up does not run again when a simulation continues
+    SW_Domain->SW_SpinUp.lastYear = prevSpinupLastYr;
 
-    if (tempStartDoy == startTimeVal) {
-        SW_Domain->SW_ConstInfo.ModelSim.doy = SW_Domain->startstart;
-    }
+    Time_sim_day_to_date(
+        SW_Domain->startyr,
+        SW_Domain->firstSimDoy,
+        SW_Domain->startSimDay,
+        &SW_Domain->SW_ConstInfo.ModelSim.year,
+        &SW_Domain->SW_ConstInfo.ModelSim.doy
+    );
 
     SW_Domain->endSimDay = endDay;
     if (runSimDayLen > 0) {
@@ -1331,15 +1426,50 @@ void SW_DOM_SimSet(
 #endif
 }
 
+/**
+@brief Copy a domain
+
+This is a deep copy except for the per-key netCDF information of output
+variables, which is not copied: a source that holds it is an error
+(see `SW_NCOUT_deepCopy()` for the reasons).
+This function is used only by the unit-test fixture.
+
+@param[in] source Source domain
+@param[out] dest Destination domain
+@param[out] LogInfo Holds information on warnings and errors
+*/
 void SW_DOM_deepCopy(SW_DOMAIN *source, SW_DOMAIN *dest, LOG_INFO *LogInfo) {
 
     memcpy(dest, source, sizeof(*dest));
+    dest->SW_SpinUp.years = NULL; // copied below
+    dest->SW_SpinUp.nYears = 0;
 
     SW_OUTDOM_deepCopy(&source->OutDom, &dest->OutDom, LogInfo);
+    if (LogInfo->stopRun) {
+        return; // Exit function prematurely due to error
+    }
 
     SW_F_deepCopy(&source->SW_PathInputs, &dest->SW_PathInputs, LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
+    }
+
+    if (!isnull(source->SW_SpinUp.years)) {
+        dest->SW_SpinUp.years = (TimeInt *) Mem_Malloc(
+            sizeof(TimeInt) * source->SW_SpinUp.nYears,
+            "SW_DOM_deepCopy",
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        memcpy(
+            dest->SW_SpinUp.years,
+            source->SW_SpinUp.years,
+            sizeof(TimeInt) * source->SW_SpinUp.nYears
+        );
+        dest->SW_SpinUp.nYears = source->SW_SpinUp.nYears;
     }
 
 #if defined(SWNETCDF)
@@ -1389,6 +1519,9 @@ void SW_DOM_init_ptrs(SW_DOMAIN *SW_Domain) {
 
     SW_F_init_ptrs(&SW_Domain->SW_PathInputs);
 
+    SW_Domain->SW_SpinUp.years = NULL;
+    SW_Domain->SW_SpinUp.nYears = 0;
+
 #if defined(SWNETCDF)
     SW_NCIN_init_ptrs(&SW_Domain->netCDFInput);
 
@@ -1403,6 +1536,12 @@ void SW_DOM_deconstruct(SW_DOMAIN *SW_Domain) {
     unsigned int i;
 
     SW_F_deconstruct(&SW_Domain->SW_PathInputs);
+
+    if (!isnull(SW_Domain->SW_SpinUp.years)) {
+        free((void *) SW_Domain->SW_SpinUp.years);
+        SW_Domain->SW_SpinUp.years = NULL;
+    }
+    SW_Domain->SW_SpinUp.nYears = 0;
 
 #if defined(SWNETCDF)
     size_t site;
@@ -1559,8 +1698,9 @@ size_t SW_DOM_calc_dyn_mem(SW_DOMAIN *SW_Domain) {
             (strlen(SW_PathInputs->txtInFiles[file]) + 1) * sizeof(char);
     }
 
-    totDomSize +=
-        SW_NCIN_calc_dyn_mem(SW_netCDFIn, SW_PathInputs, nSites, n_years);
+    totDomSize += SW_NCIN_calc_dyn_mem(
+        SW_netCDFIn, SW_PathInputs, nSites, n_years, SW_Domain->startstart
+    );
     totDomSize += SW_NCOUT_calc_output_sizes(SW_Domain);
 
     return totDomSize;

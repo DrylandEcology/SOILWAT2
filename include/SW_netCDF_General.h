@@ -36,6 +36,10 @@ typedef enum { vNCdom, vNCprogStatus, vNCNumDomFiles } ncDomFile;
 /* Maximum output variable chunk size (MB) */
 #define MAX_CHUNK_MEM 16
 
+/** Suffix of the temporary file that holds a netCDF file while it is
+    created or rewritten (see `SW_NC_tmp_name()`) */
+#define SW_NC_TMP_SUFFIX ".tmp"
+
 /* When calling `SW_NC_get_values()` do don't convert to double */
 #define SW_NC_CONV_TO_DOUBLE swTRUE
 #define SW_NC_NO_CONV_TO_DOUBLE swFALSE
@@ -93,6 +97,16 @@ void SW_NC_get_att_type(
 
 void SW_NC_get_dimlen_from_dimid(
     int ncFileID, int dimID, size_t *dimVal, LOG_INFO *LogInfo
+);
+
+void SW_NC_get_index_vals(
+    int fileID,
+    const char *varName,
+    const size_t start[],
+    const size_t count[],
+    size_t nVals,
+    unsigned int *values,
+    LOG_INFO *LogInfo
 );
 
 void SW_NC_get_vardimids(
@@ -242,6 +256,14 @@ void SW_NC_create_template(
     const char *freq,
     Bool parOpen,
     LOG_INFO *LogInfo
+);
+
+char *SW_NC_tmp_name(const char *fileName, LOG_INFO *LogInfo);
+
+void SW_NC_close_new_file(int *fileID, const char *fileName, LOG_INFO *LogInfo);
+
+void SW_NC_commit_tmp(
+    const char *tmpName, const char *fileName, LOG_INFO *LogInfo
 );
 
 void SW_NC_deconstruct(SW_NETCDF_OUT *SW_netCDFOut);

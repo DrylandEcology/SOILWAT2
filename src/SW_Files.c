@@ -278,6 +278,9 @@ void SW_F_deepCopy(
 
     SW_F_init_ptrs(dest);
 
+    // SW_F_init_ptrs() also resets `SW_ProjDir`
+    memcpy(dest->SW_ProjDir, source->SW_ProjDir, sizeof(dest->SW_ProjDir));
+
     for (file = 0; file < SW_NFILES; file++) {
         dest->txtInFiles[file] = Str_Dup(source->txtInFiles[file], LogInfo);
 
@@ -361,6 +364,7 @@ void SW_F_deepCopy(
 
 /**
 @brief Initialize all input files to NULL (`txtInFiles`)
+and the project directory `SW_ProjDir` to an empty string
 
 @param[in,out] SW_PathInputs Struct of type SW_PATH_INPUTS which
 holds basic information about input files and values
@@ -409,6 +413,9 @@ the directory part of the file name of the `first file`.
 holds basic information about input files and values
 */
 void SW_F_construct(SW_PATH_INPUTS *SW_PathInputs) {
+    // Set by SW_OUT_read() from `outputDir` of the output setup file
+    SW_PathInputs->outputPrefix[0] = '\0';
+
 #if defined(SWNETCDF)
     int domVar;
 
@@ -417,8 +424,6 @@ void SW_F_construct(SW_PATH_INPUTS *SW_PathInputs) {
     }
 
     SW_PathInputs->ncNumWeatherInFiles = 0;
-#else
-    (void) SW_PathInputs;
 #endif
 }
 
@@ -596,8 +601,8 @@ void SW_F_check_fatal_log(SW_DOMAIN *SW_Domain, LOG_INFO *main_LogInfo) {
         LogError(
             main_LogInfo,
             LOGERROR,
-            "Limit for allowed simulation errors reached "
-            "(%zu sites failed out of %zu allowed).",
+            "Limit for simulation errors reached "
+            "(%zu sites failed; program stops if %zu or more sites fail).",
             totFailedSites,
             SW_Domain->nErrBeforeFail
         );

@@ -40,12 +40,25 @@ void SW_MDL_init_run(SW_MODEL_SIM *SW_ModelSim, TimeInt startYr);
 void SW_MDL_deconstruct(void);
 
 void SW_MDL_validate_spatial_info(
-    double latitude, double slope, double aspect, LOG_INFO *LogInfo
+    double latitude,
+    double elevation,
+    double slope,
+    double aspect,
+    LOG_INFO *LogInfo
 );
 
 void SW_MDL_new_year(SW_MODEL_INPUTS *SW_ModelIn, SW_MODEL_SIM *SW_ModelSim);
 
 void SW_MDL_new_day(SW_MODEL_SIM *SW_ModelSim);
+
+TimeInt SW_MDL_season_of_month(TimeInt month);
+
+Bool SW_MDL_is_output_period(
+    const SW_MODEL_SIM *SW_ModelSim,
+    OutPeriod pd,
+    TimeInt firstOutYr,
+    TimeInt firstOutDoy
+);
 
 void SW_MDL_get_ModelRun(
     SW_MODEL_INPUTS *SW_ModelIn,

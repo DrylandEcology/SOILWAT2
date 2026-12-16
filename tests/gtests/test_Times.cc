@@ -2,10 +2,13 @@
 #include "include/SW_datastructs.h"      // for LOG_INFO, SW_WALLTIME
 #include "include/SW_Defines.h"          // for MAX_MONTHS, TimeInt, MAX_DAYS
 #include "include/SW_Main_lib.h"         // for sw_init_logs
+#include "include/SW_Model.h"            // for SW_MDL_is_output_period, ...
+#include "include/SW_Output_outarray.h"  // for SW_OUT_set_nrow
 #include "include/Times.h"               // for doy2mday, doy2month, doy2week
 #include "tests/gtests/sw_testhelpers.h" // for tol9, length
 #include "gtest/gtest.h"                 // for Message, TestPartResult, Test
 #include <stdio.h>                       // for NULL
+#include <vector>                        // for vector
 
 namespace {
 TEST(TimesTest, TimesLeapYear) {
@@ -272,6 +275,261 @@ TEST(TimesTest, TimesSimDoys) {
 }
 
 // Test time tracking
+// Complete calendar years and conversion of the simulation day counter
+TEST(TimesTest, TimesCompleteYearsSimDayToDate) {
+    TimeInt firstYr;
+    TimeInt lastYr;
+    TimeInt year;
+    TimeInt doy;
+
+    EXPECT_EQ(
+        Time_get_complete_years(1980, 1982, 1, 365, &firstYr, &lastYr), 3
+    );
+    EXPECT_EQ(firstYr, 1980);
+    EXPECT_EQ(lastYr, 1982);
+
+    // Partial first year
+    EXPECT_EQ(
+        Time_get_complete_years(1980, 1982, 100, 365, &firstYr, &lastYr), 2
+    );
+    EXPECT_EQ(firstYr, 1981);
+
+    // Partial first and last year
+    EXPECT_EQ(
+        Time_get_complete_years(1980, 1982, 100, 300, &firstYr, &lastYr), 1
+    );
+    EXPECT_EQ(lastYr, 1981);
+
+    // Single partial year
+    EXPECT_EQ(
+        Time_get_complete_years(1980, 1980, 100, 366, &firstYr, &lastYr), 0
+    );
+
+    // Day 1 of the counter is the first simulated day (here doy 100 of 1980)
+    Time_sim_day_to_date(1980, 100, 1, &year, &doy);
+    EXPECT_EQ(year, 1980);
+    EXPECT_EQ(doy, 100);
+
+    Time_sim_day_to_date(1980, 100, 267, &year, &doy);
+    EXPECT_EQ(year, 1980);
+    EXPECT_EQ(doy, 366);
+
+    Time_sim_day_to_date(1980, 100, 268, &year, &doy);
+    EXPECT_EQ(year, 1981);
+    EXPECT_EQ(doy, 1);
+}
+
+// Only periods that start on or after the first output day are output
+TEST(TimesTest, TimesOutputPeriodComplete) {
+    SW_MODEL_SIM ModelSim;
+    TimeInt k;
+
+    // First output day: 1980-04-09 (doy 100, leap year)
+    const TimeInt firstYr = 1980;
+    const TimeInt firstDoy = 100;
+
+    // Last day of the week that contains the first output day
+    // (heptads: doy 105, week starts on doy 99;
+    // pentads: doy 100, week starts on doy 96);
+    // the next week starts after the first output day
+    const TimeInt endFirstWeek = (doy2week(firstDoy) + 1) * WKDAYS;
+
+    // {year, doy (period ends today), period, expected}
+    const TimeInt cases[][4] = {
+        {1980, 99, eSW_Day, swFALSE},
+        {1980, 100, eSW_Day, swTRUE},
+        {1980, endFirstWeek, eSW_Week, swFALSE},
+        {1980, endFirstWeek + WKDAYS, eSW_Week, swTRUE},
+        {1980, 121, eSW_Month, swFALSE},  // April
+        {1980, 152, eSW_Month, swTRUE},   // May
+        {1980, 152, eSW_Season, swFALSE}, // March-May
+        {1980, 244, eSW_Season, swTRUE},  // June-August
+        {1981, 59, eSW_Season, swTRUE},   // December 1980-February 1981
+        {1980, 366, eSW_Year, swFALSE},
+        {1981, 365, eSW_Year, swTRUE}
+    };
+
+    Time_init_model(ModelSim.days_in_month);
+
+    for (k = 0; k < sw_length(cases); k++) {
+        ModelSim.year = cases[k][0];
+        ModelSim.doy = cases[k][1];
+        Time_new_year(
+            ModelSim.year, ModelSim.days_in_month, ModelSim.cum_monthdays
+        );
+
+        EXPECT_EQ(
+            SW_MDL_is_output_period(
+                &ModelSim, (OutPeriod) cases[k][2], firstYr, firstDoy
+            ),
+            (Bool) cases[k][3]
+        ) << "case "
+          << k;
+    }
+
+    // First output day on January 1: January-February season of the first
+    // year is incomplete, the first year is complete
+    ModelSim.year = 1980;
+    ModelSim.doy = 60;
+    Time_new_year(
+        ModelSim.year, ModelSim.days_in_month, ModelSim.cum_monthdays
+    );
+    EXPECT_FALSE(SW_MDL_is_output_period(&ModelSim, eSW_Season, 1980, 1));
+
+    ModelSim.doy = 366;
+    EXPECT_TRUE(SW_MDL_is_output_period(&ModelSim, eSW_Year, 1980, 1));
+}
+
+#if !defined(SWNETCDF)
+// Calendar-aligned rows are used by array-based output without netCDFs
+TEST(TimesTest, TimesOutputRowsCalendarAligned) {
+    SW_MODEL_INPUTS ModelIn{};
+    SW_MODEL_SIM ModelSim{};
+    size_t nrow_OUT[SW_OUTNKEYS][SW_OUTNPERIODS];
+    size_t nrow;
+    size_t nWritten[SW_OUTNPERIODS];
+    size_t prevRow[SW_OUTNPERIODS];
+    size_t row;
+    size_t expRows[SW_OUTNPERIODS];
+    const Bool use_OutPeriod[SW_OUTNPERIODS] = {
+        swTRUE, swTRUE, swTRUE, swTRUE, swTRUE
+    };
+    const size_t ncol = 3; // up to two time columns and one value column
+    const double fillValue = -1.;
+    std::vector<double> outArray[SW_OUTNPERIODS];
+    double expYear;
+    double expPeriod;
+    TimeInt year;
+    TimeInt doy;
+    TimeInt k;
+    TimeInt nYears;
+    OutPeriod pd;
+
+    // {StartYear, StartDoy, EndYear, EndDoy}
+    const TimeInt cases[][4] = {
+        {1980, 1, 1982, 365},   // complete years (every row is written)
+        {1980, 100, 1982, 365}, // delayed start in a leap year
+        {1981, 340, 1983, 300}, // delayed start and early end
+        {1980, 300, 1981, 50},  // no complete year
+        {1980, 366, 1980, 366}, // single day
+        {1983, 1, 1983, 365}    // single complete year
+    };
+
+    for (k = 0; k < sw_length(cases); k++) {
+        ModelIn.startyr = cases[k][0];
+        ModelIn.startstart = cases[k][1];
+        ModelIn.firstSimDoy = cases[k][1];
+        ModelIn.endyr = cases[k][2];
+        ModelIn.endend = cases[k][3];
+
+        // Rows: all periods of the calendar years
+        nYears = ModelIn.endyr - ModelIn.startyr + 1;
+        // (weeks per year: heptads 53; pentads 73, or 74 in leap years)
+        expRows[eSW_Day] = 0;
+        expRows[eSW_Week] = 0;
+        for (year = ModelIn.startyr; year <= ModelIn.endyr; year++) {
+            expRows[eSW_Day] += Time_get_lastdoy_y(year);
+            expRows[eSW_Week] += doy2week(Time_get_lastdoy_y(year)) + 1;
+        }
+        expRows[eSW_Month] = (size_t) nYears * MAX_MONTHS;
+        expRows[eSW_Season] = ((size_t) nYears * MAX_SEASONS) - 1;
+        expRows[eSW_Year] = nYears;
+
+        SW_OUT_set_nrow(&ModelIn, use_OutPeriod, nrow_OUT);
+
+        ForEachOutPeriod(pd) {
+            nrow = nrow_OUT[eSW_Temp][pd];
+            EXPECT_EQ(nrow, expRows[pd]) << "case " << k << ", period " << pd;
+
+            outArray[pd].assign(nrow * ncol, 0.);
+            SW_OUT_init_outarray(
+                outArray[pd].data(), nrow, ncol, pd, ModelIn.startyr, fillValue
+            );
+            nWritten[pd] = 0;
+            prevRow[pd] = 0;
+        }
+
+        // Written periods (as SW_OUT_new_day()) are in their calendar rows
+        ModelSim = SW_MODEL_SIM{};
+        ModelSim.inSpinup = swFALSE;
+        Time_init_model(ModelSim.days_in_month);
+
+        for (year = ModelIn.startyr; year <= ModelIn.endyr; year++) {
+            ModelSim.year = year;
+            SW_MDL_new_year(&ModelIn, &ModelSim);
+
+            for (doy = ModelSim.firstdoy; doy <= ModelSim.lastdoy; doy++) {
+                ModelSim.doy = doy;
+                SW_MDL_new_day(&ModelSim);
+
+                ForEachOutPeriod(pd) {
+                    const bool isEndOfPeriod =
+                        pd == eSW_Day || ModelSim.endperiod[pd] != swFALSE;
+                    const bool isOutputPeriod =
+                        SW_MDL_is_output_period(
+                            &ModelSim, pd, ModelIn.startyr, ModelIn.startstart
+                        ) != swFALSE;
+
+                    if (!isEndOfPeriod || !isOutputPeriod) {
+                        continue;
+                    }
+
+                    nrow = nrow_OUT[eSW_Temp][pd];
+                    row = SW_OUT_calendar_row(pd, ModelIn.startyr, year, doy);
+
+                    ASSERT_LT(row, nrow) << "case " << k << ", period " << pd;
+                    if (nWritten[pd] > 0) {
+                        EXPECT_GT(row, prevRow[pd])
+                            << "case " << k << ", period " << pd;
+                    }
+                    prevRow[pd] = row;
+                    nWritten[pd]++;
+
+                    // Time columns of the row (as get_outvalleader())
+                    expYear =
+                        (pd == eSW_Season && ModelSim.season == eSW_Winter) ?
+                            year - 1 :
+                            year;
+                    switch (pd) {
+                    case eSW_Day:
+                        expPeriod = doy;
+                        break;
+                    case eSW_Week:
+                        expPeriod = ModelSim.week + 1;
+                        break;
+                    case eSW_Month:
+                        expPeriod = ModelSim.month + 1;
+                        break;
+                    default:
+                        expPeriod = ModelSim.season + 1;
+                        break;
+                    }
+
+                    EXPECT_DOUBLE_EQ(outArray[pd][row], expYear)
+                        << "case " << k << ", period " << pd << ", row " << row;
+                    if (ncol_TimeOUT[pd] > 1) {
+                        EXPECT_DOUBLE_EQ(outArray[pd][row + nrow], expPeriod)
+                            << "case " << k << ", period " << pd << ", row "
+                            << row;
+                    }
+                    EXPECT_DOUBLE_EQ(
+                        outArray[pd][row + nrow * (ncol - 1)], fillValue
+                    );
+                }
+            }
+        }
+
+        // Complete calendar years: every row is written
+        if (k == 0) {
+            ForEachOutPeriod(pd) {
+                EXPECT_EQ(nWritten[pd], nrow_OUT[eSW_Temp][pd])
+                    << "period " << pd;
+            }
+        }
+    }
+}
+#endif // !SWNETCDF
+
 TEST(TimesTest, TimeTracking) {
     SW_WALLTIME wt;
     WallTimeSpec start;

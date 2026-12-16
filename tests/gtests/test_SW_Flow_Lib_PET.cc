@@ -5,6 +5,7 @@
 #include "include/SW_Flow_lib_PET.h"     // for SW_PET_init_run, solar_radi...
 #include "include/SW_Main_lib.h"         // for sw_fail_on_error, sw_init_logs
 #include "include/SW_Times.h"            // for Today, Yesterday
+#include "include/Times.h"               // for Time_new_year, doy2month
 #include "tests/gtests/sw_testhelpers.h" // for tol3, tol0, tol1, tol6, mis...
 #include "gtest/gtest.h"                 // for Test, EXPECT_NEAR, TestInfo...
 #include <cmath>                         // for round, NAN, isfinite
@@ -118,6 +119,7 @@ TEST(AtmDemSimTest, SolarPosSW_HourAnglesSymmetries) {
     //      symmetric in aspect reflected around South aspect
     //  - Expectation 3: Tilted sunset(s)/sunrises(s):
     //      symmetric in aspect reflected around South aspect
+    //      (aspect 0: up to a shift by 2 pi if sunshine spans midnight)
     //  - Expectation 4: Daylength:
     //      approximately symmetric in day of year reflected around
     //      June solstice, 172 ± ddoy;
@@ -160,6 +162,7 @@ TEST(AtmDemSimTest, SolarPosSW_HourAnglesSymmetries) {
     double int_cos_theta[2];
     double int_sin_beta[2];
     double daylength[4][14];
+    double shift;
     std::ostringstream msg;
     std::ostringstream msg2;
 
@@ -291,6 +294,19 @@ TEST(AtmDemSimTest, SolarPosSW_HourAnglesSymmetries) {
                     //------ Expectation 3: Tilted sunrise/sunset:
                     // negatively symmetric in aspect reflected around South
                     // aspect
+
+                    // Aspects 0 and -0 are identical, but the sign of zero
+                    // determines whether a period of sunshine centered on
+                    // midnight is centered on -pi or pi, i.e., hour angles may
+                    // be shifted by 2 pi. The sign may be lost, e.g., gcc with
+                    // optimization on macOS calculates `sin(-0.)` as 0.
+                    shift = 0.;
+                    if (iasp == 0 && o[0][itime][5] > swPI &&
+                        o[1][itime][5] > swPI) {
+                        // both periods are centered on pi
+                        shift = swPI2;
+                    }
+
                     for (k2 = 0; k2 < 4; k2++) {
                         // k2 = 0: `o[.][2]` (first sunrise) vs `o[.][5]` (final
                         // sunset) k2 = 1: `o[.][3]` (first sunset) vs `o[.][4]`
@@ -312,7 +328,9 @@ TEST(AtmDemSimTest, SolarPosSW_HourAnglesSymmetries) {
                         } else {
                             // no values missing
                             EXPECT_NEAR(
-                                o[0][itime][2 + k2], -o[1][itime][5 - k2], tol9
+                                o[0][itime][2 + k2],
+                                shift - o[1][itime][5 - k2],
+                                tol9
                             ) << "symmetry (reflected aspect) of tilted "
                                  "sunrise/sunset for "
                               << msg.str() << " k2 = " << k2
@@ -414,9 +432,7 @@ TEST(AtmDemSimTest, SolarPosHourAnglesByLatAndDoy) {
             );
             outputPath = (char *) malloc(length_strnum + 1);
             DirName(fname, outputPath, &LogInfo);
-            sw_fail_on_error(
-                ROOT_PROC, &LogInfo
-            ); // exit test program if unexpected error
+            sw_fail_on_error(ROOT_PROC, &LogInfo);
 
             dirExists = (bool) DirExists(outputPath);
 
@@ -425,9 +441,7 @@ TEST(AtmDemSimTest, SolarPosHourAnglesByLatAndDoy) {
                 sw_fail_on_error(ROOT_PROC, &LogInfo);
             }
             fp = OpenFile(fname, "w", &LogInfo);
-            sw_fail_on_error(
-                ROOT_PROC, &LogInfo
-            ); // exit test program if unexpected error
+            sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
             // Column names
@@ -502,9 +516,7 @@ TEST(AtmDemSimTest, SolarPosHourAnglesByLatAndDoy) {
             fname = NULL;
             free(outputPath);
             outputPath = NULL;
-            sw_fail_on_error(
-                ROOT_PROC, &LogInfo
-            ); // exit test program if unexpected error
+            sw_fail_on_error(ROOT_PROC, &LogInfo);
 
             if (isl == 0) {
                 break;
@@ -569,14 +581,10 @@ TEST(AtmDemSimTest, SolarPosHourAnglesByLats) {
 
     if (!dirExists) {
         MkDir(outputPath, &LogInfo);
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
     fp = OpenFile(fname, "w", &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Column names
@@ -649,9 +657,7 @@ TEST(AtmDemSimTest, SolarPosHourAnglesByLats) {
     }
 
     CloseFile(&fp, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 }
 #endif // end of SW2_SolarPosition_Test__hourangles_by_lats
 
@@ -1105,9 +1111,7 @@ TEST(AtmDemSimTest, SolarRadiationGlobal) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(H_oh, H_Ex2_19_1[0][k], tol0)
             << "Duffie & Beckman 2013: Example 2.19.1 (missing rsds), H_oh: "
@@ -1145,9 +1149,7 @@ TEST(AtmDemSimTest, SolarRadiationGlobal) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
         (void) H_gt;
 
         // Expect: observed `rsds` (for `desc_rsds = 0`) is equal to `H_gh`
@@ -1180,9 +1182,7 @@ TEST(AtmDemSimTest, SolarRadiationGlobal) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(H_oh, H_Ex2_19_1[0][k], tol0)
             << "Duffie & Beckman 2013: Example 2.19.1 (observed rsds), H_oh: "
@@ -1226,9 +1226,7 @@ TEST(AtmDemSimTest, SolarRadiationGlobal) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         // Expect zero tilted radiation if observed radiation is zero
         EXPECT_DOUBLE_EQ(H_gt, 0.);
@@ -1535,6 +1533,515 @@ TEST(AtmDemSimTest, SolarRadiationGlobalObservedDirectBeamLimit) {
     }
 }
 
+// Test that a clearness index input (internal description) is equivalent
+// to observed global horizontal irradiation (desc_rsds = 0);
+// conversions of desc_rsds = 0, 1, 2 are tested via
+// SolarRadiationClearnessIndexMonthly
+TEST(AtmDemSimTest, SolarRadiationGlobalClearnessIndexInput) {
+    SW_ATMD_SIM SW_AtmDemSim;
+    LOG_INFO LogInfo;
+    // Initialize logs and silence warn/error reporting
+    sw_init_logs(NULL, &LogInfo);
+
+    unsigned int const desc_rsds = 0; // [MJ / m2]
+    Bool const noFixMAXRSDS = swFALSE;
+    double const albedo = 0.2;
+    double const elev = 1500.;
+    double const actual_vap_pressure = 0.5; // [kPa]
+    double const K_t[] = {0., 0.5, 0.9};
+    double const lats[] = {-60., 39.59, 70.};
+    double const slopes[] = {0., 30.};
+    // Days of year: 355 is during polar night at 70 N (H_oh = 0)
+    unsigned int const doys[] = {1, 172, 355};
+
+    unsigned int doy;
+    int ilat;
+    int islope;
+    int id;
+    int ik;
+    double cc1;
+    double cc2;
+    double H_gt1;
+    double H_gt2;
+    double H_oh;
+    double H_ot;
+    double H_gh1;
+    double H_gh2;
+
+    for (ilat = 0; ilat < 3; ilat++) {
+        for (islope = 0; islope < 2; islope++) {
+            SW_PET_init_run(&SW_AtmDemSim); // Reset memoization
+
+            for (id = 0; id < 3; id++) {
+                doy = doys[id];
+
+                for (ik = 0; ik < 3; ik++) {
+                    // Clearness index (internal description)
+                    cc1 = SW_MISSING;
+                    H_gt1 = solar_radiation(
+                        &SW_AtmDemSim,
+                        doy,
+                        lats[ilat] * deg_to_rad,
+                        elev,
+                        slopes[islope] * deg_to_rad,
+                        0.,
+                        albedo,
+                        &cc1,
+                        actual_vap_pressure,
+                        K_t[ik],
+                        DESC_RSDS_CLEARNESSINDEX,
+                        noFixMAXRSDS,
+                        &H_oh,
+                        &H_ot,
+                        &H_gh1,
+                        &LogInfo
+                    );
+                    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+                    EXPECT_NEAR(H_gh1, K_t[ik] * H_oh, tol9);
+
+                    // Equivalent global horizontal irradiation [MJ / m2]
+                    cc2 = SW_MISSING;
+                    H_gt2 = solar_radiation(
+                        &SW_AtmDemSim,
+                        doy,
+                        lats[ilat] * deg_to_rad,
+                        elev,
+                        slopes[islope] * deg_to_rad,
+                        0.,
+                        albedo,
+                        &cc2,
+                        actual_vap_pressure,
+                        K_t[ik] * H_oh,
+                        desc_rsds,
+                        noFixMAXRSDS,
+                        &H_oh,
+                        &H_ot,
+                        &H_gh2,
+                        &LogInfo
+                    );
+                    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+                    EXPECT_NEAR(H_gh1, H_gh2, tol9);
+                    EXPECT_NEAR(H_gt1, H_gt2, tol9);
+                    EXPECT_NEAR(cc1, cc2, tol9);
+                }
+            }
+        }
+    }
+
+    // Conversion factors of shortwave radiation inputs to daily global
+    // horizontal irradiation [MJ m-2] (independent, hand-calculated values)
+    // 0: daily irradiation [MJ m-2] is used as is
+    EXPECT_DOUBLE_EQ(rsds_to_H_gh_factor(0, 2., 30., &LogInfo), 1.);
+    // 1: 100 W m-2 over 24 hours = 100 * 86400 s * 1e-6 = 8.64 MJ m-2
+    EXPECT_NEAR(100. * rsds_to_H_gh_factor(1, 2., 30., &LogInfo), 8.64, 1e-9);
+    // 2: 100 W m-2 over a daylight period of 12 hours (pi radians)
+    // = 100 * 43200 s * 1e-6 = 4.32 MJ m-2
+    EXPECT_NEAR(100. * rsds_to_H_gh_factor(2, swPI, 30., &LogInfo), 4.32, 1e-9);
+    // 2: daylight period of 24 hours (polar day) is equivalent to 1
+    EXPECT_NEAR(
+        rsds_to_H_gh_factor(2, 2. * swPI, 30., &LogInfo),
+        rsds_to_H_gh_factor(1, 2. * swPI, 30., &LogInfo),
+        1e-12
+    );
+    // 2: no daylight (polar night)
+    EXPECT_DOUBLE_EQ(rsds_to_H_gh_factor(2, 0., 30., &LogInfo), 0.);
+    // Clearness index: factor is extraterrestrial irradiation
+    EXPECT_DOUBLE_EQ(
+        rsds_to_H_gh_factor(DESC_RSDS_CLEARNESSINDEX, 2., 30., &LogInfo), 30.
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    // Unrecognized description of shortwave radiation inputs
+    EXPECT_DOUBLE_EQ(
+        rsds_to_H_gh_factor(DESC_RSDS_CLEARNESSINDEX + 1, 2., 30., &LogInfo),
+        SW_MISSING
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+}
+
+// Monthly sums of extraterrestrial horizontal irradiation [MJ m-2] and of
+// day length [radians] (helper for tests of clearnessindex_monthly())
+void monthlySumsHohDaylength(
+    SW_ATMD_SIM *SW_AtmDemSim,
+    double lat,
+    double slope,
+    double aspect,
+    const TimeInt cum_monthdays[],
+    double sumH_oh[],
+    double sumDl[]
+) {
+    double sun_angles[7];
+    double int_cos_theta[2];
+    double int_sin_beta[2];
+    double H_o[2];
+    unsigned int doy;
+    unsigned int month;
+
+    for (month = 0; month < MAX_MONTHS; month++) {
+        sumH_oh[month] = 0.;
+        sumDl[month] = 0.;
+    }
+
+    for (doy = 1; doy <= cum_monthdays[Dec]; doy++) {
+        month = doy2month(doy, cum_monthdays);
+        sun_hourangles(
+            SW_AtmDemSim,
+            doy,
+            lat,
+            slope,
+            aspect,
+            sun_angles,
+            int_cos_theta,
+            int_sin_beta
+        );
+        solar_radiation_extraterrestrial(
+            SW_AtmDemSim->memoized_G_o, doy, int_cos_theta, H_o
+        );
+        sumH_oh[month] += H_o[0];
+        sumDl[month] += sun_angles[6] - sun_angles[1];
+    }
+}
+
+// Test mean monthly clearness index from mean monthly shortwave radiation
+TEST(AtmDemSimTest, SolarRadiationClearnessIndexMonthly) {
+    SW_ATMD_SIM SW_AtmDemSim;
+    LOG_INFO LogInfo;
+    // Initialize logs and silence warn/error reporting
+    sw_init_logs(NULL, &LogInfo);
+
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    // Clearness index below clear-sky values at these latitudes
+    double const K_t = 0.45;
+    double const lats[] = {-45., 0., 39.59, 55.};
+    double const elev = 1000.;
+    double const slope = 20. * deg_to_rad;
+    double const aspect = 0.;
+    // Seconds per radian of hour angle
+    double const secPerRadian = 86400. / (2. * swPI);
+    double sumH_oh[MAX_MONTHS];
+    double sumDl[MAX_MONTHS];
+    double rsds0[MAX_MONTHS];
+    double rsds1[MAX_MONTHS];
+    double rsds2[MAX_MONTHS];
+    double K_mon[MAX_MONTHS];
+    double lat;
+    unsigned int month;
+    unsigned int const descs[] = {0, 1, 2};
+    double *rsds[] = {rsds0, rsds1, rsds2};
+    int ilat;
+    int iy;
+    int id;
+    TimeInt const years[] = {1999, 2000}; // non-leap and leap year
+
+    Time_init_model(days_in_month);
+
+    for (iy = 0; iy < 2; iy++) {
+        Time_new_year(years[iy], days_in_month, cum_monthdays);
+
+        for (ilat = 0; ilat < 4; ilat++) {
+            lat = lats[ilat] * deg_to_rad;
+            SW_PET_init_run(&SW_AtmDemSim); // Reset memoization
+
+            monthlySumsHohDaylength(
+                &SW_AtmDemSim, lat, slope, aspect, cum_monthdays, sumH_oh, sumDl
+            );
+
+            // Mean monthly radiation inputs that correspond to a
+            // constant clearness index, by definition of each description
+            for (month = 0; month < MAX_MONTHS; month++) {
+                // [MJ m-2 d-1]: monthly sum divided by number of days
+                rsds0[month] = K_t * sumH_oh[month] / days_in_month[month];
+                // [W m-2]: monthly sum [J m-2] divided by seconds of month
+                rsds1[month] = 1e6 * K_t * sumH_oh[month] /
+                               (86400. * days_in_month[month]);
+                // [W m-2]: monthly sum [J m-2] divided by seconds of
+                // daylight of month
+                rsds2[month] =
+                    1e6 * K_t * sumH_oh[month] / (secPerRadian * sumDl[month]);
+            }
+
+            for (id = 0; id < 3; id++) {
+                clearnessindex_monthly(
+                    &SW_AtmDemSim,
+                    lat,
+                    elev,
+                    slope,
+                    aspect,
+                    rsds[id],
+                    descs[id],
+                    swFALSE,
+                    swTRUE,
+                    cum_monthdays,
+                    K_mon,
+                    &LogInfo
+                );
+                sw_fail_on_error(ROOT_PROC, &LogInfo);
+                EXPECT_EQ(LogInfo.numWarnings, 0);
+
+                for (month = 0; month < MAX_MONTHS; month++) {
+                    EXPECT_NEAR(K_mon[month], K_t, tol6)
+                        << "lat = " << lats[ilat] << ", desc_rsds = " << id
+                        << ", month = " << month + 1;
+                }
+            }
+        }
+    }
+}
+
+// Test limits and fixes of mean monthly clearness index
+TEST(AtmDemSimTest, SolarRadiationClearnessIndexMonthlyLimits) {
+    SW_ATMD_SIM SW_AtmDemSim;
+    LOG_INFO LogInfo;
+
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    double rsds[MAX_MONTHS];
+    double K_mon[MAX_MONTHS];
+    double K_mon2[MAX_MONTHS];
+    double sumH_oh[MAX_MONTHS];
+    double sumDl[MAX_MONTHS];
+    Bool isDefined[MAX_MONTHS];
+    unsigned int month;
+    double const elev = 0.;
+    double lat;
+
+    Time_init_model(days_in_month);
+    Time_new_year(1999, days_in_month, cum_monthdays);
+
+
+    //--- High latitudes: months with little sun take the value of the
+    //    nearest month(s) with sufficient sun; their inputs are not used
+    double const hiLats[] = {70., 85., -85.};
+    int ilat;
+
+    for (ilat = 0; ilat < 3; ilat++) {
+        lat = hiLats[ilat] * deg_to_rad;
+        SW_PET_init_run(&SW_AtmDemSim);
+        monthlySumsHohDaylength(
+            &SW_AtmDemSim, lat, 0., SW_MISSING, cum_monthdays, sumH_oh, sumDl
+        );
+
+        for (month = 0; month < MAX_MONTHS; month++) {
+            isDefined[month] = (Bool) (sumH_oh[month] / days_in_month[month] >=
+                                       MIN_HOH_CLEARNESSINDEX);
+            // Clearness index of 0.12 (below clear-sky values at low sun)
+            // for months with sufficient sun;
+            // radiation input of 5 MJ m-2 d-1 for other months
+            rsds[month] = (isDefined[month] != swFALSE) ?
+                              0.12 * sumH_oh[month] / days_in_month[month] :
+                              5.;
+        }
+
+        sw_init_logs(NULL, &LogInfo);
+        clearnessindex_monthly(
+            &SW_AtmDemSim,
+            lat,
+            elev,
+            0.,
+            SW_MISSING,
+            rsds,
+            0,
+            swFALSE,
+            swTRUE,
+            cum_monthdays,
+            K_mon,
+            &LogInfo
+        );
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        EXPECT_EQ(LogInfo.numWarnings, 0);
+
+        for (month = 0; month < MAX_MONTHS; month++) {
+            // All months, including those with little or no sun
+            EXPECT_NEAR(K_mon[month], 0.12, tol6)
+                << "lat = " << hiLats[ilat] << ", month = " << month + 1;
+        }
+
+        // Inputs of months with little sun do not affect results
+        for (month = 0; month < MAX_MONTHS; month++) {
+            if (isDefined[month] == swFALSE) {
+                rsds[month] = 1000.;
+            }
+        }
+        sw_init_logs(NULL, &LogInfo);
+        clearnessindex_monthly(
+            &SW_AtmDemSim,
+            lat,
+            elev,
+            0.,
+            SW_MISSING,
+            rsds,
+            0,
+            swFALSE,
+            swTRUE,
+            cum_monthdays,
+            K_mon2,
+            &LogInfo
+        );
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        for (month = 0; month < MAX_MONTHS; month++) {
+            EXPECT_DOUBLE_EQ(K_mon2[month], K_mon[month]);
+        }
+    }
+
+    // Nearest months: before, after, or mean of both if equally near
+    // (85 N, 1999: mean daily H_oh of Mar-Sep >= 2.5 and of Oct-Feb < 0.1
+    // [MJ m-2 d-1])
+    lat = 85. * deg_to_rad;
+    SW_PET_init_run(&SW_AtmDemSim);
+    monthlySumsHohDaylength(
+        &SW_AtmDemSim, lat, 0., SW_MISSING, cum_monthdays, sumH_oh, sumDl
+    );
+    for (month = 0; month < MAX_MONTHS; month++) {
+        isDefined[month] = (Bool) (sumH_oh[month] / days_in_month[month] >=
+                                   MIN_HOH_CLEARNESSINDEX);
+        ASSERT_EQ(isDefined[month], (Bool) (month >= Mar && month <= Sep))
+            << "month = " << month + 1;
+        // Clearness index of 0.05 + 0.01 * month (Mar: 0.07, Sep: 0.13)
+        rsds[month] =
+            (0.05 + 0.01 * month) * sumH_oh[month] / days_in_month[month];
+    }
+
+    sw_init_logs(NULL, &LogInfo);
+    clearnessindex_monthly(
+        &SW_AtmDemSim,
+        lat,
+        elev,
+        0.,
+        SW_MISSING,
+        rsds,
+        0,
+        swFALSE,
+        swTRUE,
+        cum_monthdays,
+        K_mon,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    EXPECT_NEAR(K_mon[Oct], 0.13, tol6); // Sep is nearest
+    EXPECT_NEAR(K_mon[Nov], 0.13, tol6); // Sep is nearest
+    EXPECT_NEAR(K_mon[Dec], 0.10, tol6); // Sep and Mar are equally near
+    EXPECT_NEAR(K_mon[Jan], 0.07, tol6); // Mar is nearest
+    EXPECT_NEAR(K_mon[Feb], 0.07, tol6); // Mar is nearest
+
+
+    //--- Mid-latitude: limits
+    lat = 39.59 * deg_to_rad;
+    SW_PET_init_run(&SW_AtmDemSim);
+    monthlySumsHohDaylength(
+        &SW_AtmDemSim, lat, 0., SW_MISSING, cum_monthdays, sumH_oh, sumDl
+    );
+    for (month = 0; month < MAX_MONTHS; month++) {
+        rsds[month] = 0.5 * sumH_oh[month] / days_in_month[month];
+    }
+
+    // Larger than extraterrestrial radiation: error (without fix)
+    rsds[Jun] = 1000.; // [MJ m-2 d-1]
+    sw_init_logs(NULL, &LogInfo);
+    clearnessindex_monthly(
+        &SW_AtmDemSim,
+        lat,
+        elev,
+        0.,
+        SW_MISSING,
+        rsds,
+        0,
+        swFALSE,
+        swTRUE,
+        cum_monthdays,
+        K_mon,
+        &LogInfo
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+
+    // Larger than extraterrestrial radiation: error also if warnings
+    // are not reported
+    sw_init_logs(NULL, &LogInfo);
+    clearnessindex_monthly(
+        &SW_AtmDemSim,
+        lat,
+        elev,
+        0.,
+        SW_MISSING,
+        rsds,
+        0,
+        swFALSE,
+        swFALSE,
+        cum_monthdays,
+        K_mon,
+        &LogInfo
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+
+    // Larger than extraterrestrial radiation: reset (with fix) to 1
+    // with a warning (as for daily inputs)
+    sw_init_logs(NULL, &LogInfo);
+    clearnessindex_monthly(
+        &SW_AtmDemSim,
+        lat,
+        elev,
+        0.,
+        SW_MISSING,
+        rsds,
+        0,
+        swTRUE,
+        swTRUE,
+        cum_monthdays,
+        K_mon,
+        &LogInfo
+    );
+    EXPECT_FALSE(LogInfo.stopRun);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+    EXPECT_DOUBLE_EQ(K_mon[Jun], 1.);
+    EXPECT_NEAR(K_mon[Jul], 0.5, tol6);
+
+    // Larger than modeled clear-sky (but <= 1): value is kept with a warning
+    // (independent of fix); K = 0.99 is larger than clear-sky values for
+    // clean and dry air at sea level
+    rsds[Jun] = 0.99 * sumH_oh[Jun] / days_in_month[Jun];
+    sw_init_logs(NULL, &LogInfo);
+    clearnessindex_monthly(
+        &SW_AtmDemSim,
+        lat,
+        elev,
+        0.,
+        SW_MISSING,
+        rsds,
+        0,
+        swFALSE,
+        swTRUE,
+        cum_monthdays,
+        K_mon,
+        &LogInfo
+    );
+    EXPECT_FALSE(LogInfo.stopRun);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+    EXPECT_NEAR(K_mon[Jun], 0.99, tol6);
+
+    // Same, but warnings are not reported
+    sw_init_logs(NULL, &LogInfo);
+    clearnessindex_monthly(
+        &SW_AtmDemSim,
+        lat,
+        elev,
+        0.,
+        SW_MISSING,
+        rsds,
+        0,
+        swFALSE,
+        swFALSE,
+        cum_monthdays,
+        K_mon,
+        &LogInfo
+    );
+    EXPECT_FALSE(LogInfo.stopRun);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+    EXPECT_NEAR(K_mon[Jun], 0.99, tol6);
+}
+
 // Test saturation vapor pressure functions
 TEST(AtmDemSimTest, PETsvp) {
     int i;
@@ -1705,6 +2212,40 @@ TEST(AtmDemSimTest, PETpetfuncLimitsVaporPressure) {
     EXPECT_GT(petDry, petIce);
 }
 
+// Test that `petfunc()` returns zero without evaporative demand and errors on
+// NaN
+TEST(AtmDemSimTest, PETpetfuncNaN) {
+    LOG_INFO LogInfo;
+    sw_init_logs(NULL, &LogInfo);
+
+    double slope;
+    double const temp = -10.;
+    double const H_gt = 0.;
+    double const elev = 1000.;
+    double const reflec = 0.15;
+    double const cloudcov = 100.;
+    // Saturated air: no vapor pressure deficit, i.e., no aerodynamic term
+    double const vp = svp(temp, swTRUE, &slope);
+    double pet;
+
+    // No irradiation and saturated air: net radiation is negative and
+    // so is the unconstrained PET, i.e., PET is zero
+    pet = petfunc(H_gt, temp, elev, reflec, vp, 0., cloudcov, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_DOUBLE_EQ(pet, 0.);
+
+    // NaN input (wind speed) results in an error
+    pet = petfunc(H_gt, temp, elev, reflec, vp, NAN, cloudcov, &LogInfo);
+    EXPECT_EQ(LogInfo.stopRun, swTRUE);
+    EXPECT_DOUBLE_EQ(pet, SW_MISSING);
+
+    // NaN actual vapor pressure results in an error
+    sw_init_logs(NULL, &LogInfo);
+    pet = petfunc(H_gt, temp, elev, reflec, NAN, 0., cloudcov, &LogInfo);
+    EXPECT_EQ(LogInfo.stopRun, swTRUE);
+    EXPECT_DOUBLE_EQ(pet, SW_MISSING);
+}
+
 // Test `petfunc()`
 TEST(AtmDemSimTest, PETpetfunc) {
     SW_ATMD_SIM SW_AtmDemSim;
@@ -1742,7 +2283,7 @@ TEST(AtmDemSimTest, PETpetfunc) {
     double const avgtemps[] = {-30, -20, -10, 0, 10, 20, 30, 40, 50, 60};
     // Expected PET
     double const expected_pet_avgtemps[] = {
-        0.0100,
+        0.0053,
         0.0135,
         0.0299,
         0.0576,
@@ -1777,9 +2318,7 @@ TEST(AtmDemSimTest, PETpetfunc) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         check_pet = petfunc(
             H_gt,
@@ -1791,9 +2330,7 @@ TEST(AtmDemSimTest, PETpetfunc) {
             cloudcov,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_avgtemps[i], tol3);
     }
@@ -1830,15 +2367,11 @@ TEST(AtmDemSimTest, PETpetfunc) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         check_pet =
             petfunc(H_gt, temp, elev, reflec, e_a, windsp, cloudcov, &LogInfo);
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_lats[i], tol6);
     }
@@ -1874,16 +2407,12 @@ TEST(AtmDemSimTest, PETpetfunc) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         check_pet = petfunc(
             H_gt, temp, elevs[i], reflec, e_a, windsp, cloudcov, &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_elevs[i], tol3);
     }
@@ -1918,15 +2447,11 @@ TEST(AtmDemSimTest, PETpetfunc) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         check_pet =
             petfunc(H_gt, temp, elev, reflec, e_a, windsp, cloudcov, &LogInfo);
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_slopes[i], tol3);
     }
@@ -1962,15 +2487,11 @@ TEST(AtmDemSimTest, PETpetfunc) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         check_pet =
             petfunc(H_gt, temp, elev, reflec, e_a, windsp, cloudcov, &LogInfo);
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_aspects[i], tol3);
     }
@@ -2005,16 +2526,12 @@ TEST(AtmDemSimTest, PETpetfunc) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         check_pet = petfunc(
             H_gt, temp, elev, reflecs[i], e_a, windsp, cloudcov, &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_reflecs[i], tol3);
     }
@@ -2049,9 +2566,7 @@ TEST(AtmDemSimTest, PETpetfunc) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         check_pet = petfunc(
             H_gt,
@@ -2063,9 +2578,7 @@ TEST(AtmDemSimTest, PETpetfunc) {
             cloudcov,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_RHs[i], tol3);
     }
@@ -2099,17 +2612,13 @@ TEST(AtmDemSimTest, PETpetfunc) {
         &H_gh,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < 5; i++) {
         check_pet = petfunc(
             H_gt, temp, elev, reflec, e_a, windsps[i], cloudcov, &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_windsps[i], tol3);
     }
@@ -2145,16 +2654,12 @@ TEST(AtmDemSimTest, PETpetfunc) {
             &H_gh,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         check_pet = petfunc(
             H_gt, temp, elev, reflec, e_a, windsp, cloudcovs[i], &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_NEAR(check_pet, expected_pet_cloudcovs[i], tol3);
     }
@@ -2225,14 +2730,10 @@ TEST(AtmDemSimTest, PETPetfuncByTemps) {
 
     if (!dirExists) {
         MkDir(outputPath, &LogInfo);
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
     fp = OpenFile(fname, "w", &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Column names
     (void) fprintf(
@@ -2319,9 +2820,7 @@ TEST(AtmDemSimTest, PETPetfuncByTemps) {
 
     // Clean up
     CloseFile(&fp, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 }
 #endif // end of SW2_PET_Test__petfunc_by_temps
 

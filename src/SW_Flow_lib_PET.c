@@ -20,6 +20,7 @@
 #include "include/SW_Defines.h"      // for missing, swPI, SW_MISSING, swPI2
 #include "include/SW_SoilWater.h"    // for snow_cover_fraction
 #include "include/SW_Times.h"        // for Today, Yesterday
+#include "include/Times.h"           // for doy2month, Dec
 #include <math.h>                    // for tan, pow, sin, cos, exp, fabs
 
 
@@ -1017,6 +1018,338 @@ double clearnessindex_diffuse(double K_b) {
 }
 
 /**
+@brief Conversion factor from observed shortwave radiation to
+daily global horizontal irradiation
+
+@param[in] desc_rsds Description of the exact type and units of `rsds` with
+    - 0: `rsds` represents daily global horizontal irradiation [MJ / m2]
+    - 1: `rsds` represents flux density [W / m2] for a
+      (hypothetical) flat horizon averaged over an entire day (24 hour period)
+    - 2: `rsds` represents flux density [W / m2] for a
+      (hypothetical) flat horizon averaged over the daylight period of the day
+    - #DESC_RSDS_CLEARNESSINDEX (internal use only, not a user option):
+      `rsds` represents the clearness index, i.e., the ratio of
+      daily global horizontal irradiation to
+      daily extraterrestrial horizontal irradiation [-]
+@param[in] dl Day length when the sun is above a (hypothetical) flat horizon
+    [radians], i.e., sunset minus sunrise hour angle (used if `desc_rsds` = 2)
+@param[in] H_oh Daily extraterrestrial horizontal irradiation [MJ / m2]
+    (used if `desc_rsds` = #DESC_RSDS_CLEARNESSINDEX)
+@param[out] LogInfo Holds information on warnings and errors
+
+@return Factor that converts `rsds` to daily global horizontal irradiation
+    [MJ / m2], i.e., `H_gh = factor * rsds`;
+    \ref SW_MISSING (with an error) if `desc_rsds` is not recognized.
+*/
+double rsds_to_H_gh_factor(
+    unsigned int desc_rsds, double dl, double H_oh, LOG_INFO *LogInfo
+) {
+    double factor = SW_MISSING;
+
+    switch (desc_rsds) {
+    // 0: `rsds` represents daily global horizontal irradiation [MJ / m2]
+    case 0:
+        factor = 1.;
+        break;
+
+    // 1: `rsds` represents flux density [W / m2] for a (hypothetical)
+    // flat horizon averaged over an entire day (24 hour period)
+    case 1:
+        // Daily global horizontal irradiation [MJ/m2] from observed rsds
+        // [W/m2] 1e-6 [M] * (24 * 60 * 60) [s/day] * rsds [W/m2]
+        factor = 0.0864;
+        break;
+
+    // 2: `rsds` represents flux density [W / m2] for a (hypothetical)
+    //    flat horizon averaged over the daylight period of the day
+    case 2:
+        // Daily global horizontal irradiation [MJ/m2] from observed rsds
+        // [W/m2] 1e-6 [M] * dl [radian] * (12 * 60 * 60 / pi) [s/radian] *
+        // rsds [W/m2]
+        factor = 1e-6 * 43200. / swPI * dl;
+        break;
+
+    // `rsds` represents the clearness index [-] (internal use only)
+    case DESC_RSDS_CLEARNESSINDEX:
+        factor = H_oh;
+        break;
+
+    default:
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "`desc_rsds` has an unrecognized value: %u",
+            desc_rsds
+        );
+        break;
+    }
+
+    return factor;
+}
+
+/**
+@brief Mean monthly clearness index from mean monthly shortwave radiation
+
+The mean monthly clearness index of month \f$m\f$ [-] is the ratio of
+the sums over the days \f$d\f$ of month \f$m\f$ of global horizontal and
+of extraterrestrial horizontal irradiation [MJ / m2]
+\f[K_{t,m} = \frac{\sum_{d \in m} c_d R_m}{\sum_{d \in m} H_{oh,d}}\f]
+where \f$R_m\f$ is the mean monthly downward surface shortwave radiation
+input and \f$c_d\f$ is the daily factor that converts it to
+global horizontal irradiation, see rsds_to_H_gh_factor().
+Thus, for flux density averaged over the daylight period (`desc_rsds` = 2),
+\f$R_m\f$ is interpreted as the monthly sum of irradiation divided by the
+total daylight duration of the month (i.e., the mean of daily flux densities
+weighted by day length).
+
+The ratio of sums (and not the mean of daily ratios) is used so that
+a clearness index that is constant within a month,
+i.e., \f$\sum_{d \in m} K_{t,m} H_{oh,d}\f$, reproduces the monthly sum of
+global horizontal irradiation, i.e., the mean monthly input.
+Daily global horizontal irradiation is later estimated as the product
+of a daily clearness index (linearly interpolated from the monthly values)
+and daily extraterrestrial horizontal irradiation \f$H_{oh,d}\f$,
+see SW_SKY_new_year() and solar_radiation().
+This approach retains the daily astronomical variation of radiation
+within a month. The linear interpolation, however, does not conserve
+monthly means exactly (deviations of up to about 3% for the example
+inputs, but up to tens of percent in months near polar night where
+extraterrestrial irradiation changes steeply within a month).
+
+Months with little extraterrestrial irradiation
+(mean daily \f$H_{oh} <\f$ #MIN_HOH_CLEARNESSINDEX, i.e., at high latitudes
+during and near polar night, when the sun is at most a few degrees above
+the horizon): the ratio is undefined (\f$H_{oh} = 0\f$) or ill-conditioned
+because extraterrestrial irradiation is calculated geometrically
+(without refraction, solar disk, and twilight) whereas radiation inputs
+include these contributions. The clearness index of such a month
+is set to the value of the nearest month with sufficient extraterrestrial
+irradiation (mean of both if equally near); the input of such a month
+does not affect results (but must be valid, see checkSky()).
+
+Upper limit: a clearness index larger than 1 (monthly global irradiation
+larger than extraterrestrial irradiation) is an error unless the fix
+`fixMAXRSDS` is requested, which resets it to 1 with a warning
+(as for daily inputs, see solar_radiation()).
+
+Plausibility: a warning is issued (and the value is kept) if the
+clearness index of a month is larger than the modeled clear-sky
+clearness index \f$K_{cs,m}\f$ of the month, i.e.,
+the ratio of the monthly sums of clear-sky global horizontal irradiation
+(direct beam and diffuse, Allen et al. 2006 @cite allen2006AaFM, eqs. 17-19,
+for clean air and dry air, i.e., actual vapor pressure of zero, which
+maximizes clear-sky transmissivity) and of extraterrestrial horizontal
+irradiation. \f$K_{cs,m}\f$ is not a physical upper limit:
+eqs. 17-19 are empirical and underestimate transmissivity at low sun
+angles, and multiple reflections over snow can further increase
+observed global irradiation. Daily observed radiation is likewise not
+limited to clear-sky values, see solar_radiation().
+
+@note The function utilizes memoized values for the site-specific
+latitude, slope, and aspect, see sun_hourangles().
+
+@param[in,out] SW_AtmDem Memoized variables pertaining to atmospheric demand.
+@param[in] lat Latitude of the site [radians].
+@param[in] elev Elevation of the site [m a.s.l.].
+@param[in] slope Slope of the site
+    between 0 (horizontal) and pi / 2 (vertical) [radians].
+@param[in] aspect Surface aspect of the site [radians], see sun_hourangles().
+@param[in] shortWaveRad Array of size #MAX_MONTHS with
+    mean monthly downward surface shortwave radiation
+    (type and units described by `desc_rsds`)
+@param[in] desc_rsds Description of the exact type and units of
+    `shortWaveRad`, see rsds_to_H_gh_factor()
+    (#DESC_RSDS_CLEARNESSINDEX is not permitted)
+@param[in] fixMAXRSDS Request to reset the clearness index
+    if larger than 1 (otherwise, an error is reported).
+@param[in] reportWarnings Report warnings (errors are always reported);
+    used to avoid repeating the same warnings each time the values are
+    re-calculated (e.g., at changes between leap and non-leap years).
+@param[in] cum_monthdays Monthly cumulative number of days for "current"
+    year
+@param[out] clearnessIndex Array of size #MAX_MONTHS with mean monthly
+    clearness index [0-1]
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void clearnessindex_monthly(
+    SW_ATMD_SIM *SW_AtmDem,
+    double lat,
+    double elev,
+    double slope,
+    double aspect,
+    const double shortWaveRad[],
+    unsigned int desc_rsds,
+    Bool fixMAXRSDS,
+    Bool reportWarnings,
+    const TimeInt cum_monthdays[],
+    double clearnessIndex[],
+    LOG_INFO *LogInfo
+) {
+    unsigned int doy;
+    unsigned int month;
+    unsigned int ndays;
+    unsigned int k;
+    unsigned int mBefore;
+    unsigned int mAfter;
+    double sun_angles[7];
+    double int_cos_theta[2];
+    double int_sin_beta[2];
+    double H_o[2];
+    double factor;
+    double K_b;
+    double P;
+    double K_cs;
+    double sumH_gh[MAX_MONTHS] = {0.};
+    double sumH_oh[MAX_MONTHS] = {0.};
+    double sumH_cs[MAX_MONTHS] = {0.};
+    Bool isDefined[MAX_MONTHS];
+    Bool anyDefined = swFALSE;
+
+    if (desc_rsds >= N_DESC_RSDS) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "`desc_rsds` (%u) is not a valid description of "
+            "mean monthly shortwave radiation inputs.",
+            desc_rsds
+        );
+        return; // Exit function prematurely due to error
+    }
+
+    P = atmospheric_pressure(elev);
+
+    //--- Monthly sums of extraterrestrial, clear-sky, and global
+    //    horizontal irradiation
+    for (doy = 1; doy <= cum_monthdays[Dec]; doy++) {
+        month = doy2month(doy, cum_monthdays);
+
+        sun_hourangles(
+            SW_AtmDem,
+            doy,
+            lat,
+            slope,
+            aspect,
+            sun_angles,
+            int_cos_theta,
+            int_sin_beta
+        );
+
+        solar_radiation_extraterrestrial(
+            SW_AtmDem->memoized_G_o, doy, int_cos_theta, H_o
+        );
+
+        factor = rsds_to_H_gh_factor(
+            desc_rsds, sun_angles[6] - sun_angles[1], H_o[0], LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        // Clear-sky (clean and dry air) transmissivity: eqs. 17 and 19
+        K_b = clearsky_directbeam(P, 0., int_sin_beta[0]);
+
+        sumH_oh[month] += H_o[0];
+        sumH_cs[month] += (K_b + clearnessindex_diffuse(K_b)) * H_o[0];
+        sumH_gh[month] += factor * shortWaveRad[month];
+    }
+
+    //--- Mean monthly clearness index of months with sufficient sun
+    for (month = 0; month < MAX_MONTHS; month++) {
+        ndays = (month == Jan) ?
+                    cum_monthdays[Jan] :
+                    cum_monthdays[month] - cum_monthdays[month - 1];
+
+        isDefined[month] =
+            (Bool) GE(sumH_oh[month] / ndays, MIN_HOH_CLEARNESSINDEX);
+
+        if (!isDefined[month]) {
+            continue;
+        }
+
+        anyDefined = swTRUE;
+        clearnessIndex[month] = sumH_gh[month] / sumH_oh[month];
+        K_cs = sumH_cs[month] / sumH_oh[month];
+
+        if (GT(clearnessIndex[month], 1.)) {
+            if (!fixMAXRSDS) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Mean monthly shortwave radiation of month %u "
+                    "(including any scaling) is larger "
+                    "than extraterrestrial irradiation "
+                    "(monthly sums: Hgh = %f > Hoh = %f [MJ m-2]).",
+                    month + 1,
+                    sumH_gh[month],
+                    sumH_oh[month]
+                );
+                return; // Exit function prematurely due to error
+            }
+
+            if (reportWarnings) {
+                LogError(
+                    LogInfo,
+                    LOGWARN,
+                    "Mean monthly clearness index of month %u (%f) "
+                    "(including any scaling) is larger than 1 "
+                    "and is reset to 1.",
+                    month + 1,
+                    clearnessIndex[month]
+                );
+            }
+
+            clearnessIndex[month] = 1.;
+
+        } else if (reportWarnings && GT(clearnessIndex[month], K_cs)) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Mean monthly clearness index of month %u (%f) "
+                "(including any scaling) is larger than the modeled "
+                "clear-sky clearness index (%f); the value is used as is.",
+                month + 1,
+                clearnessIndex[month],
+                K_cs
+            );
+        }
+    }
+
+    if (!anyDefined) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Mean monthly clearness index cannot be calculated because "
+            "extraterrestrial irradiation is too small in every month."
+        );
+        return; // Exit function prematurely due to error
+    }
+
+    //--- Months with insufficient sun: value of nearest month(s) with sun
+    for (month = 0; month < MAX_MONTHS; month++) {
+        if (isDefined[month]) {
+            continue;
+        }
+
+        for (k = 1; k <= MAX_MONTHS / 2; k++) {
+            mBefore = (month + MAX_MONTHS - k) % MAX_MONTHS;
+            mAfter = (month + k) % MAX_MONTHS;
+
+            if (isDefined[mBefore] && isDefined[mAfter]) {
+                clearnessIndex[month] =
+                    (clearnessIndex[mBefore] + clearnessIndex[mAfter]) / 2.;
+                break;
+            }
+            if (isDefined[mBefore] || isDefined[mAfter]) {
+                clearnessIndex[month] = isDefined[mBefore] ?
+                                            clearnessIndex[mBefore] :
+                                            clearnessIndex[mAfter];
+                break;
+            }
+        }
+    }
+}
+
+/**
 @brief Daily global irradiation on (tilted) surface
 
 We use the clear-sky and separation model
@@ -1133,12 +1466,8 @@ but avoid large or undefined intermediate values.
 
 @param[in] rsds Observed downward surface shortwave radiation;
     optional, see notes and `type_rsds` for units and definitions
-@param[in] desc_rsds Description of the exact type and units of `rsds` with
-    - 0: `rsds` represents daily global horizontal irradiation [MJ / m2]
-    - 1: `rsds` represents flux density [W / m2] for a
-      (hypothetical) flat horizon averaged over an entire day (24 hour period)
-    - 2: `rsds` represents flux density [W / m2] for a
-      (hypothetical) flat horizon averaged over the daylight period of the day
+@param[in] desc_rsds Description of the exact type and units of `rsds`,
+    see rsds_to_H_gh_factor()
 @param[in] fixMAXRSDS Request to reset \p rsds if larger than \p H_oh.
 
 @param[out] H_oh Daily extraterrestrial horizontal irradiation [MJ / m2]
@@ -1173,7 +1502,7 @@ double solar_radiation(
     double H_o[2];
     double k_c = SW_MISSING;
     double dl;
-    double convert_rsds_to_H_gh = 1.;
+    double convert_rsds_to_H_gh;
     double tau_h_obs;
     double H_bh_calc;
     double H_dh_calc;
@@ -1260,40 +1589,12 @@ double solar_radiation(
         // Use observed radiation for H_gh
 
         //--- Deal with specific type and units of observed `rsds`
-        switch (desc_rsds) {
-        // 0: `rsds` represents daily global horizontal irradiation [MJ / m2]
-        case 0:
-            convert_rsds_to_H_gh = 1.;
-            break;
+        // Day length [radian] when sun is above a hypothetical flat horizon
+        dl = sun_angles[6] - sun_angles[1];
 
-        // 1: `rsds` represents flux density [W / m2] for a (hypothetical)
-        // flat horizon averaged over an entire day (24 hour period)
-        case 1:
-            // Daily global horizontal irradiation [MJ/m2] from observed rsds
-            // [W/m2] 1e-6 [M] * (24 * 60 * 60) [s/day] * rsds [W/m2]
-            convert_rsds_to_H_gh = 0.0864;
-            break;
-
-        // 2: `rsds` represents flux density [W / m2] for a (hypothetical)
-        //    flat horizon averaged over the daylight period of the day
-        case 2:
-            // Day length [radian] when sun is above a hypothetical flat horizon
-            dl = sun_angles[6] - sun_angles[1];
-
-            // Daily global horizontal irradiation [MJ/m2] from observed rsds
-            // [W/m2] 1e-6 [M] * dl [radian] * (12 * 60 * 60 / pi) [s/radian] *
-            // rsds [W/m2]
-            convert_rsds_to_H_gh = 0.01375099 * dl;
-            break;
-
-        default:
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "`desc_rsds` has an unrecognized value: %u",
-                desc_rsds
-            );
-
+        convert_rsds_to_H_gh =
+            rsds_to_H_gh_factor(desc_rsds, dl, *H_oh, LogInfo);
+        if (LogInfo->stopRun) {
             return SW_MISSING; // Exit function prematurely due to error
         }
 
@@ -1750,7 +2051,10 @@ deficit is not negative.
 @param cloudcov Average cloud cover [%]
 @param[out] LogInfo Holds information on warnings and errors
 
-@return Potential evapotranspiration [cm / day]
+@return Potential evapotranspiration [cm / day], not negative; zero if
+    the Penman (1948) estimate is negative (no minimum value);
+    \ref SW_MISSING (with an error) if cloud cover or actual vapor pressure
+    are missing or if the inputs result in a non-finite value
 */
 double petfunc(
     double H_g,
@@ -1829,6 +2133,12 @@ double petfunc(
         return SW_MISSING; // Exit function prematurely due to error
     }
 
+    if (missing(actualVaporPressure)) {
+        LogError(LogInfo, LOGERROR, "Actual vapor pressure is missing.");
+
+        return SW_MISSING; // Exit function prematurely due to error
+    }
+
     clrsky = 1. - cloudcov / 100.;
 
     // Wind speed (2 meters above ground)
@@ -1885,7 +2195,29 @@ double petfunc(
     //       these units cancel each other out. Thus, we use here [kPa / K]
     pet = (delta * Rn + gamma * Ea) / (delta + gamma);
 
-    return fmax(0.1 * pet, 0.01); // PET [cm / day]
+    if (!isfinite(pet)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Potential evapotranspiration is not finite (%g) with "
+            "H_g = %g, Tavg = %g, elev = %g, albedo = %g, e_a = %g, "
+            "wind = %g, cloud cover = %g.",
+            pet,
+            H_g,
+            avgtemp,
+            elev,
+            reflec,
+            actualVaporPressure,
+            windsp,
+            cloudcov
+        );
+
+        return SW_MISSING; // Exit function prematurely due to error
+    }
+
+    // No evaporative demand if negative (i.e., condensation or deposition,
+    // which are not simulated); no minimum value
+    return fmax(0.1 * pet, 0.); // PET [cm / day]
 }
 
 /**

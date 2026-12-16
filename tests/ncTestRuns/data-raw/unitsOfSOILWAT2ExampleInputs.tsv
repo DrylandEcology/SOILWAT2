@@ -33,6 +33,7 @@ inClimate	windspeed	m s-1
 inClimate	r_humidity	%
 inClimate	snow_density	kg m-3
 inClimate	n_rain_per_day	1
+inClimate	shortWaveRad	NA
 
 inSoil	indexSpatial	1
 inSoil	layerDepth	cm

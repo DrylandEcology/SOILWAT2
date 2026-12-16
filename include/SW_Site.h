@@ -394,7 +394,8 @@ void set_soillayers(
     SW_SOIL_RUN_INPUTS *SW_SoilRunIn,
     LyrIndex nlyrs,
     const double *dmax,
-    const double *bd,
+    const double *soilDensity,
+    unsigned int type_soilDensityInput,
     const double *f_gravel,
     const double *evco,
     const double *trco_treeNL,
@@ -423,6 +424,15 @@ void derive_TranspRgnBounds(
     const double width[],
     LOG_INFO *LogInfo
 );
+
+
+#ifdef SWDEBUG
+// Test hooks: function pointers to static functions, defined in the source
+// file (declared here so that the compiler checks the signatures)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+extern double (*test_soilLayerWeightRange)(double, double, double, double);
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
 
 
 #ifdef __cplusplus

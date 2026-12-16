@@ -214,7 +214,7 @@ calls to surface_temperature_under_snow to account for the new parameters
 #include "include/SW_datastructs.h" // for LOG_INFO, SW_SITE_*, SW_ST_SIM
 #include "include/SW_Defines.h"     // for MAX_LAYERS, MAX_ST_RGR, TimeInt
 #include "include/SW_SoilWater.h"   // for SW_SWRC_SWCtoSWP
-#include <math.h>                   // for fabs, exp, log10, copysign
+#include <math.h>                   // for fabs, exp, log10, copysign, isfinite
 
 /* =================================================== */
 /*                  Local Variables                    */
@@ -1604,10 +1604,15 @@ void lyrTemp_to_lyrSoil_temperature(
         temperatureRange[j] = 0.0;
         acc = 0.0;
         n = 0;
-        while (LT(acc, width_Soil[j]) && i <= nlyrTemp + 1) {
+        while (LT(acc, width_Soil[j]) && i <= nlyrTemp) {
             if (EQ(cor[i][j], 0.0)) {
                 // zero cor values indicate next soil temperature layer
                 i++;
+
+                if (i > nlyrTemp) {
+                    // no soil temperature layer left to interpolate with
+                    break;
+                }
             }
 
             if (GT(cor[i][j], 0.0)) {
@@ -1920,6 +1925,37 @@ void SW_ST_init_run(SW_ST_SIM *StRegSimVals) {
 }
 
 /**
+@brief Check the soil temperature time step of a restarted run
+
+`delta_time` (last successful sub-daily time step of the soil temperature
+solver) is read from the cache file of a restarted run. soil_temperature_today()
+starts at `SEC_PER_DAY`, only halves the time step, and gives up (turns off
+soil temperature) at 16 sub-daily steps, i.e., after halving to
+`SEC_PER_DAY` / 32.
+A value outside [`SEC_PER_DAY` / 32, `SEC_PER_DAY`] (e.g., a fill value)
+indicates a corrupt cache file and would run no sub-daily steps,
+an excessive number of steps, or convert an out-of-range
+quotient to unsigned int (undefined behavior).
+
+@param[in] dTime Soil temperature time step read from the cache file [s]
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_ST_check_restart_dtime(double dTime, LOG_INFO *LogInfo) {
+    if (!(isfinite(dTime) && GE(dTime, SEC_PER_DAY / 32.) &&
+          LE(dTime, SEC_PER_DAY))) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cache file: soil temperature time step 'delta_time' = %g s "
+            "is outside of [%g, %g] s; the cache file is corrupt.",
+            dTime,
+            SEC_PER_DAY / 32.,
+            SEC_PER_DAY
+        );
+    }
+}
+
+/**
 @brief Initialize soil temperature for a simulation run.
 
 Calculate soil temperature layer profile and
@@ -1985,6 +2021,17 @@ void SW_ST_setup_run(
             sw_printf("\nCalling soil_temperature_setup\n");
         }
 #endif
+
+        /*
+        A restarted run continues with the time step that was read from the
+        cache file (see SW_ST_check_restart_dtime()).
+        */
+        if (progRestarted) {
+            SW_ST_check_restart_dtime(SW_StRegSimVals->delta_time, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
 
         /*
         Calculate soil temperature layer profile and
@@ -2122,7 +2169,8 @@ void soil_temperature_setup(
 #endif
 
     // if we have too many regression layers then quit
-    if (nRgr + 1 >= MAX_ST_RGR) {
+    // (written to avoid unsigned wrap of `nRgr + 1`)
+    if (nRgr >= MAX_ST_RGR - 1) {
         if (!(*ptr_stError)) {
             (*ptr_stError) = swTRUE;
 
@@ -2131,7 +2179,7 @@ void soil_temperature_setup(
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Too many (n = %d) soil temperature regression layers ... "
+                "Too many (n = %u) soil temperature regression layers ... "
                 "soil temperature will NOT be calculated.",
                 nRgr
             );
@@ -2182,7 +2230,7 @@ void soil_temperature_setup(
                 "(max = %5.2f cm vs. layer = %5.2f cm) ... "
                 "soil temperature will NOT be calculated.",
                 theMaxDepth,
-                depths[nlyrs - 1]
+                (nlyrs > 0) ? depths[nlyrs - 1] : 0.
             );
             return; // Exit function prematurely due to error
         }
