@@ -34,7 +34,7 @@ static const int numVarsInKey[SW_NINKEYSNC] = {
     5,                                /* inSite */
     2 + 5 * NVEGTYPES,                /* inVeg */
     15,                               /* inWeather */
-    6                                 /* inClimate */
+    7                                 /* inClimate */
 };
 
 #define ForEachNCInKey(k) for ((k) = 0; (k) < eSW_LastInKey; (k)++)
@@ -62,7 +62,7 @@ Columns of interest, and excludes:
     - Input key and input name
     - "do input" flags in value
     - Input file name/pattern
-    - St years and stride years start
+    - Stride years, stride start, and stride end
     - Calendar override
     - User comment */
 #define NUM_INPUT_INFO 15
@@ -111,6 +111,10 @@ void SW_NCIN_create_domain_template(
     SW_DOMAIN *SW_Domain, char *fileName, LOG_INFO *LogInfo
 );
 
+void SW_NCIN_validate_cache_version(
+    const char *cacheFileName, LOG_INFO *LogInfo
+);
+
 void SW_NCIN_get_start_sim_day(
     char *cacheFileName, IntU *startDay, LOG_INFO *LogInfo
 );
@@ -121,6 +125,8 @@ void SW_NCIN_get_prev_settings(
     TimeInt *prevEndYr,
     TimeInt *prevStartDoy,
     TimeInt *prevEndDoy,
+    TimeInt *prevFirstSimDoy,
+    TimeInt *prevSpinupLastYr,
     LOG_INFO *LogInfo
 );
 
@@ -288,6 +294,7 @@ void SW_NCIN_write_cache(
     LOG_INFO *siteLogs,
     Bool cacheAtEnd,
     Bool failedBeforeSim,
+    Bool simulatedDays,
     LOG_INFO *main_LogInfo
 );
 
@@ -301,8 +308,17 @@ size_t SW_NCIN_calc_dyn_mem(
     SW_NETCDF_IN *netCDFInputs,
     SW_PATH_INPUTS *SW_PathInputs,
     size_t nSites,
-    TimeInt n_years
+    TimeInt n_years,
+    TimeInt startDoy
 );
+
+#ifdef SWDEBUG
+// Test hooks: function pointers to static functions, defined in the source
+// file (declared here so that the compiler checks the signatures)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+extern void (*test_generate_weather_filenames)(char **, const int[], char ***, TimeInt, TimeInt, const Bool[], char ****, unsigned int ***, unsigned int *, unsigned int *, LOG_INFO *);
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
 
 #ifdef __cplusplus
 }

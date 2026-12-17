@@ -39,12 +39,14 @@ History:
 #include "include/SW_Defines.h"     // for eSWC, OutPeriod, NVEGTYPES
 #include "include/SW_DerivedMetrics.h" // for metric_cwd, metric_swa39bar000...
 #include "include/SW_Files.h"          // for eOutput, eSite
+#include "include/SW_Model.h"          // for SW_MDL_is_output_period
 #include "include/SW_Site.h"           // for echo_inputs
 #include "include/SW_Times.h"          // for Today, Yesterday
 #include "include/SW_VegEstab.h"       // for echo_VegEstab
 #include "include/SW_VegProd.h"        // for echo_VegProd
 #include "include/Times.h"             // for Time_days_in_month, WKDAYS
 #include <stdio.h>                     // for snprintf, fprintf
+#include <stdlib.h>                    // for free
 #include <string.h>                    // for strcmp, memccpy, memset
 
 // Array-based output declarations:
@@ -60,7 +62,6 @@ History:
 #if defined(SWNETCDF)
 #include "include/SW_netCDF_General.h" // for vNCdom
 #include "include/SW_netCDF_Output.h"  // for SW_NCOUT_alloc_files, SW_NCO...
-#include <stdlib.h>                    // for free
 #endif
 
 /* Note: `get_XXX` functions are declared in `SW_Output.h`
@@ -1478,6 +1479,7 @@ void SW_OUT_init_ptrs(SW_OUT_RUN *OutRun, SW_PATH_OUTPUTS *SW_PathOutputs) {
                 SW_PathOutputs->ncOutFiles[key][pd] = NULL;
                 SW_PathOutputs->ncOutVarIDs[key] = NULL;
                 SW_PathOutputs->outTimeSizes[pd] = NULL;
+                SW_PathOutputs->outTimeChunks[key][pd] = NULL;
             }
 #endif
 
@@ -1525,6 +1527,11 @@ void SW_OUTDOM_construct(SW_OUT_DOM *OutDom) {
     memset(OutDom, 0, sizeof(SW_OUT_DOM));
 
     OutDom->print_SW_Output = swTRUE;
+
+#if defined(SWNETCDF)
+    // Set default values of optional inputs (they are not all zero)
+    SW_NCOUT_init_ptrs(&OutDom->netCDFOutput);
+#endif
 
 #if defined(SW_OUTARRAY)
     ForEachOutKey(k) {
@@ -2211,6 +2218,11 @@ void SW_OUT_deconstruct(Bool full_reset, const IntUS nOutVars[], SW_RUN *sw) {
                 if (!isnull(sw->SW_PathOutputs->outTimeSizes[pd])) {
                     free((void *) sw->SW_PathOutputs->outTimeSizes[pd]);
                     sw->SW_PathOutputs->outTimeSizes[pd] = NULL;
+                }
+
+                if (!isnull(sw->SW_PathOutputs->outTimeChunks[k][pd])) {
+                    free((void *) sw->SW_PathOutputs->outTimeChunks[k][pd]);
+                    sw->SW_PathOutputs->outTimeChunks[k][pd] = NULL;
                 }
             }
 
@@ -3029,6 +3041,8 @@ We have two options to specify time steps:
       `TIMESTEP`, e.g., `TIMESTEP dy mo yr` will generate daily, monthly, and
       yearly output for every output variable. If there is a line with this
       tag, then this will override information provided in the column `PERIOD`.
+      The `TIMESTEP` line may appear at most once, on any line; it applies
+      to all output keys, including those listed before it.
     - A different time step for each output: Specify the time step in the
       column `PERIOD` for each output variable. Note: only one time step per
       output variable can be specified.
@@ -3038,8 +3052,10 @@ We have two options to specify time steps:
 @param[in,out] OutDom Struct of type SW_OUT_DOM that holds output
     information that do not change throughout simulation runs
 @param[in] txtInFiles Array of program in/output files
-@param[in,out] outDir Directory output files will be written to;
-return an updated name to this directory after reading output input file
+@param[out] outDir Directory output files will be written to, i.e.,
+    the value of `outputDir` (with a trailing slash); `outputDir` is required
+    exactly once and may be specified on any line. The directory is
+    prepended to all output file names after all lines are read.
 @param[out] LogInfo Holds information on warnings and errors
  */
 void SW_OUT_read(
@@ -3078,10 +3094,13 @@ void SW_OUT_read(
 
     FILE *f;
     OutKey k = eSW_NoKey;
+    unsigned int iKey;
     int x;
     int itemno;
     IntUS i;
     Bool useTimeStep = swFALSE;
+    Bool seenTimeStep = swFALSE;
+    Bool seenOutDir = swFALSE;
     IntUS *used_OUTNPERIODS = &OutDom->used_OUTNPERIODS;
 
     /* these dims come from the orig format str */
@@ -3097,6 +3116,9 @@ void SW_OUT_read(
     char sumtype[4];
     char period[10
                 /* last: last doy for output, if "end", ==366 */];
+    // keyPeriod: value of column `PERIOD` of each output key; converted
+    // after reading all lines because `TIMESTEP` may follow output keys
+    char keyPeriod[SW_OUTNKEYS][10] = {{0}};
     char lastStr[4];
     char firstStr[4];
     char outfile[MAX_FILENAMESIZE];
@@ -3150,23 +3172,8 @@ void SW_OUT_read(
             keyname, outputFileKeys, nOutFileKeys, &outFileIndex
         );
         if (isOutFileKey) {
-            resSNP = snprintf(
-                relOutFileName, sizeof relOutFileName, "%s%s", outDir, tempBuff
-            );
-            if (resSNP < 0 || (unsigned) resSNP >= sizeof relOutFileName) {
-                LogError(
-                    LogInfo,
-                    LOGERROR,
-                    "Output filename is too long: <output dir> + '%s'. "
-                    "The output directory is automatically prepended "
-                    "to the filename so the file is relative to it.",
-                    tempBuff
-                );
-            }
-            if (LogInfo->stopRun) {
-                goto closeFile;
-            }
-
+            // The output directory is prepended after all lines are read
+            // so that `outputDir` may be specified on any line
             if (seenOutFile[outFileIndex]) {
                 LogError(
                     LogInfo,
@@ -3186,7 +3193,10 @@ void SW_OUT_read(
                 goto closeFile;
             } else {
                 outTxtIndex = SW_NINFILES + outFileIndex;
-                txtInFiles[outTxtIndex] = Str_Dup(relOutFileName, LogInfo);
+                txtInFiles[outTxtIndex] = Str_Dup(tempBuff, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
 
                 nFoundOutFiles++;
                 seenOutFile[outFileIndex] = swTRUE;
@@ -3197,16 +3207,17 @@ void SW_OUT_read(
             // need to rescan the line because you are looking for all
             // strings, unlike the original scan
 
-            if (itemno > 1) {
+            if (seenTimeStep) {
                 LogError(
                     LogInfo,
-                    LOGWARN,
-                    "`outsetup.in`: The TIMESTEP line should be the first "
-                    "uncommented line in the file. It is recommended to"
-                    "move the TIMESTEP line to the top of the file."
+                    LOGERROR,
+                    "%s: TIMESTEP is specified more than once (line %d).",
+                    MyFileName,
+                    itemno
                 );
                 goto closeFile;
             }
+            seenTimeStep = swTRUE;
 
             checkTimeStepStr(inbuf, LogInfo);
             if (LogInfo->stopRun) {
@@ -3259,6 +3270,19 @@ void SW_OUT_read(
             );
 
         } else if (Str_CompareI(keyname, (char *) outDirKey) == 0) {
+            if (seenOutDir) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s: '%s' is specified more than once (line %d).",
+                    MyFileName,
+                    outDirKey,
+                    itemno
+                );
+                goto closeFile;
+            }
+            seenOutDir = swTRUE;
+
             strLen = strlen(tempBuff);
             resSNP = snprintf(
                 outDir,
@@ -3274,6 +3298,7 @@ void SW_OUT_read(
                     "output path name is too long: '%s'.",
                     tempBuff
                 );
+                goto closeFile;
             }
 
         } else { /* Reading an output key */
@@ -3367,24 +3392,28 @@ void SW_OUT_read(
                 LogInfo
             );
 
-            // Specify which output time periods are requested for this output
-            // key/type
-            if (OutDom->use[k]) {
-                // `timeStep` was read in earlier on the `TIMESTEP` line;
-                // ignore `period`
-                for (i = 0; i < *used_OUTNPERIODS && !LogInfo->stopRun; i++) {
-                    pdStr = useTimeStep ? timeStep[i] : period;
-                    upperStr = Str_ToUpper(pdStr, ext);
-                    OutDom->timeSteps[k][i] = str2period(upperStr, LogInfo);
-                    if (LogInfo->stopRun) {
-                        goto closeFile;
-                    }
-                }
-            }
+            // Remember `period`; output time periods are set after the loop
+            (void) snprintf(keyPeriod[k], sizeof keyPeriod[k], "%s", period);
         }
     } // end of while-loop
     if (LogInfo->stopRun) {
         goto closeFile;
+    }
+
+    // Specify which output time periods are requested for each output
+    // key/type: periods of a `TIMESTEP` line (on any line of the file)
+    // override `period`
+    ForEachOutKey(iKey) {
+        if (OutDom->use[iKey]) {
+            for (i = 0; i < *used_OUTNPERIODS; i++) {
+                pdStr = useTimeStep ? timeStep[i] : keyPeriod[iKey];
+                upperStr = Str_ToUpper(pdStr, ext);
+                OutDom->timeSteps[iKey][i] = str2period(upperStr, LogInfo);
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
+            }
+        }
     }
 
     if (nFoundOutFiles < SW_NOUTFILES) {
@@ -3397,6 +3426,45 @@ void SW_OUT_read(
             SW_NOUTFILES
         );
         goto closeFile;
+    }
+
+    if (!seenOutDir) {
+        LogError(
+            LogInfo, LOGERROR, "%s: '%s' is missing.", MyFileName, outDirKey
+        );
+        goto closeFile;
+    }
+
+    // Prepend output directory to output file names
+    // (independent of the line order in the output setup file)
+    for (outFileIndex = 0; outFileIndex < SW_NOUTFILES; outFileIndex++) {
+        outTxtIndex = SW_NINFILES + (int) outFileIndex;
+
+        resSNP = snprintf(
+            relOutFileName,
+            sizeof relOutFileName,
+            "%s%s",
+            outDir,
+            txtInFiles[outTxtIndex]
+        );
+        if (resSNP < 0 || (unsigned) resSNP >= sizeof relOutFileName) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Output filename is too long: '%s' + '%s'. "
+                "The output directory is automatically prepended "
+                "to the filename so the file is relative to it.",
+                outDir,
+                txtInFiles[outTxtIndex]
+            );
+            goto closeFile;
+        }
+
+        free(txtInFiles[outTxtIndex]);
+        txtInFiles[outTxtIndex] = Str_Dup(relOutFileName, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
     }
 
     // Determine which output periods are turned on for at least one output key
@@ -3467,7 +3535,6 @@ void SW_OUT_sum_today(
     SW_RUN *sw, SW_OUT_DOM *OutDom, ObjType otyp, LOG_INFO *LogInfo
 ) {
     OutPeriod pd;
-    Bool resetSeasonStart;
 
     ForEachOutPeriod(pd) {
         collect_sums(sw, OutDom, otyp, pd, LogInfo);
@@ -3475,12 +3542,10 @@ void SW_OUT_sum_today(
             return; // Exit function prematurely due to error
         }
 
-        resetSeasonStart =
-            (Bool) (pd == eSW_Season &&
-                    sw->ModelSim->doy == sw->ModelSim->cum_monthdays[Feb]);
-
+        // Average and reset at every period end, including the end of
+        // a period that is not output (it started before the first output day)
         // `endperiod[eSW_Day]` is always TRUE
-        if (sw->ModelSim->endperiod[pd] || resetSeasonStart) {
+        if (sw->ModelSim->endperiod[pd]) {
             if (pd > eSW_Day) {
                 average_for(sw, OutDom, otyp, pd, LogInfo);
                 if (LogInfo->stopRun) {
@@ -4239,6 +4304,11 @@ void echo_all_inputs(SW_RUN *sw, SW_OUT_DOM *OutDom, LOG_INFO *LogInfo) {
 /**
  * @brief Deep copy the struct SW_OUT_DOM
  *
+ * The netCDF output information (`netCDFOutput`) is only copied as values
+ * here; its pointers still refer to the memory of `source`.
+ * `SW_DOM_deepCopy()` copies it with `SW_NCOUT_deepCopy()`, which does not
+ * copy the per-key information of output variables.
+ *
  * @param[in] source Source instance of SW_OUT_DOM
  * @param[out] dest Destination instance of SW_OUT_DOM
  * @param[out] LogInfo Holds information on warnings and errors
@@ -4273,98 +4343,59 @@ void SW_OUTDOM_deepCopy(
             }
         }
 #endif
-
-#if defined(SWNETCDF)
-        int varNum;
-        int attNum;
-
-        SW_NETCDF_OUT *netCDFOut_src = &source->netCDFOutput;
-        SW_NETCDF_OUT *netCDFOut_dest = &dest->netCDFOutput;
-
-        if (source->nvar_OUT[k] > 0 && source->use[k]) {
-            if (!isnull(netCDFOut_src->reqOutputVars[k])) {
-                SW_NC_alloc_req(
-                    &netCDFOut_dest->reqOutputVars[k],
-                    source->nvar_OUT[k],
-                    LogInfo
-                );
-                if (LogInfo->stopRun) {
-                    return; // Exit function prematurely due to error
-                }
-
-                for (varNum = 0; varNum < source->nvar_OUT[k]; varNum++) {
-                    netCDFOut_dest->reqOutputVars[k][varNum] =
-                        netCDFOut_src->reqOutputVars[k][varNum];
-
-                    if (netCDFOut_dest->reqOutputVars[k][varNum]) {
-                        for (attNum = 0; attNum < NUM_OUTPUT_INFO; attNum++) {
-                            if (!isnull(netCDFOut_src->outputVarInfo[k][varNum]
-                                                                    [attNum])) {
-                                netCDFOut_dest
-                                    ->outputVarInfo[k][varNum][attNum] =
-                                    Str_Dup(
-                                        netCDFOut_src
-                                            ->outputVarInfo[k][varNum][attNum],
-                                        LogInfo
-                                    );
-                                if (LogInfo->stopRun) {
-                                    return; // Exit function prematurely due
-                                            // to error
-                                }
-                            }
-                        }
-
-                        netCDFOut_dest->units_sw[k][varNum] = Str_Dup(
-                            netCDFOut_src->units_sw[k][varNum], LogInfo
-                        );
-                        if (LogInfo->stopRun) {
-                            return; // Exit function prematurely due
-                                    // to error
-                        }
-                    }
-                }
-            }
-
-        } else {
-            netCDFOut_dest->reqOutputVars[k] = NULL;
-            netCDFOut_dest->outputVarInfo[k] = NULL;
-            netCDFOut_dest->units_sw[k] = NULL;
-            netCDFOut_dest->uconv[k] = NULL;
-        }
-#endif
     }
 }
 
 /**
 @brief Update daily output information for the new day
 
+Output is written for today (daily output) if today is on or after the first
+output day, and for a week, month, season, or year if today ends the period
+and the period started on or after the first output day
+(only complete periods are output, see SW_MDL_is_output_period()).
+
 @param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic
 intermediate time information about the simulation run
 @param[out] OutRun Struct of type SW_OUT_RUN that holds output
 information that may change throughout simulation runs
+@param[in] firstOutYr Calendar year of the first output day
+    (first year of the simulation)
+@param[in] firstOutDoy Day of year of the first output day (StartDoy)
 */
-void SW_OUT_new_day(SW_MODEL_SIM *SW_ModelSim, SW_OUT_RUN *OutRun) {
-    /*
-       - The doy value tests whether the current model time is
-         outside the output time range requested by the user
-
-      - Determine which output periods should get formatted and output
-        (if they are active)
-
-      - `csv`-files assume anyhow that first/last are identical for
-        every output type/key
-     */
+void SW_OUT_new_day(
+    const SW_MODEL_SIM *SW_ModelSim,
+    SW_OUT_RUN *OutRun,
+    TimeInt firstOutYr,
+    TimeInt firstOutDoy
+) {
+    /* `csv`-files assume anyhow that first/last are identical for
+        every output type/key */
 
     Bool *writeit = OutRun->writeit;
+    Bool isOutPeriod;
+    OutPeriod pd;
 
-    writeit[eSW_Day] = swTRUE;
-    writeit[eSW_Week] =
-        (Bool) (writeit[eSW_Day] && SW_ModelSim->endperiod[eSW_Week]);
-    writeit[eSW_Month] =
-        (Bool) (writeit[eSW_Day] && SW_ModelSim->endperiod[eSW_Month]);
-    writeit[eSW_Season] =
-        (Bool) (writeit[eSW_Day] && SW_ModelSim->endperiod[eSW_Season]);
-    writeit[eSW_Year] = SW_ModelSim->endperiod[eSW_Year];
+#if defined(SW_OUTARRAY) && !defined(SWNETCDF)
+    size_t row;
+    int key;
+#endif
+
+    ForEachOutPeriod(pd) {
+        isOutPeriod =
+            SW_MDL_is_output_period(SW_ModelSim, pd, firstOutYr, firstOutDoy);
+        writeit[pd] = (Bool) ((pd == eSW_Day || SW_ModelSim->endperiod[pd]) &&
+                              isOutPeriod);
+
+#if defined(SW_OUTARRAY) && !defined(SWNETCDF)
+        // Array-based output: rows are aligned to the calendar
+        if (writeit[pd]) {
+            row = SW_OUT_calendar_row(
+                pd, firstOutYr, SW_ModelSim->year, SW_ModelSim->doy
+            );
+            ForEachOutKey(key) { OutRun->irow_OUT[key][pd] = row; }
+        }
+#endif
+    }
 }
 
 /*==================================================================*/

@@ -68,6 +68,18 @@ yearly time steps.
       February from the following year).
     * Strided `netCDF` output includes a season 4 in the first of the two
       strides which intersect the season.
+  * Only complete weeks, months, seasons, and years are output, i.e.,
+    periods within the first (`StartDoy`) and last (`EndDoy`) day of
+    output (see \ref domainin); for example, a simulation that starts on
+    April 9 produces monthly output from May and yearly output from the
+    second year on. Daily output starts on `StartDoy`.
+  * The time axis of `netCDF` output files starts on January 1 of the first
+    year of the file (seasons: on March 1) also if `StartDoy` > 1;
+    time steps before the first output contain fill values.
+  * Rows of in-memory output (rSOILWAT2, STEPWAT2) are aligned to the
+    calendar: one row per day, week, month, season (from March-May of the
+    first year), and year from January 1 of the first year; in rSOILWAT2,
+    rows of periods that are not output contain missing values (`NA`).
 
 
 ### Selecting outputs
@@ -79,7 +91,7 @@ Two input files select and describe outputs.
   * for each output group (`KEY`) whether it is produced and how daily values
     are summarized across an output period (`SUMTYPE`: `OFF`, `SUM`, `AVG`,
     or `FIN`),
-  * the output directory (`outputDir`), and
+  * the output directory (`outputDir`; required once, on any line), and
   * the names of the output files in text-mode.
 
 The comments in \ref outsetupin describe the variables, and their units,
@@ -161,6 +173,26 @@ i.e., values outside `[min, max]` by at least `scale_factor / 2`,
 and missing or non-finite values.
 Thus, `min` and `max` should bracket all values that may be simulated,
 not only the values of a specific simulation run.
+
+
+### Soil temperature
+Output group `SOILTEMP` contains the daily maximum, minimum, and mean
+soil temperature of each soil layer.
+  * Soil temperature is simulated at the nodes of a soil temperature profile:
+    the soil surface and every `deltaX` cm down to the maximum depth
+    (inputs of `"siteparam.in"`). The deepest node is the lower boundary with
+    a constant temperature and without a diurnal temperature range.
+  * Soil layer values are point values at the bottom depth of each soil layer;
+    they are not averages across the width of a soil layer.
+  * Soil layer values are interpolated between the two nodes that bracket
+    the bottom depth of the soil layer: mean temperature linearly with depth
+    and the diurnal temperature range exponentially with depth, consistent
+    with the exponential damping of the diurnal range with depth
+    (Parton 1984 \cite Parton1984).
+  * Daily maximum and minimum soil temperature are the daily mean plus and
+    minus half of the diurnal temperature range.
+  * The frozen state of soil layers (output group `FROZEN`) is based on the
+    same mean soil temperature at the bottom depth of each soil layer.
 
 
 ### Derived metrics

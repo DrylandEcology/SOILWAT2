@@ -9,11 +9,11 @@ Note: this document is best viewed as part of the doxygen-built documentation
 
 # Parallelization Guide for v8.5.0
 
-SOILWAT2 now uses a time-before-space approach to organize
-simulations across a spatial domain. A time-before-space approach
+SOILWAT2 now uses a space-before-time approach to organize
+simulations across a spatial domain. A space-before-time approach
 simulates a time step for all sites or gridcells within a domain before moving
 on to the next time step.
-This differs from previous versions which used a space-before-time approach,
+This differs from previous versions which used a time-before-space approach,
 i.e., all time steps for a site or gridcell were simulated before moving on
 to the next site or gridcell.
 This change resulted in a faster and more efficient parallelization and

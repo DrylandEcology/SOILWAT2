@@ -7,6 +7,10 @@
 # supported options
 #   -n,-np,--ntasks=<number>
 
+# Optional environment variable `SW2_RUN_PREFIX`: command (with arguments)
+# that wraps each SOILWAT2 process, e.g., `leaks ... --`; placed after
+# `srun`/`mpirun` so that it wraps each task
+
 # note: consider cleaning previous build artifacts, e.g., `make clean_build`
 
 # or via makefile
@@ -40,16 +44,16 @@ if bin/SOILWAT2 -v 2>&1 | grep -qE 'Capabilities:.*MPI' ; then
 
     if command -v srun > /dev/null 2>&1 ; then
         if [[ -z "${nTasks}" ]]; then
-            srun bin/SOILWAT2 -d ./tests/example -f files.in -r
+            srun ${SW2_RUN_PREFIX} bin/SOILWAT2 -d ./tests/example -f files.in -r
         else
-            srun -n "${nTasks}" bin/SOILWAT2 -d ./tests/example -f files.in -r
+            srun -n "${nTasks}" ${SW2_RUN_PREFIX} bin/SOILWAT2 -d ./tests/example -f files.in -r
         fi
 
     elif command -v mpirun > /dev/null 2>&1 ; then
         if [[ -z "${nTasks}" ]]; then
-            mpirun bin/SOILWAT2 -d ./tests/example -f files.in -r
+            mpirun ${SW2_RUN_PREFIX} bin/SOILWAT2 -d ./tests/example -f files.in -r
         else
-            mpirun -n "${nTasks}" bin/SOILWAT2 -d ./tests/example -f files.in -r
+            mpirun -n "${nTasks}" ${SW2_RUN_PREFIX} bin/SOILWAT2 -d ./tests/example -f files.in -r
         fi
 
     else
@@ -58,5 +62,5 @@ if bin/SOILWAT2 -v 2>&1 | grep -qE 'Capabilities:.*MPI' ; then
     fi
 
 else
-    bin/SOILWAT2 -d ./tests/example -f files.in -r
+    ${SW2_RUN_PREFIX} bin/SOILWAT2 -d ./tests/example -f files.in -r
 fi

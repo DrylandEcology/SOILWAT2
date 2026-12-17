@@ -279,21 +279,24 @@ static void create_filename_ST(
     size_t sizeof_filename,
     LOG_INFO *LogInfo
 ) {
-    const char dirSep = '/';
-
     int resSNP = 0;
 
     char *basename;
     char *ext;
     char *lastDim;
-    char *lastDirSep;
+    char *lastDirSep = NULL;
+    char *p;
     char *fileDup = Str_Dup(str, LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
     }
 
-    // Get last position of a directory separator
-    lastDirSep = strrchr(fileDup, dirSep);
+    // Get last position of a directory separator (slash or backslash)
+    for (p = fileDup; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') {
+            lastDirSep = p;
+        }
+    }
 
     // Determine basename and file extension
     lastDim = strrchr(fileDup, '.');
@@ -309,7 +312,7 @@ static void create_filename_ST(
         goto freeMem;
     }
 
-    if (lastDirSep > lastDim) {
+    if (!isnull(lastDirSep) && lastDirSep > lastDim) {
         LogError(
             LogInfo,
             LOGERROR,
@@ -322,11 +325,12 @@ static void create_filename_ST(
 
     basename = fileDup;
     ext = lastDim + 1;
-    if (basename == (ext - 1)) {
+    if (lastDim == basename ||
+        (!isnull(lastDirSep) && lastDim == lastDirSep + 1)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "File name and extension are the same in '%s'.",
+            "Could not find file name before the extension in '%s'.",
             str
         );
         goto freeMem;
@@ -384,18 +388,35 @@ static void create_csv_file_ST(
     LOG_INFO *LogInfo
 ) {
     char filename[FILENAME_MAX];
-    char regDirName[FILENAME_MAX];
-    char soilDirName[FILENAME_MAX];
+    char dirName[FILENAME_MAX];
 
-    DirName(txtInFiles[eOutputDaily + pd], regDirName, LogInfo);
-    DirName(txtInFiles[eOutputDaily_soil + pd], soilDirName, LogInfo);
+    // Create output directories if needed
+    if (SW_PathOutputs->make_regular[pd]) {
+        DirName(txtInFiles[eOutputDaily + pd], dirName, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
 
-    if (!DirExists(regDirName) && SW_PathOutputs->make_regular[pd]) {
-        MkDir(regDirName, LogInfo);
+        if (!DirExists(dirName)) {
+            MkDir(dirName, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
     }
 
-    if (!DirExists(soilDirName) && SW_PathOutputs->make_soil[pd]) {
-        MkDir(soilDirName, LogInfo);
+    if (SW_PathOutputs->make_soil[pd]) {
+        DirName(txtInFiles[eOutputDaily_soil + pd], dirName, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        if (!DirExists(dirName)) {
+            MkDir(dirName, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
     }
 
     if (iteration <= 0) {

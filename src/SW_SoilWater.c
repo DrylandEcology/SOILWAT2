@@ -944,7 +944,7 @@ void SW_SWC_water_flow(SW_RUN *sw, LOG_INFO *LogInfo) {
     if (sw->SoilWatIn->hist_use &&
         !missing(sw->SoilWatIn->hist.swc[sw->ModelSim->doy - 1][1])) {
 
-        if (!(sw->ModelSim->doy == sw->ModelIn->startstart &&
+        if (!(sw->ModelSim->doy == sw->ModelIn->firstSimDoy &&
               sw->ModelSim->yearIdxSpinSim == 0)) {
 
 #ifdef SWDEBUG

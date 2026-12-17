@@ -1,13 +1,15 @@
-#include "include/generic.h"             // for swFALSE, Bool, GT, fmax
-#include "include/rands.h"               // for RandNorm, RandSeed, RandUni...
-#include "include/SW_datastructs.h"      // for LOG_INFO, SW_ST_SIM
-#include "include/SW_Defines.h"          // for MAX_LAYERS, sw_random_t
-#include "include/SW_Flow_lib.h"         // for surface_temperature_under_snow
-#include "include/SW_Main_lib.h"         // for sw_fail_on_error, sw_init_logs
+#include "include/generic.h"        // for swFALSE, Bool, GT, fmax
+#include "include/rands.h"          // for RandNorm, RandSeed, RandUni...
+#include "include/SW_datastructs.h" // for LOG_INFO, SW_ST_SIM
+#include "include/SW_Defines.h"     // for MAX_LAYERS, MAX_ST_RGR, SEC_PER_DAY
+#include "include/SW_Flow_lib.h"    // for surface_temperature_under_snow, ...
+#include "include/SW_Main_lib.h"    // for sw_fail_on_error, sw_init_logs
 #include "tests/gtests/sw_testhelpers.h" // for length, missing
 #include "gmock/gmock.h"                 // for HasSubstr, MakePredicateFor...
 #include "gtest/gtest.h"                 // for Test, EXPECT_EQ, CmpHelperGT
-#include <math.h>                        // for fmax, ceil, fminf
+#include <limits.h>                      // for UINT_MAX
+#include <limits>                        // for numeric_limits
+#include <math.h>                        // for exp, pow, sqrt, fmax, ceil, ...
 #include <stdio.h>                       // for NULL
 
 
@@ -117,9 +119,7 @@ TEST(SWFlowTempTest, SWFlowTempSurfaceTemperature) {
         t1Param3,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_EQ(LogInfo.numWarnings, 0) << LogInfo.warningMsgs[0];
 
     biomass = 2000.;
@@ -142,9 +142,7 @@ TEST(SWFlowTempTest, SWFlowTempSurfaceTemperature) {
         t1Param3,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_EQ(LogInfo.numWarnings, 0) << LogInfo.warningMsgs[0];
 
     EXPECT_DOUBLE_EQ(TempSurface1[0], TempSurface2[0]);
@@ -179,9 +177,7 @@ TEST(SWFlowTempTest, SWFlowTempSurfaceTemperature) {
             t1Param3,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_THAT(
             LogInfo.warningMsgs[0], HasSubstr("minTempSurface > maxTempSurface")
@@ -216,12 +212,41 @@ TEST(SWFlowTempTest, SWFlowTempSurfaceTemperature) {
         t1Param3,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_THAT(LogInfo.warningMsgs[0], HasSubstr("outside min-max range"));
     sw_init_logs(NULL, &LogInfo);
+}
+
+// Test the check of the soil temperature time step of a restarted run
+TEST(SWFlowTempTest, SWFlowTempRestartTimeStep) {
+    const double valid[] = {SEC_PER_DAY, SEC_PER_DAY / 2., SEC_PER_DAY / 32.};
+    const double inf = std::numeric_limits<double>::infinity();
+    const double invalid[] = {
+        0.,
+        1e-300,
+        SEC_PER_DAY / 64.,
+        -SEC_PER_DAY,
+        SEC_PER_DAY + 1.,
+        1e300,
+        inf,
+        -inf,
+        NAN
+    };
+    LOG_INFO LogInfo;
+
+    for (const double dTime : valid) {
+        sw_init_logs(NULL, &LogInfo);
+        SW_ST_check_restart_dtime(dTime, &LogInfo);
+        EXPECT_FALSE(LogInfo.stopRun) << "value " << dTime;
+    }
+
+    for (const double dTime : invalid) {
+        sw_init_logs(NULL, &LogInfo);
+        SW_ST_check_restart_dtime(dTime, &LogInfo);
+        EXPECT_TRUE(LogInfo.stopRun) << "value " << dTime;
+        EXPECT_THAT(LogInfo.errorMsg, HasSubstr("delta_time"));
+    }
 }
 
 // Test the soil temperature initialization function 'soil_temperature_setup'
@@ -277,9 +302,7 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureInit) {
         &SW_StRegSimVals.soil_temp_init,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     // Structure Tests
@@ -343,9 +366,7 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureInit) {
         &SW_StRegSimVals.soil_temp_init,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     // Structure Tests
@@ -445,6 +466,70 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureInitDeathTest) {
         HasSubstr("Maximum depth for soil temperature must be greater")
     );
 
+    /// test when there are no soil layers - function should fail (without
+    /// accessing the depth of a deepest soil layer that does not exist)
+    LOG_INFO LogInfoNoLayers;
+    sw_init_logs(NULL, &LogInfoNoLayers);
+    ptr_stError = swFALSE;
+
+    soil_temperature_setup(
+        &SW_StRegSimVals,
+        progRestart,
+        bDensity2,
+        SW_SoilRunIn.width,
+        sTempInit2,
+        sTconst,
+        0,
+        fc2,
+        wp2,
+        deltaX,
+        990.,
+        nRgr,
+        SW_SoilRunIn.depths,
+        &ptr_stError,
+        &SW_StRegSimVals.soil_temp_init,
+        &LogInfoNoLayers
+    );
+
+    EXPECT_TRUE(ptr_stError);
+    EXPECT_THAT(LogInfoNoLayers.errorMsg, HasSubstr("layer =  0.00 cm"));
+
+    /// test when there are too many soil temperature layers - function should
+    /// fail, including for a value that would wrap if incremented
+    unsigned int const nRgrTooMany[] = {MAX_ST_RGR - 1, UINT_MAX};
+
+    for (unsigned int const n : nRgrTooMany) {
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+        ptr_stError = swFALSE;
+
+        soil_temperature_setup(
+            &SW_StRegSimVals,
+            progRestart,
+            bDensity2,
+            SW_SoilRunIn.width,
+            sTempInit2,
+            sTconst,
+            nlyrs,
+            fc2,
+            wp2,
+            deltaX,
+            990.,
+            n,
+            SW_SoilRunIn.depths,
+            &ptr_stError,
+            &SW_StRegSimVals.soil_temp_init,
+            &local_LogInfo
+        );
+
+        EXPECT_TRUE(ptr_stError) << "nRgr = " << n;
+        EXPECT_THAT(
+            local_LogInfo.errorMsg,
+            HasSubstr("soil temperature regression layers")
+        ) << "nRgr = "
+          << n;
+    }
+
     delete[] wp2;
     delete[] fc2;
     delete[] bDensity2;
@@ -508,9 +593,7 @@ TEST(SWFlowTempTest, SWFlowTempSoilLayerInterpolationFunctions) {
         &SW_StRegSimVals.soil_temp_init,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     // lyrSoil_to_lyrTemp tests: This function is used in soil_temperature_setup
@@ -607,9 +690,7 @@ TEST(SWFlowTempTest, SWFlowTempSoilLayerInterpolationFunctions) {
         &SW_StRegSimVals.soil_temp_init,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     // lyrSoil_to_lyrTemp tests
@@ -657,6 +738,112 @@ TEST(SWFlowTempTest, SWFlowTempSoilLayerInterpolationFunctions) {
     delete[] bDensity2;
     delete[] fc2;
     delete[] wp2;
+}
+
+// Test lyrTemp_to_lyrSoil_temperature: soil layer values are point values at
+// the bottom depth of each soil layer, interpolated between the two bracketing
+// profile nodes; mean temperature linearly and diurnal range exponentially
+TEST(SWFlowTempTest, SWFlowTempLyrTempToLyrSoilTemperature) {
+    // profile nodes k: surface (k = 0), 15, ..., 90 cm, and
+    // lower boundary at 105 cm (k = nRgr + 1)
+    unsigned int const nRgr = 6;
+    double const deltaX = 15.;
+    double const R0 = 20.; // surface diurnal range [C]
+    double const tol = 1e-9;
+
+    double depthsR[nRgr + 1];
+    double avgLyrTempR[nRgr + 2];
+    double temperatureRangeR[nRgr + 2];
+    double zeroRangeR[nRgr + 2] = {0.};
+    unsigned int k;
+
+    // curved profiles: extrapolation or averaging across intervals would
+    // produce different values than interpolation within an interval
+    avgLyrTempR[0] = 25.;
+    temperatureRangeR[0] = R0;
+    for (k = 0; k <= nRgr; k++) {
+        depthsR[k] = deltaX * (k + 1.);
+        avgLyrTempR[k + 1] = 5. + 20. * exp(-depthsR[k] / 30.);
+        temperatureRangeR[k + 1] = R0 * exp(-sqrt(depthsR[k]));
+    }
+    temperatureRangeR[nRgr + 1] = 0.; // lower boundary: constant temperature
+
+    // soil layers (bottom depths): within the first interval, on a node,
+    // below the surface interval, containing a node, ending on a node
+    // and containing a node, and ending in the last interval
+    unsigned int const nlyrs = 6;
+    double const depths[nlyrs] = {2., 15., 20., 40., 60., 100.};
+    // upper node of the interval that contains the bottom depth
+    unsigned int const iUpper[nlyrs] = {0, 0, 1, 2, 3, 6};
+    double meanTempSoil[nlyrs];
+    double temperatureRange[nlyrs];
+    double f;
+    double expRange;
+
+    lyrTemp_to_lyrSoil_temperature(
+        nRgr,
+        depthsR,
+        avgLyrTempR,
+        nlyrs,
+        depths,
+        meanTempSoil,
+        temperatureRangeR,
+        temperatureRange
+    );
+
+    for (k = 0; k < nlyrs; k++) {
+        f = (depths[k] - deltaX * iUpper[k]) / deltaX;
+
+        EXPECT_NEAR(
+            meanTempSoil[k],
+            (1. - f) * avgLyrTempR[iUpper[k]] + f * avgLyrTempR[iUpper[k] + 1],
+            tol
+        );
+
+        if (iUpper[k] < nRgr) {
+            expRange = pow(temperatureRangeR[iUpper[k]], 1. - f) *
+                       pow(temperatureRangeR[iUpper[k] + 1], f);
+        } else {
+            // last interval: linear towards zero at the lower boundary
+            expRange = (1. - f) * temperatureRangeR[iUpper[k]];
+        }
+        EXPECT_NEAR(temperatureRange[k], expRange, tol);
+        EXPECT_GT(temperatureRange[k], 0.);
+    }
+
+    // a value depends only on the bottom depth, not on the layer width:
+    // a single layer 0-60 cm equals the layer 40-60 cm
+    double const depthOne[] = {60.};
+    double meanTempOne[1];
+    double rangeOne[1];
+
+    lyrTemp_to_lyrSoil_temperature(
+        nRgr,
+        depthsR,
+        avgLyrTempR,
+        1,
+        depthOne,
+        meanTempOne,
+        temperatureRangeR,
+        rangeOne
+    );
+    EXPECT_DOUBLE_EQ(meanTempOne[0], meanTempSoil[4]);
+    EXPECT_DOUBLE_EQ(rangeOne[0], temperatureRange[4]);
+
+    // zero diurnal range at the surface (e.g., under snow): zero everywhere
+    lyrTemp_to_lyrSoil_temperature(
+        nRgr,
+        depthsR,
+        avgLyrTempR,
+        nlyrs,
+        depths,
+        meanTempSoil,
+        zeroRangeR,
+        temperatureRange
+    );
+    for (k = 0; k < nlyrs; k++) {
+        EXPECT_DOUBLE_EQ(temperatureRange[k], 0.);
+    }
 }
 
 // Test set layer to frozen or unfrozen 'set_frozen_unfrozen'
@@ -759,6 +946,7 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureTodayFunction) {
         wpR[i] = 1.5; // wp will always be less than fc
         vwcR[i] = 1.6;
         bDensityR[i] = 1.5;
+        depthsR[i] = deltaX * (i + 1.);
     }
 
     soil_temperature_today(
@@ -787,6 +975,15 @@ TEST(SWFlowTempTest, SWFlowTempSoilTemperatureTodayFunction) {
     // Check that values that are set, are set right.
     EXPECT_EQ(sTempR[0], T1);
     EXPECT_EQ(sTempR[nRgr + 1], sTconst);
+
+    // Diurnal range: surface range at the surface, positive and decreasing
+    // with depth, and zero at the lower boundary (constant temperature)
+    EXPECT_EQ(temperatureRangeR[0], surface_range);
+    for (i = 1; i <= nRgr; i++) {
+        EXPECT_GT(temperatureRangeR[i], 0.);
+        EXPECT_LT(temperatureRangeR[i], temperatureRangeR[i - 1]);
+    }
+    EXPECT_EQ(temperatureRangeR[nRgr + 1], 0.);
 
     // Check that when  ptr_stError is FALSE, sTempR values are realisitic and
     // pass check in code (between -100 and 100)
@@ -932,9 +1129,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_Lyr01) {
         lyrFrozen,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     soil_temperature(
@@ -975,9 +1170,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_Lyr01) {
         &ptr_stError,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     // Expect that surface temp equals surface_temperature_under_snow() because
@@ -1040,9 +1233,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_Lyr01) {
         &ptr_stError,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     EXPECT_EQ(
@@ -1103,9 +1294,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_Lyr01) {
         &ptr_stError,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     EXPECT_EQ(
@@ -1159,9 +1348,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_Lyr01) {
         lyrFrozen,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     soil_temperature(
@@ -1202,9 +1389,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_Lyr01) {
         &ptr_stError,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     // Check that error has occurred as indicated by ptr_stError
     EXPECT_TRUE(ptr_stError) << LogInfo.warningMsgs[0];
 }
@@ -1333,9 +1518,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_LyrMAX) {
         lyrFrozen,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
 
@@ -1381,9 +1564,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_LyrMAX) {
         &ptr_stError,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     EXPECT_EQ(
@@ -1446,9 +1627,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_LyrMAX) {
         &ptr_stError,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     EXPECT_EQ(
@@ -1508,9 +1687,7 @@ TEST(SWFlowTempTest, SWFlowTempMainSoilTemperatureFunction_LyrMAX) {
         &ptr_stError,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(ptr_stError) << LogInfo.warningMsgs[0];
 
     EXPECT_EQ(

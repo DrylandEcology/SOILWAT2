@@ -298,15 +298,13 @@ void soil_temperature(
 );
 
 void lyrTemp_to_lyrSoil_temperature(
-    double cor[MAX_ST_RGR][MAX_LAYERS + 1],
     unsigned int nlyrTemp,
-    double depth_Temp[],
-    double avgLyrTempR[],
+    const double depth_Temp[],
+    const double avgLyrTempR[],
     unsigned int nlyrSoil,
-    double depth_Soil[],
-    double width_Soil[],
+    const double depth_Soil[],
     double avgLyrTemp[],
-    double temperatureRangeR[],
+    const double temperatureRangeR[],
     double temperatureRange[]
 );
 
@@ -334,6 +332,8 @@ void lyrSoil_to_lyrTemp(
 double surface_temperature_under_snow(double airTempAvg, double snow);
 
 void SW_ST_init_run(SW_ST_SIM *StRegSimVals);
+
+void SW_ST_check_restart_dtime(double dTime, LOG_INFO *LogInfo);
 
 void SW_ST_setup_run(
     SW_ST_SIM *SW_StRegSimVals,

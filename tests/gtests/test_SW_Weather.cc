@@ -24,9 +24,7 @@ TEST_F(WeatherFixtureTest, WeatherDefaultValues) {
     SW_SKY_read(
         SW_Domain.SW_PathInputs.txtInFiles, &SW_Run.RunIn.SkyRunIn, &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     readAllWeather(
         SW_Run.RunIn.weathRunAllHist,
@@ -50,9 +48,7 @@ TEST_F(WeatherFixtureTest, WeatherDefaultValues) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Test first day of first year in `allHist` to make sure correct
     // temperature max/min/avg and precipitation values
@@ -80,8 +76,7 @@ TEST_F(WeatherFixtureTest, WeatherNoMemoryLeakIfDecreasedNumberOfYears) {
     EXPECT_EQ(SW_Run.WeatherIn->n_years, 31);
 
     // Decrease number of years
-    SW_Run.ModelIn->startyr = 1981;
-    SW_Run.ModelIn->endyr = 1982;
+    swtest_set_simulation_years(&SW_Domain, 1981, 1982);
 
     // Real expectation is that there is no memory leak for `allHist`
     SW_WTH_read(
@@ -95,9 +90,7 @@ TEST_F(WeatherFixtureTest, WeatherNoMemoryLeakIfDecreasedNumberOfYears) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_EQ(SW_Run.WeatherIn->n_years, 2);
 }
@@ -126,9 +119,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesDays) {
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_read(
         SW_Run.WeatherIn,
@@ -141,9 +132,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesDays) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -161,9 +150,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesDays) {
         SW_Run.WeatherSim.trivialScaling,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Expect that missing input values (from 1980) are filled by the weather
@@ -214,12 +201,9 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesYears) {
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
-    SW_Run.ModelIn->startyr = 1981;
-    SW_Run.ModelIn->endyr = 1982;
+    swtest_set_simulation_years(&SW_Domain, 1981, 1982);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     SW_WTH_read(
@@ -233,9 +217,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesYears) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -253,9 +235,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesYears) {
         SW_Run.WeatherSim.trivialScaling,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check everyday's value and check that it is not `MISSING`
@@ -287,9 +267,7 @@ TEST_F(WeatherFixtureTest, WeatherWeatherGeneratorOnly) {
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Change directory to get input files with some missing data
     (void) snprintf(
@@ -310,9 +288,7 @@ TEST_F(WeatherFixtureTest, WeatherWeatherGeneratorOnly) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -330,9 +306,7 @@ TEST_F(WeatherFixtureTest, WeatherWeatherGeneratorOnly) {
         SW_Run.WeatherSim.trivialScaling,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Check everyday's value and check that it is not `MISSING`
     for (year = 0; year < 31; year++) {
@@ -362,8 +336,7 @@ TEST_F(WeatherFixtureTest, ReadAllWeatherTooManyMissingForLOCFDeathTest) {
     // Set LOCF (temp) + 0 (PPT) method
     SW_Run.WeatherIn->generateWeatherMethod = wgLOCF;
 
-    SW_Run.ModelIn->startyr = year;
-    SW_Run.ModelIn->endyr = year;
+    swtest_set_simulation_years(&SW_Domain, year, year);
     n_years = SW_Run.ModelIn->endyr - SW_Run.ModelIn->startyr + 1;
 
     SW_WTH_read(
@@ -377,9 +350,7 @@ TEST_F(WeatherFixtureTest, ReadAllWeatherTooManyMissingForLOCFDeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_finalize_yearly_weather(
         &SW_Run.MarkovIn,
@@ -417,9 +388,7 @@ TEST_F(WeatherFixtureTest, ClimateVariableClimateFromDefaultWeather) {
     // Allocate memory
     // 31 = number of years used in test
     allocateClimateStructs(31, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // ------ Check climate variables for default weather ------
@@ -532,9 +501,7 @@ TEST_F(WeatherFixtureTest, ClimateVariableClimateFromOneYearWeather) {
     // Allocate memory
     // 1 = number of years used in test
     allocateClimateStructs(1, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // ------ Check climate variables for one year of default weather ------
 
@@ -659,9 +626,7 @@ TEST_F(WeatherFixtureTest, ClimateFromDefaultWeatherSouth) {
     // Allocate memory
     // 31 = number of years used in test
     allocateClimateStructs(31, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // ------ Check climate variables for default weather ------
@@ -778,14 +743,10 @@ TEST_F(WeatherFixtureTest, ClimateVariableClimateFromConstantWeather) {
 
     // Allocate memory
     allocateClimateStructs(n_years, &climateOutput, &climateAverages, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     SW_WTH_allocateAllWeather(&allHist, n_years, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // ------ Check climate variables for constant weather = 1 ------
@@ -964,9 +925,7 @@ TEST_F(WeatherFixtureTest, WeatherReadInitialization) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_FLOAT_EQ(SW_Run.RunIn.weathRunAllHist[0].temp_max[0], -.52);
 }
@@ -988,9 +947,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyInputPrioritization) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Read in all weather
     SW_WTH_read(
@@ -1004,9 +961,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyInputPrioritization) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Test the middle of January in year 1980 and see if it's not equal to
     // SW_Run.RunIn.SkyRunIn.r_humidity[0],
@@ -1031,6 +986,124 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyInputPrioritization) {
     );
 }
 
+// Weather of days outside the output period is copied from another year
+// by calendar date (leap and non-leap combinations); missing-day test
+TEST(WeatherTest, WeatherCopyDaysByCalendarDate) {
+    SW_WEATHER_HIST target{};
+    SW_WEATHER_HIST source{};
+    TimeInt doy;
+
+    // source and target values identify the source day of year
+    for (doy = 1; doy <= MAX_DAYS; doy++) {
+        source.temp_max[doy - 1] = doy;
+        source.actualVaporPressure[doy - 1] = doy;
+        target.temp_max[doy - 1] = -1.;
+    }
+
+    // Leap target, non-leap source: Feb 29 gets Feb 28, Mar 1 gets Mar 1
+    SW_WTH_copy_days_by_date(&target, 1980, &source, 1981, 1, 100);
+    EXPECT_DOUBLE_EQ(target.temp_max[58], 59.);
+    EXPECT_DOUBLE_EQ(target.temp_max[59], 59.);
+    EXPECT_DOUBLE_EQ(target.temp_max[60], 60.);
+    EXPECT_DOUBLE_EQ(target.actualVaporPressure[99], 99.);
+    EXPECT_DOUBLE_EQ(target.temp_max[100], -1.); // not in period
+
+    // Non-leap target, leap source: Mar 1 gets Mar 1 (Feb 29 not used)
+    SW_WTH_copy_days_by_date(&target, 1981, &source, 1980, 300, 365);
+    EXPECT_DOUBLE_EQ(target.temp_max[299], 301.);
+    EXPECT_DOUBLE_EQ(target.temp_max[364], 366.);
+
+    // Same leap status: same day of year
+    SW_WTH_copy_days_by_date(&target, 1981, &source, 1982, 1, 365);
+    EXPECT_DOUBLE_EQ(target.temp_max[59], 60.);
+    SW_WTH_copy_days_by_date(&target, 1980, &source, 1984, 1, 366);
+    EXPECT_DOUBLE_EQ(target.temp_max[365], 366.);
+
+    // Missing-day test (required variables)
+    clear_hist_weather(1, &target, NULL);
+    for (doy = 1; doy <= MAX_DAYS; doy++) {
+        target.temp_avg[doy - 1] = 10.;
+        target.ppt[doy - 1] = 0.;
+        target.windspeed_daily[doy - 1] = 1.;
+        target.actualVaporPressure[doy - 1] = 1.;
+        target.cloudcov_daily[doy - 1] = 50.;
+    }
+    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 1, 366, swFALSE));
+
+    target.windspeed_daily[49] = SW_MISSING;
+    EXPECT_TRUE(SW_WTH_any_day_missing(&target, 1, 99, swFALSE));
+    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 51, 366, swFALSE));
+
+    // Cloud cover and shortwave radiation are not required
+    // if mean monthly shortwave radiation is used
+    target.cloudcov_daily[59] = SW_MISSING;
+    EXPECT_TRUE(SW_WTH_any_day_missing(&target, 51, 366, swFALSE));
+    EXPECT_FALSE(SW_WTH_any_day_missing(&target, 51, 366, swTRUE));
+}
+
+// Finalizing one year scales by the calendar of that year (here, non-leap
+// 1981 after the leap start year 1980) and marks the year as finalized
+TEST_F(WeatherFixtureTest, WeatherFinalizeYearUsesItsCalendar) {
+    SW_WEATHER_INPUTS testWeather;
+    SW_WEATHER_HIST oneYear;
+
+    const TimeInt testYear = 1981;
+    const TimeInt yearIdx = testYear - SW_Run.WeatherIn->startYear;
+    const unsigned int nYears = 1;
+    const double scaleMar = 5.;
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    TimeInt month;
+
+    ASSERT_FALSE(isleapyear(testYear));
+    ASSERT_TRUE(isleapyear(SW_Run.WeatherIn->startYear));
+
+    memcpy(&oneYear, &SW_Run.RunIn.weathRunAllHist[yearIdx], sizeof(oneYear));
+    oneYear.finalized = swFALSE;
+
+    memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
+    for (month = 0; month < MAX_MONTHS; month++) {
+        testWeather.scale_temp_max[month] = 0.;
+    }
+    testWeather.scale_temp_max[Mar] = scaleMar;
+
+    Time_init_model(days_in_month);
+    Time_new_year(testYear, days_in_month, cum_monthdays);
+
+    SW_WTH_finalize_yearly_weather(
+        &SW_Run.MarkovIn,
+        &testWeather,
+        &oneYear,
+        &SW_Run.WeatherSim,
+        cum_monthdays,
+        days_in_month,
+        testYear,
+        nYears,
+        1,
+        365,
+        testYear,
+        testYear,
+        swFALSE,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    EXPECT_TRUE(oneYear.finalized);
+
+    // Feb 28 (doy 59) is not scaled, Mar 1 (doy 60) is
+    EXPECT_DOUBLE_EQ(
+        oneYear.temp_max[58], SW_Run.RunIn.weathRunAllHist[yearIdx].temp_max[58]
+    );
+    EXPECT_DOUBLE_EQ(
+        oneYear.temp_max[59],
+        SW_Run.RunIn.weathRunAllHist[yearIdx].temp_max[59] + scaleMar
+    );
+
+    // Reading (clearing) a year resets the flag
+    clear_hist_weather(1, &oneYear, NULL);
+    EXPECT_FALSE(oneYear.finalized);
+}
+
 TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     sw_init_logs(NULL, &LogInfo);
 
@@ -1049,9 +1122,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_temp_max ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1082,9 +1153,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_temp_min ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1115,9 +1184,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_precip ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1148,9 +1215,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_skyCover ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1182,9 +1247,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_wind ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1216,9 +1279,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_rH ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1250,9 +1311,7 @@ TEST_F(WeatherFixtureTest, WeatherMonthlyScalingParameters) {
     //--- Check scale_actVapPress ------
     deallocateAllWeather(&allHist);
     SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memcpy(&allHist[0], &SW_Run.RunIn.weathRunAllHist[0], sizeof(allHist[0]));
 
     memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1319,9 +1378,7 @@ TEST_F(WeatherFixtureTest, WeatherScalingHumidityConsistency) {
     for (k = 0; k < 4; k++) {
         deallocateAllWeather(&allHist);
         SW_WTH_allocateAllWeather(&allHist, nYears, &LogInfo);
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
         memcpy(&allHist[0], refHist, sizeof(allHist[0]));
 
         memcpy(&testWeather, SW_Run.WeatherIn, sizeof(testWeather));
@@ -1452,7 +1509,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDewpointOnly) {
 
     // Daily flag of dew point temperature is kept if humidity is not monthly
     check_and_update_dailyInputFlags(
-        swFALSE, swFALSE, swFALSE, inputFlags, &LogInfo
+        swFALSE, swFALSE, swFALSE, swFALSE, inputFlags, &LogInfo
     );
     sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_TRUE(inputFlags[TEMP_DEWPOINT]);
@@ -1519,10 +1576,557 @@ TEST_F(WeatherFixtureTest, WeatherInputDewpointOnly) {
     // Daily flag of dew point temperature is turned off if humidity is monthly
     inputFlags[TEMP_DEWPOINT] = swTRUE;
     check_and_update_dailyInputFlags(
-        swFALSE, swTRUE, swFALSE, inputFlags, &LogInfo
+        swFALSE, swTRUE, swFALSE, swFALSE, inputFlags, &LogInfo
     );
     sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_FALSE(inputFlags[TEMP_DEWPOINT]);
+}
+
+TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiation) {
+    // Mean monthly shortwave radiation is converted to a daily clearness
+    // index that reproduces (approximately, because of linear interpolation)
+    // the mean monthly inputs
+    sw_init_logs(NULL, &LogInfo);
+
+    SW_MODEL_SIM *ModelSim = SW_Run.ModelSim;
+    SW_SKY_INPUTS *SkyRunIn = &SW_Run.RunIn.SkyRunIn;
+    double sumH_gh[MAX_MONTHS] = {0.};
+    double K_unscaled[MAX_DAYS + 1];
+    double K_monthly[MAX_MONTHS];
+    double sun_angles[7];
+    double int_cos_theta[2];
+    double int_sin_beta[2];
+    double H_o[2];
+    unsigned int doy;
+    unsigned int month;
+
+    // Example inputs provide mean monthly radiation [MJ m-2 d-1]
+    for (month = 0; month < MAX_MONTHS; month++) {
+        ASSERT_FALSE(missing(SkyRunIn->shortWaveRad[month]));
+    }
+
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    SW_Run.WeatherIn->desc_rsds = 0;
+
+    SW_PET_init_run(&SW_Run.AtmDemSim);
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    ModelSim->year = 1999;
+    Time_new_year(
+        ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
+    );
+
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
+        month = doy2month(doy, ModelSim->cum_monthdays);
+
+        sun_hourangles(
+            &SW_Run.AtmDemSim,
+            doy,
+            SW_Run.RunIn.ModelRunIn.latitude,
+            SW_Run.RunIn.ModelRunIn.slope,
+            SW_Run.RunIn.ModelRunIn.aspect,
+            sun_angles,
+            int_cos_theta,
+            int_sin_beta
+        );
+        solar_radiation_extraterrestrial(
+            SW_Run.AtmDemSim.memoized_G_o, doy, int_cos_theta, H_o
+        );
+
+        EXPECT_GE(SkyRunIn->clearnessIndex_daily[doy], 0.);
+        EXPECT_LE(SkyRunIn->clearnessIndex_daily[doy], 1.);
+
+        sumH_gh[month] += SkyRunIn->clearnessIndex_daily[doy] * H_o[0];
+        K_unscaled[doy] = SkyRunIn->clearnessIndex_daily[doy];
+    }
+
+    // Monthly means are reproduced within the bias of linear interpolation
+    for (month = 0; month < MAX_MONTHS; month++) {
+        EXPECT_NEAR(
+            sumH_gh[month] / ModelSim->days_in_month[month],
+            SkyRunIn->shortWaveRad[month],
+            0.035 * SkyRunIn->shortWaveRad[month]
+        ) << "month = "
+          << month + 1;
+    }
+
+    // Daily values on the 15th of a month equal the monthly values
+    clearnessindex_monthly(
+        &SW_Run.AtmDemSim,
+        SW_Run.RunIn.ModelRunIn.latitude,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        SW_Run.RunIn.ModelRunIn.slope,
+        SW_Run.RunIn.ModelRunIn.aspect,
+        SkyRunIn->shortWaveRad,
+        SW_Run.WeatherIn->desc_rsds,
+        swFALSE,
+        swTRUE,
+        ModelSim->cum_monthdays,
+        K_monthly,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (month = 0; month < MAX_MONTHS; month++) {
+        doy = ((month == Jan) ? 0 : ModelSim->cum_monthdays[month - 1]) + 15;
+        EXPECT_NEAR(SkyRunIn->clearnessIndex_daily[doy], K_monthly[month], tol9)
+            << "month = " << month + 1;
+    }
+
+    // Scaling applies to mean monthly inputs (before interpolation):
+    // uniform scaling scales the daily clearness index
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] = 1.2;
+    }
+    // Scaling is applied when a run is initialized
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
+        EXPECT_NEAR(
+            SkyRunIn->clearnessIndex_daily[doy], 1.2 * K_unscaled[doy], tol9
+        );
+    }
+
+    // Month-specific scaling: values on the 15th equal the scaled monthly
+    // values, and there are no jumps at the boundary between months
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] =
+            (month % 2 == 0) ? 0.8 : 1.2;
+    }
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (month = 0; month < MAX_MONTHS; month++) {
+        doy = ((month == Jan) ? 0 : ModelSim->cum_monthdays[month - 1]) + 15;
+        EXPECT_NEAR(
+            SkyRunIn->clearnessIndex_daily[doy],
+            SW_Run.WeatherIn->scale_shortWaveRad[month] * K_monthly[month],
+            tol9
+        ) << "month = "
+          << month + 1;
+    }
+
+    // Last day of June vs. first day of July: change smaller than the
+    // change that a step in scaling (0.8 vs. 1.2) would cause
+    doy = ModelSim->cum_monthdays[Jun];
+    EXPECT_LT(
+        fabs(
+            SkyRunIn->clearnessIndex_daily[doy + 1] -
+            SkyRunIn->clearnessIndex_daily[doy]
+        ),
+        0.1 * K_monthly[Jul]
+    );
+
+    // Scaling that leads to a clearness index larger than 1 is an error
+    // (without fix) at the start of a run
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] = 3.;
+    }
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+
+    // With fix: reset to 1 with warnings at the start of a run;
+    // interpolations to daily values do not repeat the warnings
+    sw_init_logs(NULL, &LogInfo);
+    SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS] = swTRUE;
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_GT(LogInfo.numWarnings, 0);
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
+        EXPECT_LE(SkyRunIn->clearnessIndex_daily[doy], 1.);
+    }
+    SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS] = swFALSE;
+
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] = 1.;
+    }
+
+    // Missing mean monthly radiation is an error if used
+    SkyRunIn->shortWaveRad[Jul] = SW_MISSING;
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swFALSE;
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1999,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    EXPECT_TRUE(LogInfo.stopRun);
+}
+
+TEST_F(WeatherFixtureTest, WeatherSkyNewYearFollowsCalendar) {
+    // Daily values of snow density and clearness index (from mean monthly
+    // shortwave radiation) depend on the calendar of the simulated year
+    // and are re-interpolated if and only if the calendar changes
+    sw_init_logs(NULL, &LogInfo);
+
+    SW_MODEL_SIM *ModelSim = SW_Run.ModelSim;
+    SW_SKY_INPUTS *SkyRunIn = &SW_Run.RunIn.SkyRunIn;
+    const TimeInt yearNonLeap = 1991;
+    const TimeInt yearLeap = 1984;
+    double refSnow[2][MAX_DAYS + 1];
+    double refK[2][MAX_DAYS + 1];
+    double shortWaveRadScaled[MAX_MONTHS];
+    double K_monthly[MAX_MONTHS];
+    TimeInt days_in_month[MAX_MONTHS];
+    TimeInt cum_monthdays[MAX_MONTHS];
+    TimeInt doy;
+    unsigned int month;
+    int isLeap;
+    int numWarnings;
+
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    SW_Run.WeatherIn->desc_rsds = 0;
+    SW_PET_init_run(&SW_Run.AtmDemSim);
+
+    // Reference values: first year of a run, non-leap and leap year
+    for (isLeap = 0; isLeap < 2; isLeap++) {
+        SW_SKY_init_run(
+            SkyRunIn,
+            SW_Run.WeatherIn,
+            &SW_Run.RunIn.ModelRunIn,
+            1980,
+            &SW_Run.AtmDemSim,
+            &LogInfo
+        );
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        EXPECT_EQ(SkyRunIn->calendarIsLeap, -1);
+
+        ModelSim->year = (isLeap == 1) ? yearLeap : yearNonLeap;
+        Time_new_year(
+            ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
+        );
+        SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        EXPECT_EQ(SkyRunIn->calendarIsLeap, isLeap);
+
+        for (doy = 1; doy <= MAX_DAYS; doy++) {
+            refSnow[isLeap][doy] = SkyRunIn->snow_density_daily[doy];
+            refK[isLeap][doy] = SkyRunIn->clearnessIndex_daily[doy];
+        }
+    }
+
+    // Leap and non-leap calendars differ after February
+    doy = 100;
+    EXPECT_NE(refSnow[0][doy], refSnow[1][doy]);
+    EXPECT_NE(refK[0][doy], refK[1][doy]);
+
+    // Leap year followed by a non-leap year that does not follow a leap year
+    // (e.g., random spinup years): values of the non-leap calendar
+    ModelSim->year = yearNonLeap;
+    Time_new_year(
+        ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
+    );
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_EQ(SkyRunIn->calendarIsLeap, 0);
+
+    for (doy = 1; doy <= ModelSim->cum_monthdays[Dec]; doy++) {
+        EXPECT_DOUBLE_EQ(SkyRunIn->snow_density_daily[doy], refSnow[0][doy])
+            << "doy = " << doy;
+        EXPECT_DOUBLE_EQ(SkyRunIn->clearnessIndex_daily[doy], refK[0][doy])
+            << "doy = " << doy;
+    }
+
+    // Year with the same calendar (also in a restarted run):
+    // daily values are not re-interpolated
+    doy = 100;
+    SkyRunIn->snow_density_daily[doy] = -1.;
+    SkyRunIn->clearnessIndex_daily[doy] = -1.;
+    ModelSim->progRestarted = swTRUE;
+    ModelSim->year = yearNonLeap + 2;
+    Time_new_year(
+        ModelSim->year, ModelSim->days_in_month, ModelSim->cum_monthdays
+    );
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_DOUBLE_EQ(SkyRunIn->snow_density_daily[doy], -1.);
+    EXPECT_DOUBLE_EQ(SkyRunIn->clearnessIndex_daily[doy], -1.);
+
+    // Restarted run (re-initialized): interpolated in its first year
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1980,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swTRUE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_DOUBLE_EQ(SkyRunIn->snow_density_daily[doy], refSnow[0][doy]);
+    EXPECT_DOUBLE_EQ(SkyRunIn->clearnessIndex_daily[doy], refK[0][doy]);
+    ModelSim->progRestarted = swFALSE;
+
+    // Stored mean monthly clearness index equals the value calculated
+    // for the respective calendar
+    Time_init_model(days_in_month);
+    for (isLeap = 0; isLeap < 2; isLeap++) {
+        Time_new_year(
+            (isLeap == 1) ? yearLeap : yearNonLeap, days_in_month, cum_monthdays
+        );
+        clearnessindex_monthly(
+            &SW_Run.AtmDemSim,
+            SW_Run.RunIn.ModelRunIn.latitude,
+            SW_Run.RunIn.ModelRunIn.elevation,
+            SW_Run.RunIn.ModelRunIn.slope,
+            SW_Run.RunIn.ModelRunIn.aspect,
+            SkyRunIn->shortWaveRad,
+            SW_Run.WeatherIn->desc_rsds,
+            swFALSE,
+            swFALSE,
+            cum_monthdays,
+            K_monthly,
+            &LogInfo
+        );
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+        for (month = 0; month < MAX_MONTHS; month++) {
+            EXPECT_DOUBLE_EQ(
+                SkyRunIn->clearnessIndexByCalendar[isLeap][month],
+                K_monthly[month]
+            ) << "isLeap = "
+              << isLeap << ", month = " << month + 1;
+        }
+    }
+
+    // Warnings are reported once, i.e., for the calendar of the
+    // first simulation year only
+    SW_Run.WeatherIn->fixWeatherData[idFixMAXRSDS] = swTRUE;
+    for (month = 0; month < MAX_MONTHS; month++) {
+        SW_Run.WeatherIn->scale_shortWaveRad[month] = 3.;
+        shortWaveRadScaled[month] = 3. * SkyRunIn->shortWaveRad[month];
+    }
+
+    Time_new_year(yearLeap, days_in_month, cum_monthdays);
+    clearnessindex_monthly(
+        &SW_Run.AtmDemSim,
+        SW_Run.RunIn.ModelRunIn.latitude,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        SW_Run.RunIn.ModelRunIn.slope,
+        SW_Run.RunIn.ModelRunIn.aspect,
+        shortWaveRadScaled,
+        SW_Run.WeatherIn->desc_rsds,
+        swTRUE,
+        swTRUE,
+        cum_monthdays,
+        K_monthly,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    numWarnings = LogInfo.numWarnings;
+    EXPECT_GT(numWarnings, 0);
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        yearLeap,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, numWarnings);
+
+    for (isLeap = 0; isLeap < 2; isLeap++) {
+        for (month = 0; month < MAX_MONTHS; month++) {
+            EXPECT_LE(SkyRunIn->clearnessIndexByCalendar[isLeap][month], 1.);
+        }
+    }
+
+    // Mean monthly shortwave radiation is not used: only snow density
+    sw_init_logs(NULL, &LogInfo);
+    SW_Run.WeatherIn->use_shortWaveRadMonthly = swFALSE;
+    SW_SKY_init_run(
+        SkyRunIn,
+        SW_Run.WeatherIn,
+        &SW_Run.RunIn.ModelRunIn,
+        1980,
+        &SW_Run.AtmDemSim,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    SW_SKY_new_year(ModelSim, SkyRunIn, swFALSE, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_DOUBLE_EQ(SkyRunIn->snow_density_daily[doy], refSnow[0][doy]);
+    EXPECT_TRUE(missing(SkyRunIn->clearnessIndex_daily[doy]));
+}
+
+TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiationOverridesDaily) {
+    sw_init_logs(NULL, &LogInfo);
+
+    Bool inputFlags[MAX_INPUT_COLUMNS];
+    int k;
+
+    for (k = 0; k < MAX_INPUT_COLUMNS; k++) {
+        inputFlags[k] = swFALSE;
+    }
+    inputFlags[TEMP_MAX] = swTRUE;
+    inputFlags[TEMP_MIN] = swTRUE;
+    inputFlags[PPT] = swTRUE;
+    inputFlags[SHORT_WR] = swTRUE;
+
+    // Daily flag of shortwave radiation is kept if radiation is not monthly
+    check_and_update_dailyInputFlags(
+        swFALSE, swFALSE, swFALSE, swFALSE, inputFlags, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_TRUE(inputFlags[SHORT_WR]);
+
+    // Daily flag of shortwave radiation is turned off if radiation is monthly
+    check_and_update_dailyInputFlags(
+        swFALSE, swFALSE, swFALSE, swTRUE, inputFlags, &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    EXPECT_FALSE(inputFlags[SHORT_WR]);
+}
+
+TEST_F(WeatherFixtureTest, WeatherMonthlyShortwaveRadiationCloudCoverWarning) {
+    // Cloud cover inputs (mean monthly or daily) together with
+    // mean monthly shortwave radiation produce a warning
+    int k;
+    SW_WEATHER_INPUTS *WeatherIn = SW_Run.WeatherIn;
+
+    WeatherIn->use_cloudCoverMonthly = swFALSE;
+    for (k = 0; k < MAX_INPUT_COLUMNS; k++) {
+        WeatherIn->dailyInputFlags[k] = swFALSE;
+    }
+
+    WeatherIn->use_shortWaveRadMonthly = swFALSE;
+    WeatherIn->use_cloudCoverMonthly = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    WeatherIn->use_shortWaveRadMonthly = swTRUE;
+    WeatherIn->use_cloudCoverMonthly = swFALSE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    WeatherIn->use_cloudCoverMonthly = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+
+    WeatherIn->use_cloudCoverMonthly = swFALSE;
+    WeatherIn->dailyInputFlags[CLOUD_COV] = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+}
+
+TEST_F(WeatherFixtureTest, WeatherDailyShortwaveRadiationCloudCoverWarning) {
+    // Daily shortwave radiation together with mean monthly cloud cover
+    // produces a warning; daily shortwave radiation with daily cloud cover
+    // does not
+    int k;
+    SW_WEATHER_INPUTS *WeatherIn = SW_Run.WeatherIn;
+
+    WeatherIn->use_shortWaveRadMonthly = swFALSE;
+    WeatherIn->use_cloudCoverMonthly = swFALSE;
+    for (k = 0; k < MAX_INPUT_COLUMNS; k++) {
+        WeatherIn->dailyInputFlags[k] = swFALSE;
+    }
+    WeatherIn->dailyInputFlags[SHORT_WR] = swTRUE;
+
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    WeatherIn->dailyInputFlags[CLOUD_COV] = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 0);
+
+    WeatherIn->dailyInputFlags[CLOUD_COV] = swFALSE;
+    WeatherIn->use_cloudCoverMonthly = swTRUE;
+    sw_init_logs(NULL, &LogInfo);
+    SW_WTH_check_cloudCover_shortWaveRad(WeatherIn, &LogInfo);
+    EXPECT_EQ(LogInfo.numWarnings, 1);
+    EXPECT_THAT(LogInfo.warningMsgs[0], HasSubstr("ignored on days"));
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+}
+
+TEST(WeatherTest, WeatherCloudCoverWithDailyShortwaveRadiation) {
+    // Daily shortwave radiation overrides mean monthly cloud cover
+    EXPECT_TRUE(missing(SW_WTH_cloudCover_with_dailyRSDS(40., 200., swTRUE)));
+
+    // Days without shortwave radiation keep mean monthly cloud cover
+    EXPECT_DOUBLE_EQ(
+        SW_WTH_cloudCover_with_dailyRSDS(40., SW_MISSING, swTRUE), 40.
+    );
+
+    // Daily cloud cover inputs are not affected
+    EXPECT_DOUBLE_EQ(SW_WTH_cloudCover_with_dailyRSDS(40., 200., swFALSE), 40.);
+    EXPECT_TRUE(
+        missing(SW_WTH_cloudCover_with_dailyRSDS(SW_MISSING, 200., swFALSE))
+    );
 }
 
 TEST_F(WeatherFixtureTest, WeatherInputHumidityPrecedence) {
@@ -1958,6 +2562,10 @@ TEST_F(WeatherFixtureTest, WeatherHumidityImputationLOCF) {
         swFALSE,
         wgLOCF,
         3,
+        1980,
+        1980,
+        1,
+        366,
         &LogInfo
     );
     if (LogInfo.stopRun != 0u) {
@@ -2021,6 +2629,305 @@ TEST_F(WeatherFixtureTest, WeatherHumidityImputationLOCF) {
     );
 
     deallocateAllWeather(&allHist);
+}
+
+TEST_F(WeatherFixtureTest, WeatherLOCFKeepsMissingAfterOutsideReset) {
+    // Too many missing days before the output period (StartDoy 100):
+    // LOCF resets them to missing (to be filled from a complete year);
+    // the first output day cannot carry forward a missing value and must
+    // remain missing (and not average the missing-value flag)
+    sw_init_logs(NULL, &LogInfo);
+
+    SW_WEATHER_HIST *allHist = NULL;
+    double ***tempWeatherHist = NULL;
+    Bool inputFlags[MAX_INPUT_COLUMNS];
+    Bool fixWeatherData[NFIXWEATHER];
+    int doy;
+    bool isGap;
+    int const firstGap = 94;  // base0
+    int const doyStart0 = 99; // base0 of StartDoy 100
+    double const tmax = 25.;
+    double const tmin = 5.;
+    unsigned int const nDays = Time_get_lastdoy_y(1980);
+
+    initHumidityTestFlags(inputFlags, fixWeatherData);
+    inputFlags[ACTUAL_VP] = swTRUE;
+    inputFlags[CLOUD_COV] = swTRUE;
+    inputFlags[WIND_SPEED] = swTRUE;
+    inputFlags[SHORT_WR] = swTRUE;
+
+    SW_WTH_allocateAllWeather(&allHist, 1, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    allocate_temp_weather(1, 1, &tempWeatherHist, &LogInfo);
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    clear_hist_weather(1, &allHist[0], tempWeatherHist[0]);
+
+    // Gap days: maximum air temperature and shortwave radiation are missing
+    for (doy = 0; doy < (int) nDays; doy++) {
+        isGap = doy >= firstGap && doy <= doyStart0;
+        tempWeatherHist[0][TEMP_MAX][doy] = isGap ? SW_MISSING : tmax;
+        tempWeatherHist[0][TEMP_MIN][doy] = tmin;
+        tempWeatherHist[0][PPT][doy] = 0.;
+        tempWeatherHist[0][CLOUD_COV][doy] = 50.;
+        tempWeatherHist[0][WIND_SPEED][doy] = 2.;
+        tempWeatherHist[0][SHORT_WR][doy] = isGap ? SW_MISSING : 200.;
+        tempWeatherHist[0][ACTUAL_VP][doy] = 1.;
+    }
+
+    SW_WTH_setWeatherValues(
+        1980,
+        1,
+        inputFlags,
+        fixWeatherData,
+        swFALSE,
+        tempWeatherHist,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        0,
+        allHist,
+        &LogInfo
+    );
+    deallocate_temp_weather(1, &tempWeatherHist);
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    generateMissingWeather(
+        &SW_Run.MarkovIn,
+        allHist,
+        &SW_Run.WeatherSim,
+        1980,
+        1,
+        swFALSE,
+        swFALSE,
+        wgLOCF,
+        3,
+        1980,
+        1980,
+        doyStart0 + 1,
+        366,
+        &LogInfo
+    );
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    // First three missing days are imputed, later ones are reset to missing
+    EXPECT_DOUBLE_EQ(allHist[0].temp_max[firstGap + 2], tmax);
+    EXPECT_TRUE(missing(allHist[0].temp_avg[firstGap + 3]));
+    EXPECT_TRUE(missing(allHist[0].temp_avg[doyStart0 - 1]));
+
+    // First output day: nothing to carry forward
+    EXPECT_TRUE(missing(allHist[0].temp_max[doyStart0]));
+    EXPECT_TRUE(missing(allHist[0].temp_avg[doyStart0]));
+    EXPECT_TRUE(SW_WTH_is_day_missing(&allHist[0], doyStart0, swFALSE));
+
+    deallocateAllWeather(&allHist);
+}
+
+TEST_F(WeatherFixtureTest, WeatherLOCFOutsideResetKeepsObservedDays) {
+    // Too many missing days before the output period (StartDoy 100):
+    // only days imputed beyond the limit are reset to missing; later
+    // observed days keep their values, also if a variable (here, shortwave
+    // radiation) is missing on every day
+    sw_init_logs(NULL, &LogInfo);
+
+    SW_WEATHER_HIST *allHist = NULL;
+    double ***tempWeatherHist = NULL;
+    Bool inputFlags[MAX_INPUT_COLUMNS];
+    Bool fixWeatherData[NFIXWEATHER];
+    int doy;
+    bool isGap;
+    int const firstGap = 9;   // base0
+    int const lastGap = 13;   // base0
+    int const doyStart0 = 99; // base0 of StartDoy 100
+    double const tmax = 25.;
+    double const tmin = 5.;
+    unsigned int const nDays = Time_get_lastdoy_y(1980);
+
+    initHumidityTestFlags(inputFlags, fixWeatherData);
+    inputFlags[ACTUAL_VP] = swTRUE;
+    inputFlags[CLOUD_COV] = swTRUE;
+    inputFlags[WIND_SPEED] = swTRUE;
+
+    SW_WTH_allocateAllWeather(&allHist, 1, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    allocate_temp_weather(1, 1, &tempWeatherHist, &LogInfo);
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+    clear_hist_weather(1, &allHist[0], tempWeatherHist[0]);
+
+    for (doy = 0; doy < (int) nDays; doy++) {
+        isGap = doy >= firstGap && doy <= lastGap;
+        tempWeatherHist[0][TEMP_MAX][doy] = isGap ? SW_MISSING : tmax;
+        tempWeatherHist[0][TEMP_MIN][doy] = tmin;
+        tempWeatherHist[0][PPT][doy] = 0.;
+        tempWeatherHist[0][CLOUD_COV][doy] = 50.;
+        tempWeatherHist[0][WIND_SPEED][doy] = 2.;
+        tempWeatherHist[0][ACTUAL_VP][doy] = 1.;
+    }
+
+    SW_WTH_setWeatherValues(
+        1980,
+        1,
+        inputFlags,
+        fixWeatherData,
+        swFALSE,
+        tempWeatherHist,
+        SW_Run.RunIn.ModelRunIn.elevation,
+        0,
+        allHist,
+        &LogInfo
+    );
+    deallocate_temp_weather(1, &tempWeatherHist);
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    generateMissingWeather(
+        &SW_Run.MarkovIn,
+        allHist,
+        &SW_Run.WeatherSim,
+        1980,
+        1,
+        swFALSE,
+        swFALSE,
+        wgLOCF,
+        3,
+        1980,
+        1980,
+        doyStart0 + 1,
+        366,
+        &LogInfo
+    );
+    if (LogInfo.stopRun != 0u) {
+        deallocateAllWeather(&allHist);
+    }
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    // First three missing days are imputed, later ones remain missing
+    EXPECT_DOUBLE_EQ(allHist[0].temp_max[firstGap + 2], tmax);
+    EXPECT_TRUE(missing(allHist[0].temp_avg[firstGap + 3]));
+    EXPECT_TRUE(missing(allHist[0].temp_avg[lastGap]));
+
+    // Observed days after the gap keep their values
+    for (doy = lastGap + 1; doy < (int) nDays; doy++) {
+        EXPECT_DOUBLE_EQ(allHist[0].temp_max[doy], tmax) << "doy0 = " << doy;
+        EXPECT_DOUBLE_EQ(allHist[0].temp_avg[doy], (tmax + tmin) / 2.)
+            << "doy0 = " << doy;
+    }
+
+    deallocateAllWeather(&allHist);
+}
+
+TEST_F(WeatherFixtureTest, WeatherLOCFTemperaturePrecipitationOnly) {
+    // LOCF imputes missing air temperature and precipitation (as 0) and
+    // counts these days towards its limit also if all other daily
+    // variables are available
+    // k = 0: precipitation missing on one day: imputed as 0
+    // k = 1: maximum air temperature missing on 4 days: error (limit is 3)
+    SW_WEATHER_HIST *allHist = NULL;
+    double ***tempWeatherHist = NULL;
+    Bool inputFlags[MAX_INPUT_COLUMNS];
+    Bool fixWeatherData[NFIXWEATHER];
+    int k;
+    int doy;
+    bool isGap;
+    int const firstGap = 150; // base0
+    int const lastGap[2] = {firstGap, firstGap + 3};
+    double const tmax = 25.;
+    double const tmin = 5.;
+    double const ppt = 0.5;
+    unsigned int const nDays = Time_get_lastdoy_y(1980);
+
+    initHumidityTestFlags(inputFlags, fixWeatherData);
+    inputFlags[ACTUAL_VP] = swTRUE;
+    inputFlags[CLOUD_COV] = swTRUE;
+    inputFlags[WIND_SPEED] = swTRUE;
+    inputFlags[SHORT_WR] = swTRUE;
+
+    for (k = 0; k < 2; k++) {
+        sw_init_logs(NULL, &LogInfo);
+
+        SW_WTH_allocateAllWeather(&allHist, 1, &LogInfo);
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        allocate_temp_weather(1, 1, &tempWeatherHist, &LogInfo);
+        if (LogInfo.stopRun != 0u) {
+            deallocateAllWeather(&allHist);
+        }
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+        clear_hist_weather(1, &allHist[0], tempWeatherHist[0]);
+
+        for (doy = 0; doy < (int) nDays; doy++) {
+            isGap = doy >= firstGap && doy <= lastGap[k];
+            tempWeatherHist[0][TEMP_MAX][doy] =
+                (isGap && k == 1) ? SW_MISSING : tmax;
+            tempWeatherHist[0][TEMP_MIN][doy] = tmin;
+            tempWeatherHist[0][PPT][doy] = (isGap && k == 0) ? SW_MISSING : ppt;
+            tempWeatherHist[0][CLOUD_COV][doy] = 50.;
+            tempWeatherHist[0][WIND_SPEED][doy] = 2.;
+            tempWeatherHist[0][SHORT_WR][doy] = 200.;
+            tempWeatherHist[0][ACTUAL_VP][doy] = 1.;
+        }
+
+        SW_WTH_setWeatherValues(
+            1980,
+            1,
+            inputFlags,
+            fixWeatherData,
+            swFALSE,
+            tempWeatherHist,
+            SW_Run.RunIn.ModelRunIn.elevation,
+            0,
+            allHist,
+            &LogInfo
+        );
+        deallocate_temp_weather(1, &tempWeatherHist);
+        if (LogInfo.stopRun != 0u) {
+            deallocateAllWeather(&allHist);
+        }
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+        generateMissingWeather(
+            &SW_Run.MarkovIn,
+            allHist,
+            &SW_Run.WeatherSim,
+            1980,
+            1,
+            swFALSE,
+            swFALSE,
+            wgLOCF,
+            3,
+            1980,
+            1980,
+            1,
+            366,
+            &LogInfo
+        );
+
+        if (k == 0) {
+            EXPECT_FALSE(LogInfo.stopRun);
+            EXPECT_DOUBLE_EQ(allHist[0].ppt[firstGap], 0.);
+            EXPECT_DOUBLE_EQ(allHist[0].ppt[firstGap + 1], ppt);
+            EXPECT_FALSE(SW_WTH_is_day_missing(&allHist[0], firstGap, swFALSE));
+        } else {
+            EXPECT_TRUE(LogInfo.stopRun);
+            EXPECT_THAT(
+                LogInfo.errorMsg,
+                HasSubstr("more than 3 days missing in year 1980")
+            );
+            EXPECT_DOUBLE_EQ(allHist[0].temp_max[firstGap + 2], tmax);
+        }
+
+        deallocateAllWeather(&allHist);
+    }
 }
 
 TEST_F(WeatherFixtureTest, WeatherHumidityUnusedRelHumidInput) {
@@ -2336,6 +3243,10 @@ TEST_F(WeatherFixtureTest, WeatherHumidityImputationRelHumidLOCF) {
             isOverIce,
             wgLOCF,
             3,
+            1980,
+            1980,
+            1,
+            366,
             &LogInfo
         );
         if (LogInfo.stopRun != 0u) {
@@ -2505,9 +3416,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Switch directory to gridmet input folder
     (void) snprintf(
@@ -2580,9 +3489,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Transfer values from temporary to permanent location (`SW_WEATHER_HIST`)
     SW_WTH_setWeatherValues(
@@ -2599,9 +3506,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
         &LogInfo
     );
     deallocate_temp_weather(1, &tempWeatherHist);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Check that weather contains reasonable values
     checkYearlyWeather(
@@ -2614,9 +3519,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
         1,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that no value is missing
@@ -2633,9 +3536,7 @@ TEST_F(WeatherFixtureTest, WeatherInputGridMET) {
             MAX_DAYS,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
 
@@ -2730,9 +3631,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Switch directory to daymet input folder
     (void) snprintf(
@@ -2805,9 +3704,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Transfer values from temporary to permanent location (`SW_WEATHER_HIST`)
     SW_WTH_setWeatherValues(
@@ -2824,9 +3721,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
         &LogInfo
     );
     deallocate_temp_weather(1, &tempWeatherHist);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that weather contains reasonable values
@@ -2840,9 +3735,7 @@ TEST_F(WeatherFixtureTest, WeatherInputDaymet) {
         1,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check vapor pressure
@@ -2918,9 +3811,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Switch directory to the input folder of the
     // first type of MACA (hursmin, hursmax)
@@ -2993,9 +3884,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Transfer values from temporary to permanent location (`SW_WEATHER_HIST`)
     SW_WTH_setWeatherValues(
@@ -3012,9 +3901,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
         &LogInfo
     );
     deallocate_temp_weather(1, &tempWeatherHist);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Check that weather contains reasonable values
     checkYearlyWeather(
@@ -3027,9 +3914,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
         1,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that no value is missing
@@ -3046,9 +3931,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype1) {
             MAX_DAYS,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
 
@@ -3159,9 +4042,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Switch directory to the input folder of the
     // second type of MACA (huss)
@@ -3237,9 +4118,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Transfer values from temporary to permanent location (`SW_WEATHER_HIST`)
     SW_WTH_setWeatherValues(
@@ -3256,9 +4135,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
         &LogInfo
     );
     deallocate_temp_weather(1, &tempWeatherHist);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Check that weather contains reasonable values
     checkYearlyWeather(
@@ -3271,9 +4148,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
         1,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that no value is missing
@@ -3290,9 +4165,7 @@ TEST_F(WeatherFixtureTest, WeatherInputMACAtype2) {
             MAX_DAYS,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
 
@@ -3424,9 +4297,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyLOCFInputValues) {
         SW_Domain.SW_PathInputs.txtWeatherPrefix,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Turn off flags for monthly values along with daily flags
     // so all daily variables aside from max/min temperature and precipiation
@@ -3446,9 +4317,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyLOCFInputValues) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Setup values/flags for `generateMissingWeather()` to deal with
     SW_Run.WeatherIn->generateWeatherMethod = wgLOCF;
@@ -3468,11 +4337,13 @@ TEST_F(WeatherFixtureTest, WeatherDailyLOCFInputValues) {
         SW_Run.WeatherIn->isRelHumidInputOverIce,
         SW_Run.WeatherIn->generateWeatherMethod,
         numDaysLOCFTolerance,
+        1980,
+        1980,
+        1,
+        366,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Test to see if the first year of cloud cover, actual vapor pressure and
     // wind speed has been filled with cloudCovTestVal, actVapPressTestVal,
@@ -3534,9 +4405,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyInputWrongColumnNumberDeathTest) {
     if (LogInfo.stopRun != 0u) {
         deallocate_temp_weather(1, &tempWeatherHist);
     }
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Set SW_WEATHER_INPUTS's n_input_forcings to a number that is
     // not the columns being read in
@@ -3577,9 +4446,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyInputBadTemperatureDeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Make temperature unreasonable (not within [-100, 100])
     SW_Run.RunIn.weathRunAllHist[0].temp_max[0] = -102.;
@@ -3620,9 +4487,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyInputBadPrecipitationDeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Make precipitation unresonable (< 0)
     SW_Run.RunIn.weathRunAllHist[0].ppt[0] = -1.;
@@ -3663,9 +4528,7 @@ TEST_F(WeatherFixtureTest, WeatherDailyInputBadHumidityDeathTest) {
         SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Make relative humidity unreasonable (< 0%)
     SW_Run.RunIn.weathRunAllHist[0].r_humidity_daily[0] = -.1252;

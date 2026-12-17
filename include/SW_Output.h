@@ -248,7 +248,12 @@ void SW_OUTDOM_deepCopy(
     SW_OUT_DOM *source, SW_OUT_DOM *dest, LOG_INFO *LogInfo
 );
 
-void SW_OUT_new_day(SW_MODEL_SIM *SW_ModelSim, SW_OUT_RUN *OutRun);
+void SW_OUT_new_day(
+    const SW_MODEL_SIM *SW_ModelSim,
+    SW_OUT_RUN *OutRun,
+    TimeInt firstOutYr,
+    TimeInt firstOutDoy
+);
 
 // Functions that format the output in `sw_outstr` for printing
 /* --------------------------------------------------- */

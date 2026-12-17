@@ -35,7 +35,7 @@ TEST(GenericTest, GenericRunningMean) {
 
 TEST(GenericTest, GenericRunningSD) {
     unsigned int k;
-    double ss;
+    double ss = 0.;
     double sd_at_k;
 
     for (k = 0; k < N; k++) {

@@ -98,7 +98,7 @@ vegtype variable forb and forb.cov.fCover
 #include "include/SW_Defines.h" // for ForEachVegType, NVEGTYPES, SW_SHRUB
 #include "include/SW_Files.h"   // for eVegProd
 #include "include/SW_Weather.h" // for deallocateClimateStructs, alloca...
-#include "include/Times.h"      // for interpolate_monthlyValues, Jan, Dec
+#include "include/Times.h"      // for interpolate_monthlyValues, Time_init_m...
 #include <math.h>               // for log, pow
 #include <stdio.h>              // for sscanf, NULL, FILE
 #include <stdlib.h>             // for free
@@ -452,7 +452,10 @@ void calc_yearly_hist_vals(
         SW_VegProdSim->annWetDegDays[yearIndex] = 0.;
     }
 
-    for (doy = 0; doy < SW_ModelSim->lastdoy; doy++) {
+    // All days of the calendar year, also in a partial first or last
+    // simulation year (days outside the output period are filled from a
+    // complete year if missing, see fill_weather_blocks())
+    for (doy = 0; doy < nDaysYr; doy++) {
         // Check if this day is a new month
         if (doy == SW_ModelSim->cum_monthdays[mon]) {
             // Increment monthly index to move to the next month
@@ -1421,6 +1424,30 @@ void SW_VPD_read(
                     );
                 }
 
+#if defined(STEPWAT)
+                // STEPWAT2 sets vegetation cover every year
+                if (SW_VegProdIn->veg_method != VEG_METHOD_FILE) {
+                    LogError(
+                        LogInfo,
+                        LOGERROR,
+                        "'veg_method' must be 0 with STEPWAT2."
+                    );
+                }
+#elif defined(SWNETCDF)
+                // Weather is read one year at a time
+                if (SW_VegProdIn->veg_method == VEG_METHOD_LONG_EST) {
+                    LogError(
+                        LogInfo,
+                        LOGERROR,
+                        "'veg_method' 1 (vegetation estimated from climate) "
+                        "is not available with netCDF-based modes."
+                    );
+                }
+#endif
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
+
                 break;
 
             /* Number of years for long-term dynamic vegetation */
@@ -2026,6 +2053,25 @@ void SW_VPD_init_run_mem(
     }
 }
 
+/**
+@brief Initialize vegetation of a simulation run
+
+Called once per site, before the spin-up and the simulation, by
+SW_CTL_prepare_simulation() (after SW_CTL_init_run() and
+SW_VPD_init_run_mem()):
+  - `veg_method = 1` (\ref VEG_METHOD_LONG_EST): estimate vegetation from the
+    weather of all years (see estimateVegetationFromClimate()), which must be
+    finalized
+  - `veg_method = 2` (\ref VEG_METHOD_DYN_EST): calculate time-invariant
+    inputs of dynamic vegetation (see calc_const_dynamic_veg_info());
+    the weather-based parts are calculated every year by SW_VPD_new_year()
+  - otherwise: fix and check vegetation cover
+  - check vegetation inputs
+
+@param[in,out] sw Comprehensive struct of type SW_RUN containing all
+    information in the simulation
+@param[out] siteLog Holds information on warnings and errors
+*/
 void SW_VPD_init_run_calc(SW_RUN *sw, LOG_INFO *siteLog) {
     LyrIndex n_layers = sw->RunIn.SiteRunIn.n_layers;
     Bool inNorthHem = sw->RunIn.ModelRunIn.isnorth;
@@ -2037,7 +2083,6 @@ void SW_VPD_init_run_calc(SW_RUN *sw, LOG_INFO *siteLog) {
             &sw->RunIn.VegProdRunIn,
             sw->RunIn.weathRunAllHist,
             sw->ModelIn,
-            sw->ModelSim,
             inNorthHem,
             veg_method,
             siteLog
@@ -2363,27 +2408,10 @@ void SW_VPD_new_year(
     *
     */
 
-    TimeInt doy; /* base1 */
-    TimeInt yearIdx = SW_ModelSim->yearIdx;
     TimeInt yearIdxSpinSim = SW_ModelSim->yearIdxSpinSim;
-    int k;
-    int mon;
     Bool allocAnnTemp = (Bool) (methodMaxDepthSoilTemperature == 1);
     Bool annTempOnly =
         (Bool) (allocAnnTemp && veg_method != VEG_METHOD_DYN_EST);
-
-    VegTypeRunIn *vegRunIn = &SW_VegProdRunIn->veg; // array of NVEGTYPES
-
-    // Interpolation is to be in base1 in `interpolate_monthlyValues()`
-    Bool interpAsBase1 = swTRUE;
-
-    /* Monthly biomass after CO2 effects */
-    double biomass_after_CO2[MAX_MONTHS];
-
-    /* Monthly biomass at 100% cover */
-    double biomassAsIf100Cover[MAX_MONTHS];
-    double litterAsIf100Cover[MAX_MONTHS];
-
 
     /* Update dynamic vegetation or boundary conditions of soil temperature */
     if ((allocAnnTemp || veg_method == VEG_METHOD_DYN_EST)) {
@@ -2412,6 +2440,62 @@ void SW_VPD_new_year(
         }
     }
 
+    SW_VPD_calc_daily_veg(
+        SW_ModelSim, SW_VegProdRunIn, isBiomAsIf100Cover, vegSim, vegIn
+    );
+}
+
+/**
+@brief Calculate daily vegetation of the current year from monthly values
+
+Monthly biomass, litter, percent live biomass, and LAI conversion are
+adjusted for CO2 effects (`co2_multipliers` of the current year), scaled to
+100% cover (unless inputs are already as if 100% cover), and interpolated
+to daily values; additional daily variables (e.g., vegetation height,
+live and dead biomass, leaf area indices) are derived from these.
+
+Called by `SW_VPD_new_year()` and, after a restart within a year, by
+`begin_year_site()` because the daily arrays are not stored in the cache
+file.
+
+@param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
+    time information about the simulation run (days of the current year)
+@param[in] SW_VegProdRunIn Struct of type SW_VEGPROD_RUN_INPUTS that
+    holds run-specific input information about vegetation production
+    (monthly values and cover)
+@param[in] isBiomAsIf100Cover Spatial reference of biomass inputs
+    (are inputs as if 100% cover)
+        - false (0): values as is (at given cover)
+        - true (1), values as if cover was 100%
+@param[in,out] vegSim A struct of type VegTypeSim holding NVEGTYPES amount
+    of values describing all vegetation types purely during simulations;
+    `co2_multipliers` are used, daily arrays are calculated
+@param[in] vegIn A struct of type VegTypeIn holding arrays of size
+    NVEGTYPES to hold static simulation data for each simulation type
+*/
+void SW_VPD_calc_daily_veg(
+    SW_MODEL_SIM *SW_ModelSim,
+    SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
+    Bool isBiomAsIf100Cover,
+    VegTypeSim *vegSim,
+    VegTypeIn *vegIn
+) {
+    TimeInt doy; /* base1 */
+    TimeInt yearIdx = SW_ModelSim->yearIdx;
+    int k;
+    int mon;
+
+    VegTypeRunIn *vegRunIn = &SW_VegProdRunIn->veg; // array of NVEGTYPES
+
+    // Interpolation is to be in base1 in `interpolate_monthlyValues()`
+    Bool interpAsBase1 = swTRUE;
+
+    /* Monthly biomass after CO2 effects */
+    double biomass_after_CO2[MAX_MONTHS];
+
+    /* Monthly biomass at 100% cover */
+    double biomassAsIf100Cover[MAX_MONTHS];
+    double litterAsIf100Cover[MAX_MONTHS];
 
     /* Calculate daily vegetation from monthly & adjust for aCO2 */
     ForEachVegType(k) {
@@ -2747,8 +2831,6 @@ calculated and averaged, then values are estimated
 @param[in,out] Weather_hist Array containing all historical data of a site
 @param[in] SW_ModelIn Struct of type SW_MODEL_INPUTS holding basic input
     time information about the simulation
-@param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
-    time information about the simulation run
 @param[in] inNorthHem Bool value specifying if the current site is in the
     northern hemisphere
 @param[in] veg_method The requested method to estimate vegetation values,
@@ -2759,7 +2841,6 @@ void estimateVegetationFromClimate(
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
     SW_WEATHER_HIST *Weather_hist,
     SW_MODEL_INPUTS *SW_ModelIn,
-    SW_MODEL_SIM *SW_ModelSim,
     Bool inNorthHem,
     int veg_method,
     LOG_INFO *LogInfo
@@ -2774,6 +2855,14 @@ void estimateVegetationFromClimate(
         unsigned int numYears = SW_ModelIn->endyr - SW_ModelIn->startyr + 1;
         unsigned int k;
         unsigned int bareGroundIndex = 7;
+        unsigned int yearIdx;
+        TimeInt year;
+        TimeInt doy;
+        TimeInt lastDoy;
+        /* Calendar of each year is set by calcSiteClimate(); local arrays
+           leave the calendar of the simulation unchanged */
+        TimeInt days_in_month[MAX_MONTHS];
+        TimeInt cum_monthdays[MAX_MONTHS];
 
         SW_CLIMATE_YEARLY climateOutput;
         SW_CLIMATE_CLIM climateAverages;
@@ -2803,6 +2892,30 @@ void estimateVegetationFromClimate(
         Bool warnExtrapolation = swTRUE;
         Bool fixBareGround = swTRUE;
 
+        // Missing values would enter the climate normals
+        for (yearIdx = 0; yearIdx < numYears; yearIdx++) {
+            year = SW_ModelIn->startyr + yearIdx;
+            lastDoy = Time_get_lastdoy_y(year);
+
+            for (doy = 0; doy < lastDoy; doy++) {
+                if (missing(Weather_hist[yearIdx].temp_max[doy]) ||
+                    missing(Weather_hist[yearIdx].temp_min[doy]) ||
+                    missing(Weather_hist[yearIdx].ppt[doy])) {
+
+                    LogError(
+                        LogInfo,
+                        LOGERROR,
+                        "Vegetation cannot be estimated from climate "
+                        "('veg_method' 1): weather of day %u of year %u is "
+                        "missing (Tmax, Tmin, or precipitation).",
+                        doy + 1,
+                        year
+                    );
+                    return; // Exit function prematurely due to error
+                }
+            }
+        }
+
         // Allocate climate structs' memory
         allocateClimateStructs(
             numYears, &climateOutput, &climateAverages, LogInfo
@@ -2813,10 +2926,12 @@ void estimateVegetationFromClimate(
             return; // Exit function prematurely due to error
         }
 
+        Time_init_model(days_in_month);
+
         calcSiteClimate(
             Weather_hist,
-            SW_ModelSim->cum_monthdays,
-            SW_ModelSim->days_in_month,
+            cum_monthdays,
+            days_in_month,
             numYears,
             SW_ModelIn->startyr,
             inNorthHem,

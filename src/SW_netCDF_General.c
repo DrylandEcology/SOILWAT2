@@ -15,7 +15,7 @@
 #include "include/SW_VegProd.h"        // for VEG_METHOD_DYN_EST
 #include "include/SW_Weather.h"        // for wgMKV
 #include "include/Times.h"             // for isleapyear, timeStringISO8601
-#include <math.h>                      // for ceil
+#include <math.h>                      // for ceil, isnan, NAN
 #include <netcdf.h>                    // for NC_NOERR, nc_close, NC_DOUBLE
 #include <stdio.h>                     // for size_t, NULL, snprintf, sscanf
 #include <stdlib.h>                    // for free, strtod
@@ -42,11 +42,11 @@ of a rectangular form they form
 values from an index file
 @param[in] xsIndices A list of size <nSites> holding longitude or site index
 values from an index file (NULL if domain type is made of sites)
-@param[in] nSites Number of sites the subdomain of a process contains,
-active or not
 @param[in] nActiveSites Number of active sites the subdomain of the process
-@param[in] domIndices A list of size nSites to hold the indices of active sites
-in a process' subdomain
+(at least one); only active sites determine the rectangle (inactive, i.e.,
+masked, sites may hold the fill value `NC_FILL_UINT`)
+@param[in] domIndices A list of size nActiveSites holding the indices of the
+active sites in a process' subdomain
 @param[out] resIndices Resulting indices relative to the translated
 suid subdomain
 @param[out] keyStart Resulting start values for the current key
@@ -56,7 +56,6 @@ static void calc_rect_from_indices(
     Bool inDomDiscrete,
     const IntU *yIndices,
     const IntU *xsIndices,
-    size_t nSites,
     size_t nActiveSites,
     const size_t *domIndices,
     size_t *resIndices,
@@ -65,10 +64,10 @@ static void calc_rect_from_indices(
 ) {
     size_t site;
     size_t resIndex = 0;
-    size_t upLeftRow = inDomDiscrete ? 0 : yIndices[0];
-    size_t upLeftCol = xsIndices[0];
-    size_t botRightRow = inDomDiscrete ? 0 : yIndices[0];
-    size_t botRightCol = xsIndices[0];
+    size_t upLeftRow = inDomDiscrete ? 0 : yIndices[domIndices[0]];
+    size_t upLeftCol = xsIndices[domIndices[0]];
+    size_t botRightRow = upLeftRow;
+    size_t botRightCol = upLeftCol;
     size_t rowSize;
     size_t nCols;
     size_t siteIdx;
@@ -76,17 +75,20 @@ static void calc_rect_from_indices(
     size_t rowIndex;
     size_t colIndex;
 
-    for (site = 0; site < nSites; site++) {
-        upLeftRow = (!inDomDiscrete && yIndices[site] < upLeftRow) ?
-                        yIndices[site] :
-                        upLeftRow;
-        upLeftCol = (xsIndices[site] < upLeftCol) ? xsIndices[site] : upLeftCol;
+    for (site = 0; site < nActiveSites; site++) {
+        siteIdx = domIndices[site];
 
-        botRightRow = (!inDomDiscrete && yIndices[site] > botRightRow) ?
-                          yIndices[site] :
+        upLeftRow = (!inDomDiscrete && yIndices[siteIdx] < upLeftRow) ?
+                        yIndices[siteIdx] :
+                        upLeftRow;
+        upLeftCol =
+            (xsIndices[siteIdx] < upLeftCol) ? xsIndices[siteIdx] : upLeftCol;
+
+        botRightRow = (!inDomDiscrete && yIndices[siteIdx] > botRightRow) ?
+                          yIndices[siteIdx] :
                           botRightRow;
-        botRightCol =
-            (xsIndices[site] > botRightCol) ? xsIndices[site] : botRightCol;
+        botRightCol = (xsIndices[siteIdx] > botRightCol) ? xsIndices[siteIdx] :
+                                                           botRightCol;
     }
 
     nCols = botRightCol - upLeftCol + 1;
@@ -117,6 +119,79 @@ static void calc_rect_from_indices(
 }
 
 /**
+@brief Read index values (of any integer type) as unsigned int
+
+Values that unsigned int cannot represent, e.g., negative fill values of
+inactive (masked) sites or grid cells, are returned as `NC_FILL_UINT`.
+Values of active sites or grid cells must lie within the input:
+`check_index_values()` checks them (`NC_FILL_UINT` exceeds every valid
+index) before `SW_NCIN_create_indices()` reuses an index file, and
+`get_tsuid_bnds()` relies on that check (it runs later during setup and
+uses only values of active sites).
+
+@param[in] fileID Identifier of the open index file
+@param[in] varName Name of the index variable
+@param[in] start Start indices of the values to read
+@param[in] count Number of values to read along each dimension
+@param[in] nVals Number of values to read (product of `count`)
+@param[out] values Index values
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_NC_get_index_vals(
+    int fileID,
+    const char *varName,
+    const size_t start[],
+    const size_t count[],
+    size_t nVals,
+    unsigned int *values,
+    LOG_INFO *LogInfo
+) {
+    int varID = -1;
+    int res;
+    size_t val;
+    long long *tmpVals = NULL;
+    char filePath[MAX_FILENAMESIZE] = "\0";
+    char *fileName = (char *) "\0";
+
+    SW_NC_get_var_identifier(fileID, varName, &varID, LogInfo);
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    tmpVals = (long long *) Mem_Malloc(
+        sizeof(long long) * nVals, "SW_NC_get_index_vals", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    /* netCDF converts all values; values of NC_UINT64 that long long cannot
+       represent give NC_ERANGE and become negative */
+    res = nc_get_vara_longlong(fileID, varID, start, count, tmpVals);
+
+    if (res == NC_NOERR || res == NC_ERANGE) {
+        for (val = 0; val < nVals; val++) {
+            values[val] = (tmpVals[val] < 0 || tmpVals[val] >= NC_FILL_UINT) ?
+                              NC_FILL_UINT :
+                              (unsigned int) tmpVals[val];
+        }
+    } else {
+        SW_NC_get_nc_filename_for_msg(fileID, &fileName, filePath, LogInfo);
+        if (!LogInfo->stopRun) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Failed to read values of variable '%s' in %s.",
+                varName,
+                fileName
+            );
+        }
+    }
+
+    free(tmpVals);
+}
+
+/**
 @brief Get translated SUID bounds for the base program domain for
 every activated input key
 
@@ -139,7 +214,6 @@ static void get_tsuid_bnds(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     Bool *useIndexFile = SW_Domain->netCDFInput.useIndexFile;
     int inKey;
     int fileID = -1;
-    int varID;
     char *indexFileName;
 
     ForEachNCInKey(inKey) {
@@ -184,28 +258,24 @@ static void get_tsuid_bnds(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         );
         checkJumpToLabel(LogInfo->stopRun, freeMem);
 
-        varID = -1;
-        SW_NC_get_vals(
+        SW_NC_get_index_vals(
             fileID,
-            &varID,
             (inDomDiscrete) ? "site_index" : "x_index",
             SW_Domain->domStartIndex[eSW_InDomain],
             SW_Domain->domCounts[eSW_InDomain],
-            SW_NC_NO_CONV_TO_DOUBLE,
+            nSites,
             sxIndexVals,
             LogInfo
         );
         checkJumpToLabel(LogInfo->stopRun, freeMem);
 
         if (!inDomDiscrete) {
-            varID = -1;
-            SW_NC_get_vals(
+            SW_NC_get_index_vals(
                 fileID,
-                &varID,
                 "y_index",
                 SW_Domain->domStartIndex[eSW_InDomain],
                 SW_Domain->domCounts[eSW_InDomain],
-                SW_NC_NO_CONV_TO_DOUBLE,
+                nSites,
                 yIndexVals,
                 LogInfo
             );
@@ -217,7 +287,6 @@ static void get_tsuid_bnds(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                 inDomDiscrete,
                 yIndexVals,
                 sxIndexVals,
-                nSites,
                 nActiveSites,
                 SW_Domain->actSiteIdx[eSW_InDomain],
                 SW_Domain->actSiteIdx[inKey],
@@ -252,10 +321,6 @@ freeMem:
     if (!isnull(yIndexVals)) {
         free(yIndexVals);
     }
-
-    if (fileID > -1) {
-        nc_close(fileID);
-    }
 }
 
 /**
@@ -287,7 +352,7 @@ static void find_active_sites(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     Bool resetProgVals = swFALSE;
     Bool contSimFromPrev =
         (Bool) (SW_Domain->endSimDay >= SW_Domain->startSimDay &&
-                SW_Domain->startSimDay > SW_Domain->startstart);
+                SW_Domain->startSimDay > 1);
     signed char **progVals = &SW_Domain->netCDFInput.progVals;
 
     *progVals = (signed char *) Mem_Malloc(
@@ -427,10 +492,19 @@ static void find_active_sites(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         }
     }
 
+    // Product first (exact for integer percentages); the factor (1 - 1e-12)
+    // absorbs rounding error that could cause ceil() to produce a value that
+    // is one too high, e.g., 100 sites at 7% allowed previously 8 failures
     SW_Domain->nErrBeforeFail = (size_t) ceil(
-        (double) SW_Domain->nActiveSuidsTot *
-        (SW_Domain->maxPercSimErrors / 100.)
+        (double) SW_Domain->nActiveSuidsTot * SW_Domain->maxPercSimErrors /
+        100. * (1. - 1e-12)
     );
+
+    // At least one site has to fail before the program stops
+    // (even if no site is allowed to fail, i.e., `maxPercSimErrors` is 0%)
+    if (SW_Domain->nErrBeforeFail == 0) {
+        SW_Domain->nErrBeforeFail = 1;
+    }
 }
 
 /* =================================================== */
@@ -925,10 +999,8 @@ chunking for outputs. The main steps of this function are as follows:
 
     2) Make sure all processes are in agreement on the temporal size (MPI only)
 
-Future development idea(s):
-    1) Use a dynamic "nrow_OUT" such that after each write, it updates
-       to write a full chunk every time rather than possibly having
-       chunk overlap when writing values
+Blocks of time steps that are written at once end at the boundaries of these
+chunks (or those of already existing files), see SW_NCOUT_set_block_size().
 
 @param[in] worldSize Total number of processes that the MPI run has created
 (only relevant with SWMPI enabled)
@@ -1363,7 +1435,10 @@ void SW_NC_check(
     const int numNormAtts = 3;
     const int numProjStrAtts = 2;
     const int numProjDoubleAtts = 4;
-    double projStdParallel[2]; // Compare to standard_parallel is projected CRS
+    // Compare to standard_parallel if projected CRS; values that are not
+    // present in the file remain NAN
+    double projStdParallel[2] = {NAN, NAN};
+    int projVarID = -1;
     int attNum;
 
     const char *attFailMsg =
@@ -1599,20 +1674,39 @@ void SW_NC_check(
             }
         }
 
-        // Test for standard_parallel
-        get_double_att_val(
-            *ncFileID, projCRS, stdParallel, projStdParallel, LogInfo
-        );
+        // Test for standard_parallel (not every projection has one)
+        SW_NC_get_var_identifier(*ncFileID, projCRS, &projVarID, LogInfo);
         if (LogInfo->stopRun) {
             goto wrapUp; // Exit function prematurely due to error
         }
 
-        if (projStdParallel[0] != stdParVals[0] ||
-            projStdParallel[1] != stdParVals[1]) {
+        if (nc_inq_att(*ncFileID, projVarID, stdParallel, NULL, NULL) !=
+            NC_ENOTATT) {
 
-            LogError(
-                LogInfo, LOGERROR, attFailMsg, stdParallel, projCRS, fileName
+            get_double_att_val(
+                *ncFileID, projCRS, stdParallel, projStdParallel, LogInfo
             );
+            if (LogInfo->stopRun) {
+                goto wrapUp; // Exit function prematurely due to error
+            }
+        }
+
+        for (attNum = 0; attNum < 2; attNum++) {
+            // Values match if both are missing (NAN) or both are equal
+            if (!(isnan(projStdParallel[attNum]) && isnan(stdParVals[attNum])
+                ) &&
+                projStdParallel[attNum] != stdParVals[attNum]) {
+
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    attFailMsg,
+                    stdParallel,
+                    projCRS,
+                    fileName
+                );
+                goto wrapUp; // Exit function prematurely due to error
+            }
         }
     }
 
@@ -2014,10 +2108,15 @@ void SW_NC_get_str_att_val(
             sizeof(char) * (attLen + 1), "SW_NC_get_str_att_val", LogInfo
         );
     } else if (attType == NC_STRING) {
-        strAtts = (char **) Mem_Malloc(
-            sizeof(char *) * attLen, "SW_NC_get_str_att_val", LogInfo
+        // Zero-initialized (and at least one element), so that
+        // nc_free_string() is safe even if nc_get_att_string() fails
+        strAtts = (char **) Mem_Calloc(
+            (attLen > 0) ? attLen : 1,
+            sizeof(char *),
+            "SW_NC_get_str_att_val",
+            LogInfo
         );
-    } else if (attType != NC_CHAR) {
+    } else {
         LogError(
             LogInfo,
             LOGERROR,
@@ -2045,8 +2144,7 @@ void SW_NC_get_str_att_val(
             varName,
             fileName
         );
-
-        return;
+        goto freeMem;
     }
 
     if (!isnull(strAtts)) {
@@ -2055,6 +2153,9 @@ void SW_NC_get_str_att_val(
         *strVal = (char *) Mem_Malloc(
             sizeof(char) * strLen, "SW_NC_get_str_att_val", LogInfo
         );
+        if (LogInfo->stopRun) {
+            goto freeMem; // Exit function prematurely due to error
+        }
 
         if (strLen == 1) {
             (*strVal)[0] = '\0';
@@ -2065,6 +2166,7 @@ void SW_NC_get_str_att_val(
         }
     }
 
+freeMem:
     if (!isnull(strAtts)) {
         nc_free_string(attLen, strAtts);
         free((void *) strAtts);
@@ -2523,6 +2625,99 @@ void SW_NC_create_template(
 }
 
 /**
+@brief Name of the temporary file that holds a netCDF file while it is
+created or rewritten
+
+A file is created (or rewritten) under the temporary name and receives its
+final name only when it is complete (see `SW_NC_commit_tmp()`): a kill
+(e.g., SIGKILL), a crash, or a full disk while the file is written leaves at
+most the temporary file, which the next attempt overwrites, but never an
+incomplete file under the final name.
+
+@param[in] fileName Final name of the netCDF file
+@param[out] LogInfo Holds information on warnings and errors
+
+@return Newly allocated "<fileName>.tmp" (see `SW_NC_TMP_SUFFIX`), which the
+caller frees; NULL after an error.
+*/
+char *SW_NC_tmp_name(const char *fileName, LOG_INFO *LogInfo) {
+    size_t tmpNameSize = strlen(fileName) + strlen(SW_NC_TMP_SUFFIX) + 1;
+
+    char *tmpName = (char *) Mem_Malloc(tmpNameSize, "SW_NC_tmp_name", LogInfo);
+    if (LogInfo->stopRun) {
+        return NULL; // Exit function prematurely due to error
+    }
+
+    (void) snprintf(tmpName, tmpNameSize, "%s%s", fileName, SW_NC_TMP_SUFFIX);
+
+    return tmpName;
+}
+
+/**
+@brief Close a netCDF file that was created or written and report a failure
+
+Closing writes the remaining buffered data; a failure (e.g., a full disk)
+means that the file is incomplete and must not be used.
+
+@param[in,out] fileID Identifier of the open netCDF file; nothing is done if
+    it is negative; returned as -1
+@param[in] fileName Name of the netCDF file (for the error message)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_NC_close_new_file(
+    int *fileID, const char *fileName, LOG_INFO *LogInfo
+) {
+    if (*fileID < 0) {
+        return;
+    }
+
+    if (nc_close(*fileID) != NC_NOERR && !LogInfo->stopRun) {
+        LogError(
+            LogInfo, LOGERROR, "Could not complete writing '%s'.", fileName
+        );
+    }
+
+    *fileID = -1;
+}
+
+/**
+@brief Give a completed temporary file its final name, or remove it after
+an error
+
+Without an error, `rename()` replaces `fileName` by `tmpName` (atomic on
+POSIX file systems if both are on the same file system, which they are
+because they share the directory). After an error (`LogInfo->stopRun`), the
+temporary file is removed and `fileName` is left unchanged (or missing).
+
+The temporary file must be closed by all processes.
+
+@param[in] tmpName Name of the temporary file (see `SW_NC_tmp_name()`);
+    nothing is done if NULL
+@param[in] fileName Final name of the file
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_NC_commit_tmp(
+    const char *tmpName, const char *fileName, LOG_INFO *LogInfo
+) {
+    if (isnull(tmpName)) {
+        return;
+    }
+
+    if (!LogInfo->stopRun && rename(tmpName, fileName) != 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not rename the completed file '%s' to '%s'.",
+            tmpName,
+            fileName
+        );
+    }
+
+    // Fails (ignored) after a successful rename: nothing to remove
+    (void) remove(tmpName);
+}
+
+/**
 @brief Create a variable within a netCDF file
 
 @param[out] varID Variable ID within the netCDF
@@ -2596,7 +2791,11 @@ void SW_NC_deconstruct(SW_NETCDF_OUT *SW_netCDFOut) {
 }
 
 /**
-@brief Deep copy a source of input/output netCDF information
+@brief Copy a source of input/output netCDF information
+
+The input information is deep copied (see `SW_NCIN_deepCopy()`);
+the per-key information of output variables is not copied
+(see `SW_NCOUT_deepCopy()`).
 
 @param[in] nSites Number of sites to allocate/deep copy
 @param[in] source_output Source output netCDF information to copy
@@ -2615,9 +2814,6 @@ void SW_NC_deepCopy(
     SW_NETCDF_IN *dest_input,
     LOG_INFO *LogInfo
 ) {
-
-    memcpy(dest_output, source_output, sizeof(*dest_output));
-    memcpy(dest_input, source_input, sizeof(*dest_input));
 
     SW_NCOUT_deepCopy(source_output, dest_output, LogInfo);
     if (LogInfo->stopRun) {
@@ -2642,6 +2838,18 @@ void SW_NC_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         &SW_Domain->SW_PathInputs,
         LogInfo
     );
+    checkReturn(LogInfo->stopRun);
+
+    if (SW_Domain->isSimDomDiscrete &&
+        isnull(SW_Domain->OutDom.netCDFOutput.siteName)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Required input key 'siteName' not found in %s "
+            "(simulation domain is of type 's').",
+            SW_Domain->SW_PathInputs.txtInFiles[eNCInAtt]
+        );
+    }
     checkReturn(LogInfo->stopRun);
 
     SW_NCIN_read_input_vars(
@@ -3043,6 +3251,13 @@ void SW_NC_calc_read_write_sizes(
     totDomSiteSizes = perSiteSize;
 #endif
 
+    // Multiply "outputMem" by set fraction to estimate the rest of memory
+    // used
+    // NOTE: This constant may be modified given an insufficient amount
+    // or surplus of memory; making it dynamic could be a useful update in
+    // the future
+    availMem -= (size_t) ((double) availMem / OUT_MEM_DIV);
+
     if (totalDomSize + totDomSiteSizes > availMem) {
         LogError(
             LogInfo,
@@ -3055,15 +3270,10 @@ void SW_NC_calc_read_write_sizes(
         return;
     }
 
-    // Multiply "outputMem" by set fraction to estimate the rest of memory
-    // used
-    // NOTE: This constant may be modified given an insufficient amount
-    // or surplus of memory; making it dynamic could be a useful update in
-    // the future
-    availMem -= (size_t) ((double) availMem / OUT_MEM_DIV);
-
 #if defined(SWMPI)
     availMem /= worldSize;
+    totalDomSize /= worldSize;
+    totDomSiteSizes /= worldSize;
 #endif
 
     // Allocate half of the remaining memory to outputs

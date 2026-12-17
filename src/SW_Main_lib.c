@@ -278,18 +278,18 @@ void sw_init_args(
         case 4: /* -v */
             if (rank == ROOT_PROC) {
                 sw_print_version();
-                *endQuietly = swTRUE;
-                return;
             }
-            break;
+            // All processes end quietly (not only the root process)
+            *endQuietly = swTRUE;
+            return;
 
         case 5: /* -h */
             if (rank == ROOT_PROC) {
                 sw_print_usage();
-                *endQuietly = swTRUE;
-                return;
             }
-            break;
+            // All processes end quietly (not only the root process)
+            *endQuietly = swTRUE;
+            return;
 
         case 6: /* -t */
             *wallTimeLimit = sw_strtod(str, errMsg, LogInfo);
@@ -304,6 +304,11 @@ void sw_init_args(
             *prepareFiles = swTRUE;
 #else
             *prepareFiles = swFALSE;
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Option -p is ignored in txt mode; simulations will run."
+            );
 #endif
             break;
 
@@ -331,7 +336,8 @@ void sw_init_args(
 @brief Deal with error that occurred during runtime
 
 On error, for SOILWAT2, then print the error message to `stderr`
-(unless `QuietMode` is TRUE) and exit with `EXIT_FAILURE`;
+(unless `QuietMode` is TRUE or SWMPI is enabled, see sw_finalize_program())
+and exit with `EXIT_FAILURE`;
 for rSOILWAT2, then issue an error with the error message.
 
 @param[in] rank Process number known to MPI for the current process (aka rank);
@@ -486,13 +492,17 @@ void sw_write_warnings(const char *header, LOG_INFO *LogInfo) {
 @brief Close logfile and notify user
 
 Close logfile and notify user that logfile has content (unless QuietMode);
-print number of simulation units with warnings and errors (if any).
+print number of simulation units with warnings and errors (if any) and
+number of program-level (fatal) errors or, if SWMPI is enabled, number of
+processes that stopped due to such an error.
 
 @param[in] rank Process number known to MPI for the current process (aka rank);
     can only be different when SWMPI is enabled
+@param[in] worldSize Total number of processes created by the MPI run (SWMPI
+    only)
 @param[in] LogInfo Holds information on warnings and errors
 */
-void sw_wrapup_logs(int rank, LOG_INFO *LogInfo) {
+void sw_wrapup_logs(int rank, int worldSize, LOG_INFO *LogInfo) {
     Bool QuietMode = (Bool) (LogInfo->QuietMode || isnull(LogInfo->logfp));
     FILE *logfp = LogInfo->logfp;
 
@@ -532,18 +542,37 @@ void sw_wrapup_logs(int rank, LOG_INFO *LogInfo) {
                 LogInfo->numDomainErrors
             );
 
+#if defined(SWMPI)
+            (void) fprintf(
+                stderr,
+                "    * Processes stopped by a program-level (fatal) error: "
+                "n = %zu of %d\n",
+                LogInfo->numProgLevelErrors,
+                worldSize
+            );
+#else
             (void) fprintf(
                 stderr,
                 "    * Total program-level (fatal) errors: n = %zu\n",
                 LogInfo->numProgLevelErrors
             );
+#endif
         }
     }
+
+#if !defined(SWMPI)
+    (void) worldSize;
+#endif
 }
 
 /**
 @brief Wrapper function to finalize the program depending on if SWMPI
 is enabled
+
+If SWMPI is enabled and at least one process stopped due to a program-level
+(fatal) error, then the root process prints the error message of the lowest
+rank with such an error to `stderr` (unless `QuietMode` is TRUE) and all
+processes exit with `EXIT_FAILURE`.
 
 @param[in] rank Process number known to MPI for the current process (aka rank)
 @param[in] worldSize Total number of processes created by the MPI run (SWMPI
@@ -554,7 +583,7 @@ only)
     information for the program run
 @param[in] endQuietly A flag specifying if no messages should be produced,
     e.g., if SOILWAT2 was called to print help or version only.
-@param[in] LogInfo Holds information on warnings and errors
+@param[in,out] LogInfo Holds information on warnings and errors
 */
 void sw_finalize_program(
     int rank,
@@ -565,12 +594,22 @@ void sw_finalize_program(
     Bool endQuietly,
     LOG_INFO *LogInfo
 ) {
+#if defined(SWMPI)
+    int errorRank = worldSize;
+#endif
+
     if (!endQuietly) {
         sw_write_warnings("", LogInfo);
 
 #if defined(SWMPI)
         SW_MPI_get_end_info(
-            rank, worldSize, nActiveSites, nActiveSitesTot, SW_WallTime, LogInfo
+            rank,
+            worldSize,
+            nActiveSites,
+            nActiveSitesTot,
+            SW_WallTime,
+            &errorRank,
+            LogInfo
         );
 #else
         LogInfo->numProgLevelErrors = LogInfo->stopRun ? 1 : 0;
@@ -584,7 +623,17 @@ void sw_finalize_program(
             SW_WT_ReportTime(*SW_WallTime, LogInfo);
         }
 
-        sw_wrapup_logs(rank, LogInfo);
+        sw_wrapup_logs(rank, worldSize, LogInfo);
+
+#if defined(SWMPI)
+        // Print error message before any process exits because exiting with
+        // `EXIT_FAILURE` can cause the termination of the root process
+        if (rank == ROOT_PROC && errorRank < worldSize && !LogInfo->QuietMode) {
+            (void) fprintf(
+                stderr, "Process (rank %d): %s", errorRank, LogInfo->errorMsg
+            );
+        }
+#endif
     }
 
 

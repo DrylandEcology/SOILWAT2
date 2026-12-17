@@ -1,23 +1,17 @@
 #include "include/generic.h"             // for Bool, swFALSE
-#include "include/SW_datastructs.h"      // for LOG_INFO
+#include "include/SW_datastructs.h"      // for LOG_INFO, SW_RUN
 #include "include/SW_Defines.h"          // for SWRC_PARAM_NMAX, SW_MISSING
 #include "include/SW_Main_lib.h"         // for sw_fail_on_error, sw_init_logs
 #include "include/SW_Site.h"             // for SWRC_check_parameters, chec...
 #include "tests/gtests/sw_testhelpers.h" // for SiteFixtureTest, length
 #include "gmock/gmock.h"                 // for HasSubstr, MakePredicateFor...
 #include "gtest/gtest.h"                 // for Test, EXPECT_FALSE, TestInf...
-#include <math.h>                        // for NAN, fmax, fmin, isfinite
+#include <math.h>                        // for NAN, INFINITY, fmax, fmin
 #include <stdio.h>                       // for NULL
 #include <string.h>                      // for memset
 
 using ::testing::HasSubstr;
 using ::testing::Not;
-
-// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-extern double (*test_soilLayerWeightRange)(double, double, double, double);
-
-// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
-
 
 namespace {
 // List SWRC Campbell1974: all PTFs
@@ -57,9 +51,7 @@ TEST(SiteTest, SitePTFs) {
     // (k starts at 1 because 0 holds the SWRC)
 
     swrc_type = encode_str2swrc((char *) ns_ptfca2C1974[0], &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (k = 1; k < sw_length(ns_ptfca2C1974); k++) {
         SWRC_PTF_estimate_parameters(
@@ -71,20 +63,14 @@ TEST(SiteTest, SitePTFs) {
             bdensity,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_TRUE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
     swrc_type = encode_str2swrc((char *) ns_ptfc2vG1980[0], &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (k = 1; k < sw_length(ns_ptfc2vG1980); k++) {
         SWRC_PTF_estimate_parameters(
@@ -96,20 +82,14 @@ TEST(SiteTest, SitePTFs) {
             bdensity,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_TRUE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 
     swrc_type = encode_str2swrc((char *) ns_ptfc2FXW[0], &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (k = 1; k < sw_length(ns_ptfc2FXW); k++) {
         SWRC_PTF_estimate_parameters(
@@ -121,14 +101,10 @@ TEST(SiteTest, SitePTFs) {
             bdensity,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         EXPECT_TRUE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
     }
 }
 
@@ -254,62 +230,46 @@ TEST(SiteTest, SiteSWRCpChecks) {
 
     //--- SWRC: Campbell1974
     swrc_type = encode_str2swrc((char *) "Campbell1974", &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memset(swrcp, 0, SWRC_PARAM_NMAX * sizeof(swrcp[0]));
     swrcp[0] = 24.2159;
     swrcp[1] = 0.4436;
     swrcp[2] = 10.3860;
     swrcp[3] = 14.14351;
     EXPECT_TRUE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     // Param1 = psi_sat (> 0)
     tmp = swrcp[0];
     swrcp[0] = NAN;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[0] = -1.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[0] = tmp;
 
     // Param2 = theta_sat (0-1)
     tmp = swrcp[1];
     swrcp[1] = -1.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[1] = 1.5;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[1] = tmp;
 
     // Param3 = beta (!= 0)
     tmp = swrcp[2];
     swrcp[2] = 0.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[2] = tmp;
 
 
     //--- Fail SWRC: vanGenuchten1980
     swrc_type = encode_str2swrc((char *) "vanGenuchten1980", &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memset(swrcp, 0, SWRC_PARAM_NMAX * sizeof(swrcp[0]));
     swrcp[0] = 0.1246;
     swrcp[1] = 0.4445;
@@ -317,73 +277,53 @@ TEST(SiteTest, SiteSWRCpChecks) {
     swrcp[3] = 1.2673;
     swrcp[4] = 7.7851;
     EXPECT_TRUE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Param1 = theta_res (0-1)
     tmp = swrcp[0];
     swrcp[0] = NAN;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[0] = -1.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[0] = 1.5;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[0] = tmp;
 
     // Param2 = theta_sat (0-1 & > theta_res)
     tmp = swrcp[1];
     swrcp[1] = -1.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[1] = 1.5;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[1] = 0.5 * swrcp[0];
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[1] = tmp;
 
     // Param3 = alpha (> 0)
     tmp = swrcp[2];
     swrcp[2] = 0.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[2] = tmp;
 
     // Param4 = n (> 1)
     tmp = swrcp[3];
     swrcp[3] = 1.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[3] = tmp;
 
 
     //--- Fail SWRC: FXW
     swrc_type = encode_str2swrc((char *) "FXW", &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     memset(swrcp, 0, SWRC_PARAM_NMAX * sizeof(swrcp[0]));
     swrcp[0] = 0.437461;
     swrcp[1] = 0.050757;
@@ -392,73 +332,55 @@ TEST(SiteTest, SiteSWRCpChecks) {
     swrcp[4] = 22.985379;
     swrcp[5] = 2.697338;
     EXPECT_TRUE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Param1 = theta_sat (0-1)
     tmp = swrcp[0];
     swrcp[0] = NAN;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[0] = -1.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[0] = 1.5;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[0] = tmp;
 
     // Param2 = alpha (> 0)
     tmp = swrcp[1];
     swrcp[1] = 0.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[1] = tmp;
 
     // Param3 = n (> 1)
     tmp = swrcp[2];
     swrcp[2] = 1.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[2] = tmp;
 
     // Param4 = m (> 0)
     tmp = swrcp[3];
     swrcp[3] = 0.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[3] = tmp;
 
     // Param5 = Ksat (> 0)
     tmp = swrcp[4];
     swrcp[4] = 0.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[4] = tmp;
 
     // Param6 = L (> 0)
     tmp = swrcp[5];
     swrcp[5] = 0.;
     EXPECT_FALSE((bool) SWRC_check_parameters(swrc_type, swrcp, &LogInfo));
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     swrcp[5] = tmp;
 }
 
@@ -562,39 +484,27 @@ TEST(SiteTest, SitePTFRawlsBrakensiek1985) {
     //--- EXPECT SW_MISSING if soil texture is out of range
     // within range: sand [0.05, 0.7], clay [0.05, 0.6], porosity [0.1, 1[
     PTF_RawlsBrakensiek1985(&theta_min, 0., clay, fom, porosity, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_DOUBLE_EQ(theta_min, SW_MISSING);
 
     PTF_RawlsBrakensiek1985(&theta_min, 0.75, clay, fom, porosity, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_DOUBLE_EQ(theta_min, SW_MISSING);
 
     PTF_RawlsBrakensiek1985(&theta_min, sand, 0., fom, porosity, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_DOUBLE_EQ(theta_min, SW_MISSING);
 
     PTF_RawlsBrakensiek1985(&theta_min, sand, 0.65, fom, porosity, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_DOUBLE_EQ(theta_min, SW_MISSING);
 
     PTF_RawlsBrakensiek1985(&theta_min, sand, clay, fom, 0., &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_DOUBLE_EQ(theta_min, SW_MISSING);
 
     PTF_RawlsBrakensiek1985(&theta_min, sand, clay, fom, 1., &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_DOUBLE_EQ(theta_min, SW_MISSING);
 
     //--- EXPECT SW_MISSING and a warning (not an error) if organic matter > 0
@@ -633,9 +543,7 @@ TEST(SiteTest, SitePTFRawlsBrakensiek1985) {
 
     // Expect theta_min = 0 if sand = 0.4, clay = 0.5, fom = 0., porosity = 0.1
     PTF_RawlsBrakensiek1985(&theta_min, 0.4, 0.5, 0.0, 0.1, &LogInfo);
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
     EXPECT_DOUBLE_EQ(theta_min, 0);
 }
 
@@ -1056,9 +964,7 @@ TEST_F(SiteFixtureTest, SiteSoilTranspirationRegions) {
         SW_Run.RunIn.SoilRunIn.width,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < SW_Run.SiteIn->n_transp_rgn; ++i) {
         EXPECT_EQ(expectedTranspRgnBounds[i], SW_Run.SiteSim.TranspRgnBounds[i])
@@ -1085,9 +991,7 @@ TEST_F(SiteFixtureTest, SiteSoilTranspirationRegions) {
         SW_Run.RunIn.SoilRunIn.width,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < SW_Run.SiteIn->n_transp_rgn; ++i) {
         EXPECT_EQ(
@@ -1113,9 +1017,7 @@ TEST_F(SiteFixtureTest, SiteSoilTranspirationRegions) {
         SW_Run.RunIn.SoilRunIn.width,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < SW_Run.SiteIn->n_transp_rgn; ++i) {
         EXPECT_EQ(
@@ -1146,9 +1048,7 @@ TEST_F(SiteFixtureTest, SiteSoilTranspirationRegions) {
         SW_Run.RunIn.SoilRunIn.width,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < SW_Run.SiteIn->n_transp_rgn; ++i) {
         EXPECT_EQ(i + 1, SW_Run.SiteSim.TranspRgnBounds[i])
@@ -1173,9 +1073,7 @@ TEST_F(SiteFixtureTest, SiteSoilTranspirationRegions) {
         SW_Run.RunIn.SoilRunIn.width,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     for (i = 0; i < SW_Run.SiteIn->n_transp_rgn; ++i) {
         EXPECT_EQ(
@@ -1204,9 +1102,7 @@ TEST(SiteTest, SiteSoilDensity) {
     EXPECT_DOUBLE_EQ(
         calculate_soilMatricDensity(soildensity, 1., &LogInfo), 0.
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that bulk and matric soil density are equal if no coarse fragments
@@ -1214,9 +1110,7 @@ TEST(SiteTest, SiteSoilDensity) {
         calculate_soilBulkDensity(soildensity, 0.),
         calculate_soilMatricDensity(soildensity, 0., &LogInfo)
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that bulk and matric density calculations are inverse to each other
@@ -1226,9 +1120,7 @@ TEST(SiteTest, SiteSoilDensity) {
         ),
         soildensity
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_DOUBLE_EQ(
         calculate_soilMatricDensity(
@@ -1236,9 +1128,7 @@ TEST(SiteTest, SiteSoilDensity) {
         ),
         soildensity
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
 
     // Check that bulk density is larger than matric density if coarse fragments
@@ -1261,9 +1151,7 @@ TEST_F(SiteFixtureTest, SiteSoilDensityTypes) {
         SW_Run.RunIn.SiteRunIn.n_layers,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_GT(
         SW_Run.SiteSim.soilBulk_density[0], SW_Run.SiteSim.soilMatric_density[0]
@@ -1283,9 +1171,7 @@ TEST_F(SiteFixtureTest, SiteSoilDensityTypes) {
         SW_Run.RunIn.SiteRunIn.n_layers,
         &LogInfo
     );
-    sw_fail_on_error(
-        ROOT_PROC, &LogInfo
-    ); // exit test program if unexpected error
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
 
     EXPECT_GT(
         SW_Run.SiteSim.soilBulk_density[0], SW_Run.SiteSim.soilMatric_density[0]
@@ -1327,6 +1213,336 @@ TEST_F(SiteFixtureTest, SiteSoilDensityMissingDeathTest) {
     EXPECT_THAT(
         LogInfo.errorMsg, HasSubstr("Soil density type not recognized")
     );
+}
+
+namespace {
+// Create three soil layers with set_soillayers() and a given soil density type
+// (and two transpiration regions if `regionLowerBounds` is NULL)
+void setThreeSoilLayers(
+    SW_RUN *sw,
+    unsigned int type_soilDensityInput,
+    LOG_INFO *LogInfo,
+    LyrIndex nRegions = 2,
+    const double *regionLowerBounds = nullptr
+) {
+    const double dmax[] = {10., 20., 50.};
+    const double soilDensity[] = {1.4, 1.4, 1.4};
+    const double f_gravel[] = {0.2, 0.2, 0.2};
+    const double evco[] = {0.6, 0.3, 0.1};
+    const double trco[] = {0.3, 0.3, 0.4};
+    const double psand[] = {0.5, 0.5, 0.5};
+    const double pclay[] = {0.2, 0.2, 0.2};
+    const double zeros[] = {0., 0., 0.};
+    const double defaultRegionLowerBounds[] = {20., 50.};
+
+    if (regionLowerBounds == nullptr) {
+        regionLowerBounds = defaultRegionLowerBounds;
+    }
+
+    set_soillayers(
+        sw->VegProdIn,
+        &sw->VegProdSim,
+        sw->SiteIn,
+        &sw->RunIn.SiteRunIn,
+        &sw->SiteSim,
+        &sw->RunIn.SoilRunIn,
+        3,
+        dmax,
+        soilDensity,
+        type_soilDensityInput,
+        f_gravel,
+        evco,
+        trco,
+        trco,
+        trco,
+        trco,
+        trco,
+        trco,
+        psand,
+        pclay,
+        zeros,
+        zeros,
+        zeros,
+        nRegions,
+        regionLowerBounds,
+        &sw->RunIn.SiteRunIn.n_layers,
+        LogInfo
+    );
+}
+} // namespace
+
+// Test that set_soillayers() uses the soil density type it is given
+TEST_F(SiteFixtureTest, SiteSetSoilLayersDensityType) {
+    // Inputs represent matric density
+    setThreeSoilLayers(&SW_Run, SW_MATRIC, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    EXPECT_EQ(SW_Run.SiteIn->type_soilDensityInput, SW_MATRIC);
+    EXPECT_DOUBLE_EQ(SW_Run.SiteSim.soilMatric_density[0], 1.4);
+    EXPECT_GT(
+        SW_Run.SiteSim.soilBulk_density[0], SW_Run.SiteSim.soilMatric_density[0]
+    );
+
+
+    // Inputs represent bulk density
+    setThreeSoilLayers(&SW_Run, SW_BULK, &LogInfo);
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    EXPECT_EQ(SW_Run.SiteIn->type_soilDensityInput, SW_BULK);
+    EXPECT_DOUBLE_EQ(SW_Run.SiteSim.soilBulk_density[0], 1.4);
+    EXPECT_GT(
+        SW_Run.SiteSim.soilBulk_density[0], SW_Run.SiteSim.soilMatric_density[0]
+    );
+}
+
+// Test that set_soillayers() rejects an unknown soil density type
+TEST_F(SiteFixtureTest, SiteSetSoilLayersDensityTypeDeathTest) {
+    SW_Run.SiteIn->type_soilDensityInput = SW_MATRIC;
+
+    setThreeSoilLayers(
+        &SW_Run, static_cast<unsigned int>(SW_MISSING), &LogInfo
+    );
+
+    // Detect failure by error message
+    EXPECT_THAT(
+        LogInfo.errorMsg,
+        HasSubstr("Soil density type in `set_soillayers()` not recognized")
+    );
+
+    // Shared input is not modified
+    EXPECT_EQ(SW_Run.SiteIn->type_soilDensityInput, SW_MATRIC);
+}
+
+// Test that set_soillayers() rejects too many transpiration regions
+TEST_F(SiteFixtureTest, SiteSetSoilLayersTranspRegionsDeathTest) {
+    const double regionLowerBounds[MAX_TRANSP_REGIONS + 1] = {0.};
+    const LyrIndex n_transp_rgn = SW_Run.SiteIn->n_transp_rgn;
+
+    setThreeSoilLayers(
+        &SW_Run, SW_MATRIC, &LogInfo, MAX_TRANSP_REGIONS + 1, regionLowerBounds
+    );
+
+    // Detect failure by error message
+    EXPECT_THAT(
+        LogInfo.errorMsg,
+        HasSubstr("Number of transpiration regions in `set_soillayers()`")
+    );
+
+    // Shared input is not modified
+    EXPECT_EQ(SW_Run.SiteIn->n_transp_rgn, n_transp_rgn);
+}
+
+// Test that invalid soil temperature profiles are rejected
+TEST_F(SiteFixtureTest, SiteSoilTemperatureProfileDeathTest) {
+    // {stMaxDepth, stDeltaX}
+    const double values[][2] = {
+        {0., 0.},
+        {0., 15.},
+        {0., 1e-15},
+        {990., 0.},
+        {-990., 15.},
+        {990., -15.},
+        {10., 15.},
+        {NAN, 15.},
+        {990., NAN},
+        {INFINITY, 15.},
+        {990., INFINITY}
+    };
+
+    for (const auto &v : values) {
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+
+        SW_Run.SiteIn->stMaxDepth = v[0];
+        SW_Run.SiteIn->stDeltaX = v[1];
+
+        checkSiteParameters(SW_Run.SiteIn, &local_LogInfo);
+
+        EXPECT_TRUE(local_LogInfo.stopRun)
+            << "stMaxDepth = " << v[0] << "; stDeltaX = " << v[1];
+        EXPECT_THAT(
+            local_LogInfo.errorMsg,
+            HasSubstr("Invalid soil temperature parameters")
+        );
+    }
+}
+
+// Test that checkSiteParameters() resets soil temperature profiles with
+// too many layers or partial layers to default values (with a warning)
+TEST_F(SiteFixtureTest, SiteSoilTemperatureProfileReset) {
+    struct StProfile {
+        double stMaxDepth;
+        double stDeltaX;
+        double stMaxDepthUsed; // expected depth, e.g., reset to default
+        double stDeltaXUsed;   // expected width, e.g., reset to default
+        Bool expectWarning;
+    };
+
+    const StProfile cases[] = {
+        // valid profiles
+        {990., 15., 990., 15., swFALSE},
+        {1485., 15., 1485., 15., swFALSE}, // largest accepted number of layers
+        {15., 15., 15., 15., swFALSE},
+        // reset to default values: too many layers
+        {1500., 15., 990., 15., swTRUE},
+        {990., 1., 990., 15., swTRUE},
+        // reset to default values: not divisible
+        {1000., 15., 990., 15., swTRUE},
+        {20., 15., 990., 15., swTRUE}
+    };
+
+    for (const auto &c : cases) {
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+
+        SW_Run.SiteIn->stMaxDepth = c.stMaxDepth;
+        SW_Run.SiteIn->stDeltaX = c.stDeltaX;
+
+        checkSiteParameters(SW_Run.SiteIn, &local_LogInfo);
+        // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &local_LogInfo);
+
+        EXPECT_EQ(local_LogInfo.numWarnings > 0, c.expectWarning != swFALSE)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+        EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stMaxDepth, c.stMaxDepthUsed)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+        EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stDeltaX, c.stDeltaXUsed)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+    }
+}
+
+// Test number of soil temperature layers, including values that
+// `checkSiteParameters()` rejects or resets: no unsigned wrap, and
+// SW_SIT_init_run() does not modify the (shared) soil temperature inputs
+TEST_F(SiteFixtureTest, SiteSoilTemperatureNumberOfLayers) {
+    struct StProfile {
+        double stMaxDepth;
+        double stDeltaX;
+        unsigned int stNRGR; // expected number
+    };
+
+    const StProfile cases[] = {
+        // valid profiles
+        {990., 15., 65u},
+        {1485., 15., 98u}, // largest accepted number of layers
+        // too many layers (rejected by soil_temperature_setup())
+        {1500., 15., MAX_ST_RGR},
+        {990., 1e-15, MAX_ST_RGR},
+        {990., 0., MAX_ST_RGR},
+        // not divisible: truncated
+        {1000., 15., 65u},
+        // less than one layer or NaN
+        {10., 15., 0u},
+        {0., 0., 0u},
+        {NAN, 15., 0u},
+        {0., 15., 0u},
+        {1e-15, 3e-15, 0u},
+        {-990., 15., 0u}
+    };
+
+    for (const auto &c : cases) {
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+
+        SW_Run.SiteIn->stMaxDepth = c.stMaxDepth;
+        SW_Run.SiteIn->stDeltaX = c.stDeltaX;
+
+        SW_SIT_init_run(
+            SW_Run.VegProdIn,
+            &SW_Run.VegProdSim,
+            SW_Run.SiteIn,
+            &SW_Run.RunIn.SiteRunIn,
+            &SW_Run.SiteSim,
+            &SW_Run.RunIn.SoilRunIn,
+            SW_Run.RunIn.SiteRunIn.n_layers,
+            &local_LogInfo
+        );
+        // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &local_LogInfo);
+
+        EXPECT_EQ(SW_Run.SiteSim.stNRGR, c.stNRGR)
+            << "stMaxDepth = " << c.stMaxDepth << "; stDeltaX = " << c.stDeltaX;
+
+        // Inputs are not modified
+        if (isnan(c.stMaxDepth)) {
+            EXPECT_TRUE(isnan(SW_Run.SiteIn->stMaxDepth));
+        } else {
+            EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stMaxDepth, c.stMaxDepth);
+        }
+        EXPECT_DOUBLE_EQ(SW_Run.SiteIn->stDeltaX, c.stDeltaX);
+    }
+}
+
+// Test that a one-layer soil requires a soil temperature profile that is
+// deeper than the soil layer if soil temperature is simulated
+TEST_F(SiteFixtureTest, SiteSoilTemperatureProfileOneLayerDeathTest) {
+    struct OneLayerCase {
+        LyrIndex nLayers;
+        double soilDepth; // depth of soil profile [cm]
+        double stMaxDepth;
+        Bool useSoilTemp;
+        Bool expectError;
+    };
+
+    const OneLayerCase cases[] = {
+        // one layer as deep as the soil temperature profile
+        {1, 60., 60., swTRUE, swTRUE},
+        {1, 60., 60., swFALSE, swFALSE}, // soil temperature is turned off
+        // soil temperature profile is deeper
+        {1, 60., 75., swTRUE, swFALSE},
+        // soil temperature profile is reset to its default depth of 990 cm
+        {1, 100., 100., swTRUE, swFALSE},
+        {1, 990., 1000., swTRUE, swTRUE},
+        // several layers
+        {2, 60., 60., swTRUE, swFALSE}
+    };
+
+    for (const auto &c : cases) {
+        LyrIndex s;
+        LOG_INFO local_LogInfo;
+        sw_init_logs(NULL, &local_LogInfo);
+
+        SW_Run.SiteIn->use_soil_temp = c.useSoilTemp;
+        SW_Run.SiteIn->stMaxDepth = c.stMaxDepth;
+        SW_Run.SiteIn->stDeltaX = 15.;
+
+        // Resets inconsistent profiles to default values
+        checkSiteParameters(SW_Run.SiteIn, &local_LogInfo);
+        // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &local_LogInfo);
+
+        SW_Run.RunIn.SiteRunIn.n_layers = c.nLayers;
+        ForEachSoilLayer(s, c.nLayers) {
+            // `SW_SIT_init_run()` calculates depths from widths
+            SW_Run.RunIn.SoilRunIn.width[s] = c.soilDepth / c.nLayers;
+            SW_Run.RunIn.SoilRunIn.depths[s] =
+                (s + 1) * c.soilDepth / c.nLayers;
+        }
+
+        SW_SIT_init_run(
+            SW_Run.VegProdIn,
+            &SW_Run.VegProdSim,
+            SW_Run.SiteIn,
+            &SW_Run.RunIn.SiteRunIn,
+            &SW_Run.SiteSim,
+            &SW_Run.RunIn.SoilRunIn,
+            c.nLayers,
+            &local_LogInfo
+        );
+
+        EXPECT_EQ(local_LogInfo.stopRun, c.expectError)
+            << "n_layers = " << c.nLayers << "; soil depth = " << c.soilDepth
+            << "; stMaxDepth = " << c.stMaxDepth
+            << "; use_soil_temp = " << c.useSoilTemp << "; "
+            << local_LogInfo.errorMsg;
+
+        if (c.expectError != swFALSE) {
+            EXPECT_THAT(
+                local_LogInfo.errorMsg,
+                HasSubstr("must be deeper than a one-layer soil profile")
+            );
+        }
+    }
 }
 
 // Test fraction of a soil layer within a depth range
@@ -1391,9 +1607,7 @@ TEST_F(SiteFixtureTest, SiteSoilLayerWeights) {
             n_layers,
             &LogInfo
         );
-        sw_fail_on_error(
-            ROOT_PROC, &LogInfo
-        ); // exit test program if unexpected error
+        sw_fail_on_error(ROOT_PROC, &LogInfo);
 
         soilDepth = SW_Run.RunIn.SoilRunIn.depths[n_layers - 1];
 
