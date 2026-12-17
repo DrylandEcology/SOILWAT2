@@ -31,6 +31,7 @@ TEST_F(WeatherFixtureTest, WeatherDefaultValues) {
         1980,
         SW_Run.WeatherIn->n_years,
         SW_Run.WeatherIn->use_weathergenerator_only,
+        SW_Run.WeatherIn->estWeathGenCoeff,
         SW_Run.WeatherIn->name_prefix,
         SW_Run.WeatherIn->use_cloudCoverMonthly,
         SW_Run.WeatherIn->use_humidityMonthly,
@@ -2684,6 +2685,7 @@ TEST_F(WeatherFixtureTest, WeatherLOCFKeepsMissingAfterOutsideReset) {
         fixWeatherData,
         swFALSE,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         allHist,
@@ -2780,6 +2782,7 @@ TEST_F(WeatherFixtureTest, WeatherLOCFOutsideResetKeepsObservedDays) {
         fixWeatherData,
         swFALSE,
         tempWeatherHist,
+        swFALSE, // readTempPPTOnly
         SW_Run.RunIn.ModelRunIn.elevation,
         0,
         allHist,
@@ -2884,6 +2887,7 @@ TEST_F(WeatherFixtureTest, WeatherLOCFTemperaturePrecipitationOnly) {
             fixWeatherData,
             swFALSE,
             tempWeatherHist,
+            swFALSE, // readTempPPTOnly
             SW_Run.RunIn.ModelRunIn.elevation,
             0,
             allHist,
