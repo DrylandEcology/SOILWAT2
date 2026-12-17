@@ -2,12 +2,14 @@
 #include "include/generic.h"         // for Bool, swFALSE, swTRUE
 #include "include/myMemory.h"        // for Mem_Calloc
 #include "include/SW_datastructs.h"  // for LOG_INFO, SW_PATH_INPUTS
-#include "include/SW_Defines.h"      // for TimeInt
+#include "include/SW_Defines.h"      // for TimeInt, SW_MISSING
 #include "include/SW_Files.h"        // for SW_F_construct, SW_F_deconstruct
 #include "include/SW_Main_lib.h"     // for sw_init_logs
 #include "include/SW_netCDF_Input.h" // for test_generate_weather_filenames
 #include "gmock/gmock.h"             // for HasSubstr, ElementsAre
 #include "gtest/gtest.h"             // for Message, TestPartResult, Test
+#include <netcdf.h>                  // for nc_create, nc_put_att_float, ...
+#include <stdio.h>                   // for remove
 #include <string>                    // for string, allocator
 #include <vector>                    // for vector
 
@@ -155,6 +157,169 @@ TEST(NCInTest, NCInWeatherFileNamesStrideEndBeforeStart) {
     );
     EXPECT_EQ(LogInfo.stopRun, swTRUE);
     EXPECT_THAT(LogInfo.errorMsg, HasSubstr("earlier than the stride start"));
+}
+
+/**
+@brief Read `scale_factor` and `add_offset` of a variable with
+    `get_unpack_atts()`
+
+@param[in] ncFileID Identifier of the open netCDF file
+@param[in] varName Name of the variable
+@param[out] scaleAdd Values of `scale_factor` and `add_offset`
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void readUnpackAtts(
+    int ncFileID, const char *varName, double scaleAdd[], LOG_INFO *LogInfo
+) {
+    int varID = -1;
+
+    sw_init_logs(NULL, LogInfo);
+    ASSERT_EQ(nc_inq_varid(ncFileID, varName, &varID), NC_NOERR);
+    test_get_unpack_atts(
+        ncFileID, varID, varName, "ncin_unpack_atts.nc", scaleAdd, LogInfo
+    );
+}
+
+// Test that packing attributes of any numeric type are converted to double
+// and that non-scalar or non-numeric attributes are errors
+TEST(NCInTest, NCInUnpackAttributes) {
+    LOG_INFO LogInfo;
+    const char *fileName = "ncin_unpack_atts.nc";
+    const short packed = 2946;
+    const float floatScale = 0.1F;
+    const float floatAdd = 220.F;
+    const double doubleScale = 0.1;
+    const double doubleAdd = 220.;
+    const short shortScale = 2;
+    const short shortAdd = -5;
+    const double twoScales[] = {0.1, 0.2};
+    const double tol = 1e-4;
+    const int nVars = 7;
+    const char *varNames[] = {
+        "float_atts",
+        "double_atts",
+        "short_atts",
+        "no_atts",
+        "scale_only",
+        "two_scales",
+        "text_scale"
+    };
+    int varIDs[nVars];
+    int ncFileID = -1;
+    int dimID = -1;
+    int var;
+    double scaleAdd[] = {SW_MISSING, SW_MISSING};
+
+    ASSERT_EQ(
+        nc_create(fileName, NC_NETCDF4 | NC_CLOBBER, &ncFileID), NC_NOERR
+    );
+    ASSERT_EQ(nc_def_dim(ncFileID, "time", 1, &dimID), NC_NOERR);
+    for (var = 0; var < nVars; var++) {
+        ASSERT_EQ(
+            nc_def_var(
+                ncFileID, varNames[var], NC_SHORT, 1, &dimID, &varIDs[var]
+            ),
+            NC_NOERR
+        );
+    }
+
+    ASSERT_EQ(
+        nc_put_att_float(
+            ncFileID, varIDs[0], "scale_factor", NC_FLOAT, 1, &floatScale
+        ),
+        NC_NOERR
+    );
+    ASSERT_EQ(
+        nc_put_att_float(
+            ncFileID, varIDs[0], "add_offset", NC_FLOAT, 1, &floatAdd
+        ),
+        NC_NOERR
+    );
+    ASSERT_EQ(
+        nc_put_att_double(
+            ncFileID, varIDs[1], "scale_factor", NC_DOUBLE, 1, &doubleScale
+        ),
+        NC_NOERR
+    );
+    ASSERT_EQ(
+        nc_put_att_double(
+            ncFileID, varIDs[1], "add_offset", NC_DOUBLE, 1, &doubleAdd
+        ),
+        NC_NOERR
+    );
+    ASSERT_EQ(
+        nc_put_att_short(
+            ncFileID, varIDs[2], "scale_factor", NC_SHORT, 1, &shortScale
+        ),
+        NC_NOERR
+    );
+    ASSERT_EQ(
+        nc_put_att_short(
+            ncFileID, varIDs[2], "add_offset", NC_SHORT, 1, &shortAdd
+        ),
+        NC_NOERR
+    );
+    ASSERT_EQ(
+        nc_put_att_float(
+            ncFileID, varIDs[4], "scale_factor", NC_FLOAT, 1, &floatScale
+        ),
+        NC_NOERR
+    );
+    ASSERT_EQ(
+        nc_put_att_double(
+            ncFileID, varIDs[5], "scale_factor", NC_DOUBLE, 2, twoScales
+        ),
+        NC_NOERR
+    );
+    ASSERT_EQ(
+        nc_put_att_text(ncFileID, varIDs[6], "scale_factor", 3, "0.1"), NC_NOERR
+    );
+    ASSERT_EQ(nc_enddef(ncFileID), NC_NOERR);
+
+    // float attributes (e.g., MACAv2-METDATA): unpacked as with double ones
+    readUnpackAtts(ncFileID, varNames[0], scaleAdd, &LogInfo);
+    ASSERT_EQ(LogInfo.stopRun, swFALSE);
+    EXPECT_DOUBLE_EQ(scaleAdd[0], (double) floatScale);
+    EXPECT_DOUBLE_EQ(scaleAdd[1], (double) floatAdd);
+    EXPECT_NEAR(packed * scaleAdd[0] + scaleAdd[1], 514.6, tol);
+
+    // double attributes
+    readUnpackAtts(ncFileID, varNames[1], scaleAdd, &LogInfo);
+    ASSERT_EQ(LogInfo.stopRun, swFALSE);
+    EXPECT_DOUBLE_EQ(scaleAdd[0], doubleScale);
+    EXPECT_DOUBLE_EQ(scaleAdd[1], doubleAdd);
+    EXPECT_NEAR(packed * scaleAdd[0] + scaleAdd[1], 514.6, tol);
+
+    // integer attributes
+    readUnpackAtts(ncFileID, varNames[2], scaleAdd, &LogInfo);
+    ASSERT_EQ(LogInfo.stopRun, swFALSE);
+    EXPECT_DOUBLE_EQ(scaleAdd[0], 2.);
+    EXPECT_DOUBLE_EQ(scaleAdd[1], -5.);
+
+    // Absent attributes: defaults
+    readUnpackAtts(ncFileID, varNames[3], scaleAdd, &LogInfo);
+    ASSERT_EQ(LogInfo.stopRun, swFALSE);
+    EXPECT_DOUBLE_EQ(scaleAdd[0], 1.);
+    EXPECT_DOUBLE_EQ(scaleAdd[1], 0.);
+
+    // Only scale_factor (float): default add_offset; 2946 -> 294.6 K
+    readUnpackAtts(ncFileID, varNames[4], scaleAdd, &LogInfo);
+    ASSERT_EQ(LogInfo.stopRun, swFALSE);
+    EXPECT_DOUBLE_EQ(scaleAdd[1], 0.);
+    EXPECT_NEAR(packed * scaleAdd[0] + scaleAdd[1], 294.6, tol);
+
+    // Two values: error (and no write past scaleAdd)
+    readUnpackAtts(ncFileID, varNames[5], scaleAdd, &LogInfo);
+    EXPECT_EQ(LogInfo.stopRun, swTRUE);
+    EXPECT_THAT(LogInfo.errorMsg, HasSubstr("must hold one value (found 2)"));
+
+    // Text: error
+    readUnpackAtts(ncFileID, varNames[6], scaleAdd, &LogInfo);
+    EXPECT_EQ(LogInfo.stopRun, swTRUE);
+    EXPECT_THAT(LogInfo.errorMsg, HasSubstr("must be numeric"));
+
+    EXPECT_EQ(nc_close(ncFileID), NC_NOERR);
+    EXPECT_EQ(remove(fileName), 0);
 }
 
 } // namespace

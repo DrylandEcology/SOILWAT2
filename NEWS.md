@@ -162,6 +162,10 @@
   nc-output files do not cover the requested time period (@dschlaep).
 * Changing `"EndYear"` before a simulation is complete now produces an error
   if output would be split over files with different names (@dschlaep).
+* Packed nc-inputs are now unpacked correctly for all numeric `"scale_factor"`
+  and `"add_offset"` including short and float types (@dschlaep).
+* CO2 scenarios from `"siteparam.in"` are now compared with `"carbon.in"`
+  case-insensitively and as entire instead of partial names (@dschlaep).
 
 
 ## Changes to inputs

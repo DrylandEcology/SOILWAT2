@@ -317,6 +317,7 @@ size_t SW_NCIN_calc_dyn_mem(
 // file (declared here so that the compiler checks the signatures)
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 extern void (*test_generate_weather_filenames)(char **, const int[], char ***, TimeInt, TimeInt, const Bool[], char ****, unsigned int ***, unsigned int *, unsigned int *, LOG_INFO *);
+extern void (*test_get_unpack_atts)(int, int, const char *, const char *, double[], LOG_INFO *);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
