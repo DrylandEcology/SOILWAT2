@@ -109,32 +109,36 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromHistoricalWeather) {
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.764705, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.dryprob[0], 0.769230, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.dryprob[0], 0.230769, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.avg_ppt[0], 0.266470, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.std_ppt[0], 0.295168, tol);
 
 #if defined(SW_WEEKDAYS) && SW_WEEKDAYS == PENTAD
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.1596236, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -16.1033333, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 10.3114634, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 14.7272601, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 14.7272601, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 15.1922307, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.9420014, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -0.6777096, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 2.1963055, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -2.29234482, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.106, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -16.2137419, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 22.2261293, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 24.9986851, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 24.9986851, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 38.8892547, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.7630329, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -1.0849375, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 2.1757199, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -3.0936018, tol);
 #else
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.2107661, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -15.9992338, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 7.7507224, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 28.5573664, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 28.5573664, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 10.0429724, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.9181669, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -0.9005748, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 2.3427918, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -2.7416601, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.2409216, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -16.1029032, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 20.1975093, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 22.7318584, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 22.7318584, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 37.1879632, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.6449526, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -0.9454419, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 2.0704226, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -3.0350513, tol);
+#endif
+#endif
+}
+
 #endif
 #endif
 }

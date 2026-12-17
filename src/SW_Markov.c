@@ -280,6 +280,8 @@ static void init_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
     coeffInfo->tMaxVar = NULL;
     coeffInfo->tMinVar = NULL;
     coeffInfo->tMaxMinCovar = NULL;
+    coeffInfo->wTmaxCovarMean = NULL;
+    coeffInfo->wTminCovarMean = NULL;
     coeffInfo->wTempWetMaxSum = NULL;
     coeffInfo->wTempWetMinSum = NULL;
     coeffInfo->wTempDryMaxSum = NULL;
@@ -292,19 +294,17 @@ static void init_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
     coeffInfo->wTempDryMinAvg = NULL;
     coeffInfo->nValidWeekDaysMax = NULL;
     coeffInfo->nValidWeekDaysMin = NULL;
-    coeffInfo->nValidYearWeeksMax = NULL;
-    coeffInfo->nValidYearWeeksMin = NULL;
+    coeffInfo->nValidDaysWeekMax = NULL;
+    coeffInfo->nValidDaysWeekMin = NULL;
     coeffInfo->nValidDaysInWetMaxAvg = NULL;
     coeffInfo->nValidDaysInWetMinAvg = NULL;
     coeffInfo->nValidDaysInDryMaxAvg = NULL;
     coeffInfo->nValidDaysInDryMinAvg = NULL;
-    coeffInfo->nValidYearWeekWetMax = NULL;
-    coeffInfo->nValidYearWeekWetMin = NULL;
-    coeffInfo->nValidYearWeekDryMax = NULL;
-    coeffInfo->nValidYearWeekDryMin = NULL;
-    coeffInfo->nValidYearCovar = NULL;
-    coeffInfo->nValidYearTMaxVar = NULL;
-    coeffInfo->nValidYearTMinVar = NULL;
+    coeffInfo->nValidDaysWetMax = NULL;
+    coeffInfo->nValidDaysWetMin = NULL;
+    coeffInfo->nValidDaysDryMax = NULL;
+    coeffInfo->nValidDaysDryMin = NULL;
+    coeffInfo->nValidDailyPairs = NULL;
 }
 
 /**
@@ -316,8 +316,8 @@ pointers.
 static void free_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
     const IntU nBoolArrs = 3;
     const IntU nDoubleArrs = 2;
-    const IntU nWeeklyDoubleArrs = 15;
-    const IntU nWeeklyIntArrs = 15;
+    const IntU nWeeklyDoubleArrs = 17;
+    const IntU nWeeklyIntArrs = 13;
     const IntU nSize2DArrs = 6;
 
     double **doubleArrs[] = {&coeffInfo->doyPPTAvg, &coeffInfo->doyPPTSqr};
@@ -327,6 +327,8 @@ static void free_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
         &coeffInfo->tMaxVar,
         &coeffInfo->tMinVar,
         &coeffInfo->tMaxMinCovar,
+        &coeffInfo->wTmaxCovarMean,
+        &coeffInfo->wTminCovarMean,
         &coeffInfo->wTempWetMaxSum,
         &coeffInfo->wTempWetMinSum,
         &coeffInfo->wTempDryMaxSum,
@@ -341,19 +343,17 @@ static void free_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
     IntU **weeklyIntArrs[] = {
         &coeffInfo->nValidWeekDaysMax,
         &coeffInfo->nValidWeekDaysMin,
-        &coeffInfo->nValidYearWeeksMax,
-        &coeffInfo->nValidYearWeeksMin,
+        &coeffInfo->nValidDaysWeekMax,
+        &coeffInfo->nValidDaysWeekMin,
         &coeffInfo->nValidDaysInWetMaxAvg,
         &coeffInfo->nValidDaysInWetMinAvg,
         &coeffInfo->nValidDaysInDryMaxAvg,
         &coeffInfo->nValidDaysInDryMinAvg,
-        &coeffInfo->nValidYearWeekWetMax,
-        &coeffInfo->nValidYearWeekWetMin,
-        &coeffInfo->nValidYearWeekDryMax,
-        &coeffInfo->nValidYearWeekDryMin,
-        &coeffInfo->nValidYearCovar,
-        &coeffInfo->nValidYearTMaxVar,
-        &coeffInfo->nValidYearTMinVar
+        &coeffInfo->nValidDaysWetMax,
+        &coeffInfo->nValidDaysWetMin,
+        &coeffInfo->nValidDaysDryMax,
+        &coeffInfo->nValidDaysDryMin,
+        &coeffInfo->nValidDailyPairs
     };
     size_t **size2DArrs[] = {
         &coeffInfo->nWetDays,
@@ -427,8 +427,8 @@ static void handle_SW_WGEN_COEFF_INFO(
     const IntU nDailyBoolArrs = 1;
     const IntU nWeeklyBoolArrs = 2;
     const IntU nDoubleArrs = 2;
-    const IntU nWeeklyDoubleArrs = 15;
-    const IntU nWeeklyIntArrs = 15;
+    const IntU nWeeklyDoubleArrs = 17;
+    const IntU nWeeklyIntArrs = 13;
     const IntU nSize2DArrs = 6;
 
     IntU index;
@@ -471,6 +471,8 @@ static void handle_SW_WGEN_COEFF_INFO(
             &(*coeffInfo)[site].tMaxVar,
             &(*coeffInfo)[site].tMinVar,
             &(*coeffInfo)[site].tMaxMinCovar,
+            &(*coeffInfo)[site].wTmaxCovarMean,
+            &(*coeffInfo)[site].wTminCovarMean,
             &(*coeffInfo)[site].wTempWetMaxSum,
             &(*coeffInfo)[site].wTempWetMinSum,
             &(*coeffInfo)[site].wTempDryMaxSum,
@@ -485,19 +487,17 @@ static void handle_SW_WGEN_COEFF_INFO(
         IntU **weeklyIntArrs[] = {
             &(*coeffInfo)[site].nValidWeekDaysMax,
             &(*coeffInfo)[site].nValidWeekDaysMin,
-            &(*coeffInfo)[site].nValidYearWeeksMax,
-            &(*coeffInfo)[site].nValidYearWeeksMin,
+            &(*coeffInfo)[site].nValidDaysWeekMax,
+            &(*coeffInfo)[site].nValidDaysWeekMin,
             &(*coeffInfo)[site].nValidDaysInWetMaxAvg,
             &(*coeffInfo)[site].nValidDaysInWetMinAvg,
             &(*coeffInfo)[site].nValidDaysInDryMaxAvg,
             &(*coeffInfo)[site].nValidDaysInDryMinAvg,
-            &(*coeffInfo)[site].nValidYearWeekWetMax,
-            &(*coeffInfo)[site].nValidYearWeekWetMin,
-            &(*coeffInfo)[site].nValidYearWeekDryMax,
-            &(*coeffInfo)[site].nValidYearWeekDryMin,
-            &(*coeffInfo)[site].nValidYearCovar,
-            &(*coeffInfo)[site].nValidYearTMaxVar,
-            &(*coeffInfo)[site].nValidYearTMinVar
+            &(*coeffInfo)[site].nValidDaysWetMax,
+            &(*coeffInfo)[site].nValidDaysWetMin,
+            &(*coeffInfo)[site].nValidDaysDryMax,
+            &(*coeffInfo)[site].nValidDaysDryMin,
+            &(*coeffInfo)[site].nValidDailyPairs
         };
         size_t **size2DArrs[] = {
             &(*coeffInfo)[site].nWetDays,
@@ -631,16 +631,13 @@ static void get_markov_prob_info(
         (Bool) (coeffInfo->pptMissing[doy] || missingPPT);
 
     if (!firstDayOfSim) {
-        if (coeffInfo->yestWet) {
-            doyHasFollowWetDay = coeffInfo->yestWet;
-        } else {
-            doyHasFollowDryDay = (Bool) (!coeffInfo->yestWet);
-        }
+        doyHasFollowWetDay = coeffInfo->yestWet;
+        doyHasFollowDryDay = (Bool) (!coeffInfo->yestWet);
     }
 
     coeffInfo->yestWet = isWet;
 
-    if (!firstDayOfSim) {
+    if (!firstDayOfSim && !missingPPT) {
         if (doyHasFollowWetDay) {
             coeffInfo->nYearsWithYestWet[doy]++;
 
@@ -654,9 +651,9 @@ static void get_markov_prob_info(
         if (doyHasFollowDryDay) {
             coeffInfo->nYearsWithYestDry[doy]++;
 
-            // Dry day follows a wet yesterday, `yest` is updated
+            // Wet day follows a dry yesterday, `yest` is updated
             // to today's status
-            if (!isWet) {
+            if (isWet) {
                 coeffInfo->nYearsWithFollowDry[doy]++;
             }
         }
@@ -731,9 +728,7 @@ static void calc_markov_prob_info(
             );
         }
 
-        avg_ppt[doy] = SW_MISSING;
-        std_ppt[doy] = SW_MISSING;
-
+        avg_ppt[doy] = std_ppt[doy] = SW_MISSING;
         if (!setToMissing) {
             avg_ppt[doy] = coeffInfo->doyPPTAvg[doy];
             std_ppt[doy] = coeffInfo->doyPPTSqr[doy];
@@ -764,12 +759,13 @@ static void handle_covar_missing_info(
 }
 
 /**
-@brief Update a running mean using the current week's mean.
+@brief Update a pooled daily mean using the current week's values - weighing
+all weeks/daily values equally.
 
 @param[in] weeklyVal Sum of the values accumulated for the current week
-@param[in] prevMean Running mean before adding the current week
+@param[in] prevMean Mean of the previously accumulated daily values
 @param[in] nValidDaysInWeek Number of valid daily values in the current week
-@param[in,out] nValidVals Number of valid weekly values accumulated
+@param[in,out] nValidVals Number of valid daily values accumulated
 @param[in,out] val Running mean to update
 */
 static void handle_weekly_covar_mean_info(
@@ -780,34 +776,9 @@ static void handle_weekly_covar_mean_info(
     double *val
 ) {
     if (!missing(weeklyVal) && nValidDaysInWeek > 0) {
-        (*nValidVals)++;
-
-        *val = get_running_mean(
-            *nValidVals, prevMean, weeklyVal / nValidDaysInWeek
-        );
-    }
-}
-
-/**
-@brief Update the running sum of squared deviations using a weekly mean.
-
-@param[in] weeklyVal Mean value for the current week
-@param[in] prevMean Running mean before adding the current week
-@param[in] currMean Running mean after adding the current week
-@param[in,out] nValidVals Number of valid values accumulated
-@param[in,out] val Running sum of squared deviations to update
-*/
-static void handle_var_running_sqr(
-    double weeklyVal,
-    double prevMean,
-    double currMean,
-    IntU *nValidVals,
-    double *val
-) {
-    if (!missing(weeklyVal)) {
-        (*nValidVals)++;
-
-        *val += get_running_sqr(prevMean, currMean, weeklyVal);
+        *val = prevMean + (weeklyVal - nValidDaysInWeek * prevMean) /
+                              (*nValidVals + nValidDaysInWeek);
+        *nValidVals += nValidDaysInWeek;
     }
 }
 
@@ -825,7 +796,7 @@ static void handle_covar_running_means(
         coeffInfo->wTempMaxSum[week],
         coeffInfo->wTmax_C[week],
         coeffInfo->nValidWeekDaysMax[week],
-        &coeffInfo->nValidYearWeeksMax[week],
+        &coeffInfo->nValidDaysWeekMax[week],
         &coeffInfo->wTmax_C[week]
     );
 
@@ -833,7 +804,7 @@ static void handle_covar_running_means(
         coeffInfo->wTempMinSum[week],
         coeffInfo->wTmin_C[week],
         coeffInfo->nValidWeekDaysMin[week],
-        &coeffInfo->nValidYearWeeksMin[week],
+        &coeffInfo->nValidDaysWeekMin[week],
         &coeffInfo->wTmin_C[week]
     );
 
@@ -842,7 +813,7 @@ static void handle_covar_running_means(
         coeffInfo->wTempWetMaxSum[week],
         coeffInfo->wTempWetMaxAvg[week],
         coeffInfo->nValidDaysInWetMaxAvg[week],
-        &coeffInfo->nValidYearWeekWetMax[week],
+        &coeffInfo->nValidDaysWetMax[week],
         &coeffInfo->wTempWetMaxAvg[week]
     );
 
@@ -850,7 +821,7 @@ static void handle_covar_running_means(
         coeffInfo->wTempWetMinSum[week],
         coeffInfo->wTempWetMinAvg[week],
         coeffInfo->nValidDaysInWetMinAvg[week],
-        &coeffInfo->nValidYearWeekWetMin[week],
+        &coeffInfo->nValidDaysWetMin[week],
         &coeffInfo->wTempWetMinAvg[week]
     );
 
@@ -859,7 +830,7 @@ static void handle_covar_running_means(
         coeffInfo->wTempDryMaxSum[week],
         coeffInfo->wTempDryMaxAvg[week],
         coeffInfo->nValidDaysInDryMaxAvg[week],
-        &coeffInfo->nValidYearWeekDryMax[week],
+        &coeffInfo->nValidDaysDryMax[week],
         &coeffInfo->wTempDryMaxAvg[week]
     );
 
@@ -867,7 +838,7 @@ static void handle_covar_running_means(
         coeffInfo->wTempDryMinSum[week],
         coeffInfo->wTempDryMinAvg[week],
         coeffInfo->nValidDaysInDryMinAvg[week],
-        &coeffInfo->nValidYearWeekDryMin[week],
+        &coeffInfo->nValidDaysDryMin[week],
         &coeffInfo->wTempDryMinAvg[week]
     );
 }
@@ -909,15 +880,15 @@ static void get_markov_covar_info(
 ) {
     Bool missingMax = (Bool) missing(tempMax);
     Bool missingMin = (Bool) missing(tempMin);
-    Bool isWet = (Bool) (GT(ppt, wetLimitCM));
-    Bool endOfWeek =
-        (Bool) ((doy % WKDAYS == 0 && doy > 0) || doy == lastDoy - 1);
-    Bool missingCovar;
+    Bool isWet = (Bool) (!missing(ppt) && GT(ppt, wetLimitCM));
+    Bool endOfWeek = (Bool) (((doy + 1) % WKDAYS == 0) || doy == lastDoy - 1);
 
-    double prevMaxMean = coeffInfo->wTmax_C[*week];
-    double prevMinMean = coeffInfo->wTmin_C[*week];
+    double prevCovarMaxMean = coeffInfo->wTmaxCovarMean[*week];
+    double prevCovarMinMean = coeffInfo->wTminCovarMean[*week];
 
-    double valToAdd;
+    double currentCovarMaxMean;
+    double currentCovarMinMean;
+    IntU nValidCovar;
 
     coeffInfo->wTMaxMissing[*week] =
         (Bool) (coeffInfo->wTMaxMissing[*week] || missingMax);
@@ -926,14 +897,14 @@ static void get_markov_covar_info(
 
     // Accumulate weekly temperature totals.
     handle_covar_missing_info(
-        coeffInfo->wTMaxMissing[*week],
+        missingMax,
         tempMax,
         &coeffInfo->wTempMaxSum[*week],
         &coeffInfo->nValidWeekDaysMax[*week]
     );
 
     handle_covar_missing_info(
-        coeffInfo->wTMinMissing[*week],
+        missingMin,
         tempMin,
         &coeffInfo->wTempMinSum[*week],
         &coeffInfo->nValidWeekDaysMin[*week]
@@ -942,75 +913,57 @@ static void get_markov_covar_info(
     // Accumulate wet/dry temperature totals.
     if (isWet) {
         handle_covar_missing_info(
-            coeffInfo->wTMaxMissing[*week],
+            missingMax,
             tempMax,
             &coeffInfo->wTempWetMaxSum[*week],
             &coeffInfo->nValidDaysInWetMaxAvg[*week]
         );
 
         handle_covar_missing_info(
-            coeffInfo->wTMinMissing[*week],
+            missingMin,
             tempMin,
             &coeffInfo->wTempWetMinSum[*week],
             &coeffInfo->nValidDaysInWetMinAvg[*week]
         );
-    } else {
+    } else if (!missing(ppt)) {
         handle_covar_missing_info(
-            coeffInfo->wTMaxMissing[*week],
+            missingMax,
             tempMax,
             &coeffInfo->wTempDryMaxSum[*week],
             &coeffInfo->nValidDaysInDryMaxAvg[*week]
         );
 
         handle_covar_missing_info(
-            coeffInfo->wTMinMissing[*week],
+            missingMin,
             tempMin,
             &coeffInfo->wTempDryMinSum[*week],
             &coeffInfo->nValidDaysInDryMinAvg[*week]
         );
     }
 
+    // Accumulate covariance from complete daily pairs within each week.
+    if (!missingMax && !missingMin) {
+        nValidCovar = coeffInfo->nValidDailyPairs[*week] + 1;
+        currentCovarMaxMean =
+            get_running_mean(nValidCovar, prevCovarMaxMean, tempMax);
+        currentCovarMinMean =
+            get_running_mean(nValidCovar, prevCovarMinMean, tempMin);
+
+        coeffInfo->tMaxVar[*week] +=
+            get_running_sqr(prevCovarMaxMean, currentCovarMaxMean, tempMax);
+        coeffInfo->tMinVar[*week] +=
+            get_running_sqr(prevCovarMinMean, currentCovarMinMean, tempMin);
+        coeffInfo->tMaxMinCovar[*week] +=
+            (tempMax - currentCovarMaxMean) * (tempMin - prevCovarMinMean);
+
+        coeffInfo->wTmaxCovarMean[*week] = currentCovarMaxMean;
+        coeffInfo->wTminCovarMean[*week] = currentCovarMinMean;
+        coeffInfo->nValidDailyPairs[*week] = nValidCovar;
+    }
+
     // Finalize weekly statistics at the week/year boundary.
     if (endOfWeek) {
         handle_covar_running_means(coeffInfo, *week);
-
-        // Add to sum to get the variance later
-        if (coeffInfo->nValidWeekDaysMax[*week] > 0) {
-
-            valToAdd = coeffInfo->wTempMaxSum[*week] /
-                       coeffInfo->nValidWeekDaysMax[*week];
-            handle_var_running_sqr(
-                valToAdd,
-                prevMaxMean,
-                coeffInfo->wTmax_C[*week],
-                &coeffInfo->nValidYearTMaxVar[*week],
-                &coeffInfo->tMaxVar[*week]
-            );
-        }
-
-        if (coeffInfo->nValidWeekDaysMin[*week] > 0) {
-
-            valToAdd = coeffInfo->wTempMinSum[*week] /
-                       coeffInfo->nValidWeekDaysMin[*week];
-            handle_var_running_sqr(
-                valToAdd,
-                prevMinMean,
-                coeffInfo->wTmin_C[*week],
-                &coeffInfo->nValidYearTMinVar[*week],
-                &coeffInfo->tMinVar[*week]
-            );
-        }
-
-        // Add to sum to later get the covariance
-        missingCovar = (Bool) (missingMax || missingMin ||
-                               missing(prevMinMean) || missing(prevMaxMean));
-        valToAdd = ((tempMax - prevMaxMean) * (tempMin - prevMinMean));
-        handle_covar_missing_info(
-            missingCovar,
-            valToAdd,
-            &coeffInfo->tMaxMinCovar[*week],
-            &coeffInfo->nValidYearCovar[*week]
-        );
 
         coeffInfo->wTempWetMaxSum[*week] = coeffInfo->wTempWetMinSum[*week] =
             coeffInfo->wTempDryMaxSum[*week] =
@@ -1037,13 +990,13 @@ mean. Returns `SW_MISSING` if either mean is missing.
 
 @param[in] subsetAvg Mean for the wet- or dry-day subset
 @param[in] weeklyAvg Overall mean for the week
-@param[in] nValidYears Number of years with a valid subset mean
+@param[in] nValidDays Number of valid observations in the subset
 @return Difference between the subset and weekly means, or `SW_MISSING`
 */
 static double get_covar_offset(
-    double subsetAvg, double weeklyAvg, IntU nValidYears
+    double subsetAvg, double weeklyAvg, IntU nValidDays
 ) {
-    if (nValidYears == 0) {
+    if (nValidDays == 0) {
         subsetAvg = weeklyAvg;
     }
 
@@ -1070,7 +1023,7 @@ relevant information per-day found within `mkv_covar.in`
 @param[out] u_cov Weekly mean maximum and minimum temperatures; index 0 is
                   maximum and index 1 is minimum
 @param[out] v_cov Weekly covariance matrices; rows and columns are maximum
-                  and minimum temperature, respectively
+                  and minimum daily temperature, respectively
 */
 static void calc_markov_covar_info(
     char *typeCFTemp,
@@ -1091,47 +1044,35 @@ static void calc_markov_covar_info(
     double weekMaxAvg;
     double weekMinAvg;
 
+    double denominator;
+
     for (TimeInt week = 0; week < MAX_WEEKS; week++) {
 
         // Indices of the covariance matrix are as follows
-        // [0, 0] --> Variance of maximum weekly temperature across years
+        // [0, 0] --> Variance of daily maximum temperatures for the week
         // [0, 1] --> Covariance between maximum and minimum
-        //            weekly temperature
-        // [1, 0] --> Covariance between minimum and maximum weekly
-        //            temperature (same as [0, 1])
-        // [1, 1] --> Variance of minimum weekly temperature across years
+        //            daily temperatures for the week
+        // [1, 0] --> Covariance between minimum and maximum daily
+        //            temperatures (same as [0, 1])
+        // [1, 1] --> Variance of daily minimum temperatures for the week
         v_cov[week][0][0] = v_cov[week][0][1] = v_cov[week][1][0] =
             v_cov[week][1][1] = SW_MISSING;
 
         // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
-        if ((!coeffInfo->wTMaxMissing[week] || removeMissing) &&
-            coeffInfo->nValidYearTMaxVar[week] > 1) {
-
-            v_cov[week][0][0] = final_running_sd(
-                coeffInfo->nValidYearTMaxVar[week], coeffInfo->tMaxVar[week]
-            );
-            v_cov[week][0][0] *= v_cov[week][0][0]; // Get variance from sd
-        }
-
         if (((!coeffInfo->wTMaxMissing[week] && !coeffInfo->wTMinMissing[week]
              ) ||
              removeMissing) &&
-            coeffInfo->nValidYearCovar[week] > 1) {
+            coeffInfo->nValidDailyPairs[week] > 1) {
 
-            v_cov[week][0][1] = coeffInfo->tMaxMinCovar[week] /
-                                (coeffInfo->nValidYearCovar[week] - 1);
-
-            // Covariance between max/min and min/max is the same
+            // v_cov[week][0][0] and v_cov[week][1][1] (variances)
+            // don't use final_running_sd() since we would square
+            // the resulting value anyway, so we simply divide
+            // the running square by the following denominator
+            denominator = coeffInfo->nValidDailyPairs[week] - 1;
+            v_cov[week][0][0] = coeffInfo->tMaxVar[week] / denominator;
+            v_cov[week][0][1] = coeffInfo->tMaxMinCovar[week] / denominator;
             v_cov[week][1][0] = v_cov[week][0][1];
-        }
-
-        if ((!coeffInfo->wTMinMissing[week] || removeMissing) &&
-            coeffInfo->nValidYearTMinVar[week] > 1) {
-
-            v_cov[week][1][1] = final_running_sd(
-                coeffInfo->nValidYearTMinVar[week], coeffInfo->tMinVar[week]
-            );
-            v_cov[week][1][1] *= v_cov[week][1][1]; // Get variance from sd
+            v_cov[week][1][1] = coeffInfo->tMinVar[week] / denominator;
         }
 
         u_cov[week][0] = u_cov[week][1] = SW_MISSING;
@@ -1154,7 +1095,7 @@ static void calc_markov_covar_info(
                     cfxw[week] = get_covar_offset(
                         coeffInfo->wTempWetMaxAvg[week],
                         weekMaxAvg,
-                        coeffInfo->nValidYearWeekWetMax[week]
+                        coeffInfo->nValidDaysWetMax[week]
                     );
                 }
 
@@ -1162,7 +1103,7 @@ static void calc_markov_covar_info(
                     cfnw[week] = get_covar_offset(
                         coeffInfo->wTempWetMinAvg[week],
                         weekMinAvg,
-                        coeffInfo->nValidYearWeekWetMin[week]
+                        coeffInfo->nValidDaysWetMin[week]
                     );
                 }
             }
@@ -1174,7 +1115,7 @@ static void calc_markov_covar_info(
                     cfxd[week] = get_covar_offset(
                         coeffInfo->wTempDryMaxAvg[week],
                         weekMaxAvg,
-                        coeffInfo->nValidYearWeekDryMax[week]
+                        coeffInfo->nValidDaysDryMax[week]
                     );
                 }
 
@@ -1182,7 +1123,7 @@ static void calc_markov_covar_info(
                     cfnd[week] = get_covar_offset(
                         coeffInfo->wTempDryMinAvg[week],
                         weekMinAvg,
-                        coeffInfo->nValidYearWeekDryMin[week]
+                        coeffInfo->nValidDaysDryMin[week]
                     );
                 }
             }

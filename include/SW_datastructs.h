@@ -1864,6 +1864,9 @@ typedef struct {
     double *tMaxVar;
     double *tMinVar;
     double *tMaxMinCovar;
+    /* Pair-specific running means support covariance with missing values. */
+    double *wTmaxCovarMean;
+    double *wTminCovarMean;
     double *wTempWetMaxSum;
     double *wTempWetMinSum;
     double *wTempDryMaxSum;
@@ -1877,19 +1880,17 @@ typedef struct {
 
     IntU *nValidWeekDaysMax;
     IntU *nValidWeekDaysMin;
-    IntU *nValidYearWeeksMax;
-    IntU *nValidYearWeeksMin;
+    IntU *nValidDaysWeekMax;
+    IntU *nValidDaysWeekMin;
     IntU *nValidDaysInWetMaxAvg;
     IntU *nValidDaysInWetMinAvg;
     IntU *nValidDaysInDryMaxAvg;
     IntU *nValidDaysInDryMinAvg;
-    IntU *nValidYearWeekWetMax;
-    IntU *nValidYearWeekWetMin;
-    IntU *nValidYearWeekDryMax;
-    IntU *nValidYearWeekDryMin;
-    IntU *nValidYearCovar;
-    IntU *nValidYearTMaxVar;
-    IntU *nValidYearTMinVar;
+    IntU *nValidDaysWetMax;
+    IntU *nValidDaysWetMin;
+    IntU *nValidDaysDryMax;
+    IntU *nValidDaysDryMin;
+    IntU *nValidDailyPairs;
 } SW_WGEN_COEFF_INFO;
 
 typedef struct {
