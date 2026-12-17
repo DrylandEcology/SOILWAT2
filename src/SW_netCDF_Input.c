@@ -6636,6 +6636,7 @@ static void create_index_vars(
     char tempIndexVal[MAX_FILENAMESIZE];
     char tempCoord[MAX_FILENAMESIZE];
     char *tempIndexValPtr;
+    unsigned int uintFillVal = NC_FILL_UINT;
 
     for (varNum = 0; varNum < numVarsToWrite; varNum++) {
         SW_NC_create_netCDF_var(
@@ -6649,6 +6650,20 @@ static void create_index_vars(
                memory and time to read (HDF5 metadata per chunk) */
             NULL,
             deflateLevel,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return;
+        }
+
+        /* Masked sites or grid cells get the fill value */
+        SW_NC_write_att(
+            "_FillValue",
+            (void *) &uintFillVal,
+            varIDs[varNum],
+            templateID,
+            1,
+            NC_UINT,
             LogInfo
         );
         if (LogInfo->stopRun) {
