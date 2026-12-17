@@ -284,6 +284,7 @@ static void init_all_runs(
     if (SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff) {
         SW_MKV_est_weath_gen_coeff(
             SW_Domain,
+            sw_template,
             SW_Runs,
             tempVals,
             nActiveSites,

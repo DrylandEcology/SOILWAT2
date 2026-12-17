@@ -2149,6 +2149,8 @@ weather-input state may be updated.
 
 @param[in,out] SW_Domain Domain and simulation state used to access weather
     inputs; netCDF weather-input state may be updated during reading.
+@param[in] sw_template Template SW_RUN for the function to use as a
+reference for local versions of SW_RUN.
 @param[in,out] SW_Runs Per-site weather histories read by the estimator and
     Markov coefficients populated with the estimates.
 @param[in] tempVals Temporary buffer passed to the netCDF weather reader;
@@ -2175,6 +2177,7 @@ weather-input state may be updated.
 */
 void SW_MKV_est_weath_gen_coeff(
     SW_DOMAIN *SW_Domain,
+    SW_RUN *sw_template,
     SW_RUN *SW_Runs,
     // NOLINTNEXTLINE(readability-non-const-parameter)
     double *tempVals,
@@ -2204,6 +2207,12 @@ void SW_MKV_est_weath_gen_coeff(
         useDiffEstYears ? SW_Domain->SW_ConstInfo.WeatherIn.estYrStart :
                           SW_Domain->SW_ConstInfo.ModelIn.startyr;
 
+#if defined(SWNETCDF)
+    Bool readText = SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
+#else
+    Bool readText = swTRUE;
+#endif
+
     size_t site;
 
     TimeInt nDaysInYear;
@@ -2211,6 +2220,7 @@ void SW_MKV_est_weath_gen_coeff(
     TimeInt yearIndex = 0;
 
     SW_WEATHER_HIST *yearWeath;
+    SW_WEATHER_HIST *tempAllHist = NULL;
 
 #if defined(SWNETCDF)
     const Bool callForEstWeathCoeff = swTRUE;
@@ -2222,8 +2232,6 @@ void SW_MKV_est_weath_gen_coeff(
     TimeInt year;
 
     SW_SOIL_RUN_INPUTS *nullSoils = NULL;
-#else
-    SW_WEATHER_HIST *tempAllHist = NULL;
 #endif
 
     SW_WGEN_COEFF_INFO *coeffInfo = NULL;
@@ -2235,8 +2243,9 @@ void SW_MKV_est_weath_gen_coeff(
     if (useDiffEstYears) {
         SW_Domain->SW_PathInputs.weathStartFileIndex = 0;
     }
-#else
-    if (useDiffEstYears) {
+#endif
+
+    if (useDiffEstYears && readText) {
         SW_WTH_allocateAllWeather(&tempAllHist, nEstYears, mainLogInfo);
         if (mainLogInfo->stopRun) {
             goto freeMem;
@@ -2271,32 +2280,43 @@ void SW_MKV_est_weath_gen_coeff(
             goto freeMem;
         }
     }
-#endif
 
     for (TimeInt nthYear = 0; nthYear < n_years; nthYear++) {
 #if defined(SWNETCDF)
-        year = useDiffEstYears ? SW_Domain->SW_ConstInfo.WeatherIn.estYrStart :
-                                 SW_Domain->SW_ConstInfo.ModelIn.startyr;
-        year += nthYear;
+        if (!readText) {
+            year = useDiffEstYears ?
+                       SW_Domain->SW_ConstInfo.WeatherIn.estYrStart :
+                       SW_Domain->SW_ConstInfo.ModelIn.startyr;
+            year += nthYear;
 
-        SW_NCIN_read_inputs(
-            SW_Runs,
-            SW_Domain,
-            readConstInfo,
-            callForEstWeathCoeff,
-            year,
-            nthYear,
-            tempVals,
-            readTempPPTOnly,
-            nActiveSites,
-            nullSoils,
-            siteLogs,
-            mainLogInfo
-        );
-        checkJumpToLabel(mainLogInfo->stopRun, freeMem);
+            SW_NCIN_read_inputs(
+                SW_Runs,
+                SW_Domain,
+                readConstInfo,
+                callForEstWeathCoeff,
+                year,
+                nthYear,
+                tempVals,
+                readTempPPTOnly,
+                nActiveSites,
+                nullSoils,
+                siteLogs,
+                mainLogInfo
+            );
+            checkJumpToLabel(mainLogInfo->stopRun, freeMem);
+        } else if (!useDiffEstYears) {
+            for (site = 0; site < nActiveSites; site++) {
+                memcpy(
+                    &SW_Runs[site].RunIn.weathRunAllHist[yearIndex],
+                    &sw_template->RunIn.weathRunAllHist[nthYear],
+                    sizeof(SW_WEATHER_HIST)
+                );
+            }
+        }
 #else
         yearIndex = nthYear;
 
+        (void) sw_template;
         (void) tempVals;
 #endif
 
@@ -2306,11 +2326,14 @@ void SW_MKV_est_weath_gen_coeff(
             }
 
             yearWeath = &SW_Runs[site].RunIn.weathRunAllHist[yearIndex];
-#if !defined(SWNETCDF)
+
+#if defined(SWNETCDF)
+            if (readText && useDiffEstYears) {
+#else
             if (useDiffEstYears) {
+#endif
                 yearWeath = &tempAllHist[yearIndex];
             }
-#endif
 
             TimeInt week = 0;
 
@@ -2377,9 +2400,7 @@ void SW_MKV_est_weath_gen_coeff(
 freeMem:
     handle_SW_WGEN_COEFF_INFO(dealloc, nActiveSites, &coeffInfo, mainLogInfo);
 
-#if !defined(SWNETCDF)
     if (!isnull(tempAllHist)) {
         deallocateAllWeather(&tempAllHist);
     }
-#endif
 }

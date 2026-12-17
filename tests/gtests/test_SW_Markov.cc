@@ -34,8 +34,9 @@ extern IntU (*test_impute_u_cov_values_mean)(
 namespace {
 #if !defined(SWNETCDF)
 void estimate_weather_coefficients(
-    SW_DOMAIN *domain,
-    SW_RUN *run,
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *sw_template,
+    SW_RUN *SW_Run,
     char *typeCFTemp,
     char *imputeType,
     IntU imputeSpan,
@@ -46,14 +47,15 @@ void estimate_weather_coefficients(
     sw_init_logs(NULL, &siteLog);
     sw_init_logs(NULL, &mainLog);
 
-    if (isnull(run->MarkovIn.wetprob)) {
-        allocateMKV(&run->MarkovIn, &mainLog);
+    if (isnull(SW_Run->MarkovIn.wetprob)) {
+        allocateMKV(&SW_Run->MarkovIn, &mainLog);
         sw_fail_on_error(ROOT_PROC, &mainLog);
     }
 
     SW_MKV_est_weath_gen_coeff(
-        domain,
-        run,
+        SW_Domain,
+        sw_template,
+        SW_Run,
         NULL,
         1,
         SW2_WET_LIMIT_CM,
@@ -105,7 +107,13 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromHistoricalWeather) {
     const double tol = 1e-6;
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, typeCFTemp, imputeType, 0, swFALSE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        typeCFTemp,
+        imputeType,
+        0,
+        swFALSE
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.764705, tol);
@@ -152,7 +160,13 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
     SW_Domain.SW_ConstInfo.WeatherIn.estYrEnd = 1990;
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, typeCFTemp, imputeType, 0, swFALSE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        typeCFTemp,
+        imputeType,
+        0,
+        swFALSE
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.85714286, tol);
@@ -188,7 +202,13 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
     SW_Domain.SW_ConstInfo.WeatherIn.estYrEnd = 2010;
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, typeCFTemp, imputeType, 0, swFALSE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        typeCFTemp,
+        imputeType,
+        0,
+        swFALSE
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.85714286, tol);
@@ -239,7 +259,7 @@ TEST_F(
     double dryMinOffset;
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, allType, imputeType, 0, swFALSE
+        &SW_Domain, &SW_Run_Template, &SW_Run, allType, imputeType, 0, swFALSE
     );
     wetMaxOffset = SW_Run.MarkovIn.cfxw[0];
     wetMinOffset = SW_Run.MarkovIn.cfnw[0];
@@ -247,7 +267,7 @@ TEST_F(
     dryMinOffset = SW_Run.MarkovIn.cfnd[0];
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, noneType, imputeType, 0, swFALSE
+        &SW_Domain, &SW_Run_Template, &SW_Run, noneType, imputeType, 0, swFALSE
     );
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxw[0], 0.);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxd[0], 0.);
@@ -255,7 +275,7 @@ TEST_F(
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnd[0], 0.);
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, wetType, imputeType, 0, swFALSE
+        &SW_Domain, &SW_Run_Template, &SW_Run, wetType, imputeType, 0, swFALSE
     );
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxw[0], wetMaxOffset);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnw[0], wetMinOffset);
@@ -263,7 +283,7 @@ TEST_F(
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnd[0], 0.);
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, dryType, imputeType, 0, swFALSE
+        &SW_Domain, &SW_Run_Template, &SW_Run, dryType, imputeType, 0, swFALSE
     );
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxd[0], dryMaxOffset);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnd[0], dryMinOffset);
@@ -307,7 +327,7 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     }
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, allType, noImputation, 0, swTRUE
+        &SW_Domain, &SW_Run_Template, &SW_Run, allType, noImputation, 0, swTRUE
     );
     EXPECT_TRUE(missing(SW_Run.MarkovIn.u_cov[week][0]));
 
@@ -321,13 +341,25 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     expectedTmaxMeanSpan5 /= 10.;
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, allType, meanImputation, 1, swTRUE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        allType,
+        meanImputation,
+        1,
+        swTRUE
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.u_cov[week][0], expectedTmaxMean, 1e-6);
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, allType, meanImputation, 5, swTRUE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        allType,
+        meanImputation,
+        5,
+        swTRUE
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.u_cov[week][0], expectedTmaxMeanSpan5, 1e-6);
@@ -344,7 +376,7 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     }
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, allType, noImputation, 0, swTRUE
+        &SW_Domain, &SW_Run_Template, &SW_Run, allType, noImputation, 0, swTRUE
     );
     EXPECT_TRUE(missing(SW_Run.MarkovIn.avg_ppt[missingPptDoy]));
 
@@ -358,12 +390,24 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     expectedPptMeanSpan5 /= 10.;
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, allType, meanImputation, 1, swTRUE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        allType,
+        meanImputation,
+        1,
+        swTRUE
     );
     EXPECT_NEAR(SW_Run.MarkovIn.avg_ppt[missingPptDoy], expectedPptMean, 1e-6);
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run, allType, meanImputation, 5, swTRUE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        allType,
+        meanImputation,
+        5,
+        swTRUE
     );
     EXPECT_NEAR(
         SW_Run.MarkovIn.avg_ppt[missingPptDoy], expectedPptMeanSpan5, 1e-6
@@ -382,7 +426,13 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
             weather[year].ppt[wrapDoy] = SW_MISSING;
         }
         estimate_weather_coefficients(
-            &SW_Domain, &SW_Run, allType, noImputation, 0, swTRUE
+            &SW_Domain,
+            &SW_Run_Template,
+            &SW_Run,
+            allType,
+            noImputation,
+            0,
+            swTRUE
         );
         EXPECT_TRUE(missing(SW_Run.MarkovIn.avg_ppt[wrapDoy]));
 
@@ -396,7 +446,13 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
         expectedWrappedPptMean /= 10.;
 
         estimate_weather_coefficients(
-            &SW_Domain, &SW_Run, allType, meanImputation, 5, swTRUE
+            &SW_Domain,
+            &SW_Run_Template,
+            &SW_Run,
+            allType,
+            meanImputation,
+            5,
+            swTRUE
         );
 
         EXPECT_NEAR(

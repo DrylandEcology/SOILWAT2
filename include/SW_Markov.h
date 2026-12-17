@@ -58,6 +58,7 @@ void SW_MKV_setup(
 
 void SW_MKV_est_weath_gen_coeff(
     SW_DOMAIN *SW_Domain,
+    SW_RUN *sw_template,
     SW_RUN *SW_Runs,
     double *tempVals,
     size_t nActiveSites,
