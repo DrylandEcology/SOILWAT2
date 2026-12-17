@@ -18,6 +18,10 @@
 0                       # Estimate weather generator coefficients from available weather
 none                    # Imputation method to use on missing estimated weather generator coefficients if estimation is enabled (options: none - default, mean)
 
+0                       # Use observed weather data for weather generator coefficients that are different from those mentioned in the file "domain.in"
+1980                    # Start year of weather generator coefficient estimations of weather coefficients want to mimic
+2010                    # End year of weather generator coefficient estimations of weather coefficients want to mimic
+
 #--- Flags to fix small problems in weather inputs
 0           # Swap min/max if min > max (air temperature, relative humidity)
 0           # Reset percentages to 100% if > 100% (relative humidity, cloud cover)

@@ -1296,6 +1296,8 @@ If missing, set values to #SW_MISSING.
 @param[in] n_years Number of years in simulation
 @param[in] use_weathergenerator_only A boolean; if #swFALSE, code attempts
 to read weather files from disk.
+@param[in] estWeathGenCoeff Weather generator coefficients will be estimated
+from observed data
 @param[in] txtWeatherPrefix File name of weather data without extension.
 @param[in] use_cloudCoverMonthly A boolean; if #swTRUE, function will
     interpolate mean monthly values provided by \p cloudcov to daily time
@@ -1332,6 +1334,7 @@ void readAllWeather(
     unsigned int startYear,
     unsigned int n_years,
     Bool use_weathergenerator_only,
+    Bool estWeathGenCoeff,
     char txtWeatherPrefix[],
     Bool use_cloudCoverMonthly,
     Bool use_humidityMonthly,
@@ -1380,7 +1383,7 @@ void readAllWeather(
         );
 
         // Read daily weather values from disk
-        if (!use_weathergenerator_only) {
+        if (!use_weathergenerator_only || estWeathGenCoeff) {
             read_weather_hist(
                 year,
                 tempWeatherHist[yearIndex],
@@ -1397,7 +1400,7 @@ void readAllWeather(
         }
     }
 
-    if (!use_weathergenerator_only) {
+    if (!use_weathergenerator_only || estWeathGenCoeff) {
         SW_WTH_setWeatherValues(
             startYear,
             n_years,
@@ -2954,7 +2957,7 @@ void SW_WTH_setup(
     LOG_INFO *LogInfo
 ) {
     /* =================================================== */
-    const int nitems1 = 30;
+    const int nitems1 = 33;
     const int nitems = nitems1 + MAX_MONTHS;
     FILE *f;
     int lineno = 0;
@@ -3084,94 +3087,121 @@ void SW_WTH_setup(
             break;
 
         case 7:
-            SW_WeatherIn->fixWeatherData[idFixMINMAX] = itob(inBufintRes);
+            SW_WeatherIn->estWGenCoeffWithDiffYearRange = itob(inBufintRes);
             break;
 
         case 8:
-            SW_WeatherIn->fixWeatherData[idFixPERCENT] = itob(inBufintRes);
+            SW_WeatherIn->estYrStart = (TimeInt) inBufintRes;
             break;
 
         case 9:
-            SW_WeatherIn->fixWeatherData[idFixMAXRSDS] = itob(inBufintRes);
+            SW_WeatherIn->estYrEnd = (TimeInt) inBufintRes;
+
+            if (SW_WeatherIn->estWGenCoeffWithDiffYearRange &&
+                SW_WeatherIn->estYrEnd < SW_WeatherIn->estYrStart) {
+
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Weather generator coefficient estimation start year "
+                    "> end year (%u > %u).",
+                    SW_WeatherIn->estYrStart,
+                    SW_WeatherIn->estYrEnd
+                );
+
+                goto closeFile;
+            }
             break;
 
         case 10:
-            SW_WeatherIn->use_cloudCoverMonthly = itob(inBufintRes);
+            SW_WeatherIn->fixWeatherData[idFixMINMAX] = itob(inBufintRes);
             break;
 
         case 11:
-            SW_WeatherIn->use_windSpeedMonthly = itob(inBufintRes);
+            SW_WeatherIn->fixWeatherData[idFixPERCENT] = itob(inBufintRes);
             break;
 
         case 12:
-            SW_WeatherIn->use_humidityMonthly = itob(inBufintRes);
+            SW_WeatherIn->fixWeatherData[idFixMAXRSDS] = itob(inBufintRes);
             break;
 
         case 13:
-            SW_WeatherIn->use_shortWaveRadMonthly = itob(inBufintRes);
+            SW_WeatherIn->use_cloudCoverMonthly = itob(inBufintRes);
             break;
 
         case 14:
-            SW_WeatherIn->dailyInputFlags[TEMP_MAX] = itob(inBufintRes);
+            SW_WeatherIn->use_windSpeedMonthly = itob(inBufintRes);
             break;
 
         case 15:
-            SW_WeatherIn->dailyInputFlags[TEMP_MIN] = itob(inBufintRes);
+            SW_WeatherIn->use_humidityMonthly = itob(inBufintRes);
             break;
 
         case 16:
-            SW_WeatherIn->dailyInputFlags[PPT] = itob(inBufintRes);
+            SW_WeatherIn->use_shortWaveRadMonthly = itob(inBufintRes);
             break;
 
         case 17:
-            SW_WeatherIn->dailyInputFlags[CLOUD_COV] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[TEMP_MAX] = itob(inBufintRes);
             break;
 
         case 18:
-            SW_WeatherIn->dailyInputFlags[WIND_SPEED] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[TEMP_MIN] = itob(inBufintRes);
             break;
 
         case 19:
-            SW_WeatherIn->dailyInputFlags[WIND_EAST] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[PPT] = itob(inBufintRes);
             break;
 
         case 20:
-            SW_WeatherIn->dailyInputFlags[WIND_NORTH] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[CLOUD_COV] = itob(inBufintRes);
             break;
 
         case 21:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_SPEED] = itob(inBufintRes);
             break;
 
         case 22:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID_MAX] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_EAST] = itob(inBufintRes);
             break;
 
         case 23:
-            SW_WeatherIn->dailyInputFlags[REL_HUMID_MIN] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[WIND_NORTH] = itob(inBufintRes);
             break;
 
         case 24:
-            SW_WeatherIn->dailyInputFlags[SPEC_HUMID] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID] = itob(inBufintRes);
             break;
 
         case 25:
-            SW_WeatherIn->dailyInputFlags[TEMP_DEWPOINT] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID_MAX] = itob(inBufintRes);
             break;
 
         case 26:
-            SW_WeatherIn->dailyInputFlags[ACTUAL_VP] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[REL_HUMID_MIN] = itob(inBufintRes);
             break;
 
         case 27:
-            SW_WeatherIn->dailyInputFlags[SHORT_WR] = itob(inBufintRes);
+            SW_WeatherIn->dailyInputFlags[SPEC_HUMID] = itob(inBufintRes);
             break;
 
         case 28:
-            SW_WeatherIn->desc_rsds = (unsigned int) inBufintRes;
+            SW_WeatherIn->dailyInputFlags[TEMP_DEWPOINT] = itob(inBufintRes);
             break;
 
         case 29:
+            SW_WeatherIn->dailyInputFlags[ACTUAL_VP] = itob(inBufintRes);
+            break;
+
+        case 30:
+            SW_WeatherIn->dailyInputFlags[SHORT_WR] = itob(inBufintRes);
+            break;
+
+        case 31:
+            SW_WeatherIn->desc_rsds = (unsigned int) inBufintRes;
+            break;
+
+        case 32:
             if (inBufintRes != 0 && inBufintRes != 1) {
                 LogError(
                     LogInfo,
@@ -3619,6 +3649,7 @@ void SW_WTH_read(
             SW_WeatherIn->startYear,
             SW_WeatherIn->n_years,
             SW_WeatherIn->use_weathergenerator_only,
+            SW_WeatherIn->estWeathGenCoeff,
             SW_WeatherIn->name_prefix,
             SW_WeatherIn->use_cloudCoverMonthly,
             SW_WeatherIn->use_humidityMonthly,

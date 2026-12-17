@@ -139,6 +139,85 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromHistoricalWeather) {
 #endif
 }
 
+TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
+#if defined(SWNETCDF)
+    GTEST_SKIP() << "Disabled in SWNETCDF/SWMPI mode";
+#else
+    char typeCFTemp[] = "all";
+    char imputeType[] = "none";
+    const double tol = 1e-6;
+
+    SW_Domain.SW_ConstInfo.WeatherIn.estWGenCoeffWithDiffYearRange = swTRUE;
+    SW_Domain.SW_ConstInfo.WeatherIn.estYrStart = 1980;
+    SW_Domain.SW_ConstInfo.WeatherIn.estYrEnd = 1990;
+
+    estimate_weather_coefficients(
+        &SW_Domain, &SW_Run, typeCFTemp, imputeType, 0, swFALSE
+    );
+
+    EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.85714286, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.dryprob[0], 0., tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.avg_ppt[0], 0.28142857, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.std_ppt[0], 0.33047585, tol);
+
+#if defined(SW_WEEKDAYS) && SW_WEEKDAYS == PENTAD
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.46054545, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -17.60490909, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 29.25631266, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 27.96547505, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 27.96547505, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 37.86269582, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.37687879, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -0.45225455, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 1.78990909, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -2.14789091, tol);
+#else
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.36818182, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -17.07298701, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 26.38264402, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 26.13120945, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 26.13120945, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 38.46745280, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.32655391, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -0.41299465, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 1.88298701, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -2.38142475, tol);
+#endif
+
+    SW_Domain.SW_ConstInfo.WeatherIn.estYrStart = 1995;
+    SW_Domain.SW_ConstInfo.WeatherIn.estYrEnd = 2010;
+
+    estimate_weather_coefficients(
+        &SW_Domain, &SW_Run, typeCFTemp, imputeType, 0, swFALSE
+    );
+
+    EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.85714286, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.dryprob[0], 0.375, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.avg_ppt[0], 0.28333333, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.std_ppt[0], 0.28913665, tol);
+
+#if defined(SW_WEEKDAYS) && SW_WEEKDAYS == PENTAD
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -2.7905, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -15.04475, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 18.83977949, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 23.65568873, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 23.65568873, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 38.73723538, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.62030769, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -1.152, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 1.93417308, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -3.59203571, tol);
+#else
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.04366071, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -15.32017857, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 17.72359819, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 22.06304529, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 22.06304529, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 37.57409186, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.59957621, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -1.03829051, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 1.96736167, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -3.40689460, tol);
 #endif
 #endif
 }

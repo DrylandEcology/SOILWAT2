@@ -6111,6 +6111,13 @@ holds basic information about input files and values
 @param[in] startYr Start year of the simulation
 @param[in] endYr End year of the simulation
 @param[in] lastDoy Last day of year in last year of simulation
+@param[in] estStartYr Start year of weather generator coefficient estimation
+(used if "estWeathGenCoeff" is enabled)
+@param[in] estEndYr End year of weather generator coefficient estimation
+(used if "estWeathGenCoeff" is enabled)
+@param[in] estWeathGenCoeff Estimate weather generator coefficients
+@param[in] estWGenCoeffWithDiffYearRange Estimate weather generator
+coefficients using different years than those in the simulation run
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void calc_temporal_weather_indices(
@@ -6118,12 +6125,16 @@ static void calc_temporal_weather_indices(
     SW_PATH_INPUTS *SW_PathInputs,
     TimeInt startYr,
     TimeInt endYr,
+    TimeInt estStartYr,
+    TimeInt estEndYr,
     TimeInt lastDoy,
+    Bool estWeathGenCoeff,
+    Bool estWGenCoeffWithDiffYearRange,
     LOG_INFO *LogInfo
 ) {
 
     TimeInt year;
-    unsigned int fileIndex = SW_PathInputs->weathStartFileIndex;
+    unsigned int fileIndex = 0;
     int probeIndex = -1;
     int varIndex = 1;
     unsigned int weatherEnd;
@@ -6151,6 +6162,15 @@ static void calc_temporal_weather_indices(
     size_t timeSize = 0;
     int tempStart = -1;
     char *calOverride = NULL;
+
+    const TimeInt nYearsInWeathFiles =
+        SW_PathInputs->ncWeatherInStartEndYrs[numWeathFiles - 1][1] -
+        SW_PathInputs->ncWeatherInStartEndYrs[0][0] + 1;
+    const TimeInt startWeathYear = SW_PathInputs->ncWeatherInStartEndYrs[0][0];
+    const TimeInt endWeathYear =
+        SW_PathInputs->ncWeatherInStartEndYrs[numWeathFiles - 1][1];
+    const Bool checkEstRange =
+        (Bool) (estWeathGenCoeff && estWGenCoeffWithDiffYearRange);
 
     ut_system *system;
 
@@ -6181,15 +6201,24 @@ static void calc_temporal_weather_indices(
         &SW_PathInputs->ncWeatherStartEndIndices,
         numWeathFiles,
         &SW_PathInputs->numDaysInYear,
-        endYr - startYr + 1,
+        nYearsInWeathFiles,
         LogInfo
     );
     if (LogInfo->stopRun) {
         return; /* Exit function prematurely due to error */
     }
 
+    SW_PathInputs->nYearsWeathToStart = startYr - startWeathYear;
+    SW_PathInputs->nYearsWeathToEstStart = estStartYr - startWeathYear;
+
     /* Go through each year and get the indices within the input file(s) */
-    for (year = startYr; year <= endYr; year++) {
+    for (year = startWeathYear; year <= endWeathYear; year++) {
+        if ((year < startYr || year > endYr) &&
+            (!checkEstRange || (year < estStartYr || year > estEndYr))) {
+
+            continue;
+        }
+
         weatherEnd = SW_PathInputs->ncWeatherInStartEndYrs[fileIndex][1];
         lastYear = (Bool) (year == endYr);
 
@@ -6210,7 +6239,10 @@ static void calc_temporal_weather_indices(
 
             SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0] =
                 (unsigned int) tempStart;
-            fileIndex++;
+
+            while (SW_PathInputs->ncWeatherInStartEndYrs[fileIndex][1] < year) {
+                fileIndex++;
+            }
             nc_close(ncFileID);
 
             ncFileID = -1;
@@ -10590,6 +10622,7 @@ to convert input data to units the program can understand within the
 "inWeather" input key
 @param[in] yearIndex Index of the currently simulated year (base0) relative
 to the start year of the simulation period
+@param[in] year Year of weather to read-in
 @param[in] readTempPPTOnly Specifies if, when reading the weather,
     we only read max/min temperature and ppt (used for estimating
     weather generator coefficients)
@@ -10607,6 +10640,7 @@ static void read_weather_input(
     SW_WEATHER_INPUTS *SW_WeatherIn,
     sw_converter_t **weathConv,
     TimeInt yearIndex,
+    TimeInt year,
     Bool readTempPPTOnly,
     double *tempVals,
     LOG_INFO *siteLogs,
@@ -10624,7 +10658,6 @@ static void read_weather_input(
     int openNum;
     size_t start[3] = {0}; /* Up to three dimensions per variable */
     size_t count[3] = {0}; /* Up to three dimensions per variable */
-    TimeInt year = SW_Domain->SW_ConstInfo.ModelSim.year;
     int fIndex = 1;
     int varID = -1;
     int ncFileID = -1;
@@ -10968,6 +11001,9 @@ of type SW_RUN containing all information in the simulation
     temporal/spatial information for a set of simulation runs
 @param[in] readConstInfo A flag specifying if the function must only
 read in inputs values that are constant across time
+@param[in] callForEstWeathCoeff If a call to this function is for the
+purpose of estimating weather generator coefficients
+@param[in] year Year of weather to read-in
 @param[in] tempVals A temporary buffer to store any variable in
 @param[in] readTempPPTOnly Specifies if, when reading the weather,
     we only read max/min temperature and ppt (used for estimating
@@ -10983,6 +11019,9 @@ void SW_NCIN_read_inputs(
     SW_RUN *SW_Runs,
     SW_DOMAIN *SW_Domain,
     Bool readConstInfo,
+    Bool callForEstWeathCoeff,
+    TimeInt year,
+    size_t yearIdx,
     double *tempVals,
     Bool readTempPPTOnly,
     size_t nActiveSites,
@@ -10990,9 +11029,14 @@ void SW_NCIN_read_inputs(
     LOG_INFO *siteLogs,
     LOG_INFO *mainLogInfo
 ) {
+    const TimeInt nYearsWeathToEstStart =
+        SW_Domain->SW_PathInputs.nYearsWeathToEstStart;
+    const TimeInt nYearsWeathToStart =
+        SW_Domain->SW_PathInputs.nYearsWeathToStart;
     const Bool useWeathGenOnly =
         SW_Domain->SW_ConstInfo.WeatherIn.use_weathergenerator_only;
-    const size_t yearIdx = SW_Domain->SW_ConstInfo.ModelSim.yearIdx;
+    const Bool estWeathCoeff =
+        SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff;
     Bool **readInputs = SW_Domain->netCDFInput.readInVars;
     sw_converter_t ***convs = SW_Domain->netCDFInput.uconv;
     Bool readSpatial = readInputs[eSW_InSpatial][0];
@@ -11036,12 +11080,16 @@ void SW_NCIN_read_inputs(
             }
         }
 
-        if (!useWeathGenOnly) {
+        if (!useWeathGenOnly || (callForEstWeathCoeff && estWeathCoeff)) {
+            yearIdx += callForEstWeathCoeff ? nYearsWeathToEstStart :
+                                              nYearsWeathToStart;
+
             read_weather_input(
                 SW_Domain,
                 &SW_Domain->SW_ConstInfo.WeatherIn,
                 convs[eSW_InWeather],
                 yearIdx,
+                year,
                 readTempPPTOnly,
                 tempVals,
                 siteLogs,
@@ -12609,7 +12657,11 @@ checkForFail:
             &SW_Domain->SW_PathInputs,
             SW_Domain->startyr,
             SW_Domain->endyr,
+            SW_Domain->SW_ConstInfo.WeatherIn.estYrStart,
+            SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd,
             SW_Domain->endend,
+            SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff,
+            SW_Domain->SW_ConstInfo.WeatherIn.estWGenCoeffWithDiffYearRange,
             LogInfo
         );
         checkReturn(LogInfo->stopRun);

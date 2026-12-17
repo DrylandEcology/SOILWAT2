@@ -1301,7 +1301,17 @@ typedef struct {
         estWeathGenCoeff; /**< Estimate the weather generator coefficients
                                from available weather, instead of from
                                using values from mkv_prob.in and mkv_covar.in */
-    char imputeType[MAX_FILENAMESIZE];
+    char imputeType[MAX_FILENAMESIZE]; /**< Imputation method the user can
+                                          request if a finalized estimated
+                                          weather generator coefficient value is
+                                          missing - "none" or "mean" */
+
+    Bool estWGenCoeffWithDiffYearRange; /**< Use a different year range from the
+                                             simulation year range when
+                                           estimating weather generator
+                                           coefficients */
+    TimeInt estYrStart; /**< Start weather generator coefficient year */
+    TimeInt estYrEnd;   /**< End weather generator coefficient year */
 } SW_WEATHER_INPUTS;
 
 /* =================================================== */
@@ -1595,6 +1605,13 @@ typedef struct {
 
     /* Currently open weather file ID */
     int *openInWeathFileID;
+
+    TimeInt nYearsWeathToStart; /**< Number of years from the start of weather
+                                     files data to the first simulation year
+                                   (base0) */
+    TimeInt nYearsWeathToEstStart; /**< Number of years from the start of
+                                      weather files data to the first estimation
+                                      year (base0) */
 #endif
 } SW_PATH_INPUTS;
 

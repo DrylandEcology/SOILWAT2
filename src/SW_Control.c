@@ -196,6 +196,7 @@ static void init_all_runs(
     Bool fatalError = swTRUE;
 
 #if defined(SWNETCDF)
+    const Bool callForEstWeathCoeff = swFALSE;
     const Bool readConstInfo = swTRUE;
     const Bool readTempPPTOnly = swFALSE;
     const TimeInt copy_nWeathYears = 1;
@@ -240,6 +241,9 @@ static void init_all_runs(
         SW_Runs,
         SW_Domain,
         readConstInfo,
+        callForEstWeathCoeff,
+        SW_Domain->SW_ConstInfo.ModelSim.year,
+        SW_Domain->SW_ConstInfo.ModelSim.yearIdx,
         tempVals,
         readTempPPTOnly,
         nActiveSites,
@@ -872,6 +876,7 @@ static void fill_weather_blocks(
     const Bool lastIsFirstYr = (Bool) (SW_Domain->startyr == SW_Domain->endyr);
 
 #if defined(SWNETCDF)
+    const Bool callForEstWeathCoeff = swFALSE;
     const Bool readWeather =
         SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
     const Bool readConstInfo = swFALSE;
@@ -1074,6 +1079,9 @@ static void fill_weather_blocks(
                 SW_Runs,
                 SW_Domain,
                 readConstInfo,
+                callForEstWeathCoeff,
+                SW_Domain->SW_ConstInfo.ModelSim.year,
+                SW_Domain->SW_ConstInfo.ModelSim.yearIdx,
                 (double *) tempVals,
                 readTempPPTOnly,
                 nActiveSites,
@@ -1648,6 +1656,7 @@ static void prepare_next_day(
         SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
     const Bool readConstInfo = swFALSE;
     const Bool readTempPPTOnly = swFALSE;
+    const Bool callForEstWeathCoeff = swFALSE;
 
     WallTimeSpec tsr;
     Bool ok_tsr = swFALSE;
@@ -1720,6 +1729,9 @@ static void prepare_next_day(
                 SW_Runs,
                 SW_Domain,
                 readConstInfo,
+                callForEstWeathCoeff,
+                SW_Domain->SW_ConstInfo.ModelSim.year,
+                SW_Domain->SW_ConstInfo.ModelSim.yearIdx,
                 (double *) tempVals,
                 readTempPPTOnly,
                 SW_Domain->nActiveSuidsProc,

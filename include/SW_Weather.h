@@ -220,6 +220,7 @@ void readAllWeather(
     unsigned int startYear,
     unsigned int n_years,
     Bool use_weathergenerator_only,
+    Bool estWeathGenCoeff,
     char txtWeatherPrefix[],
     Bool use_cloudCoverMonthly,
     Bool use_humidityMonthly,
