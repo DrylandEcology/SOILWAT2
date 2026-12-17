@@ -419,6 +419,38 @@ static void report_sim_start(SW_DOMAIN *SW_Domain, int worldSize) {
 
 #if defined(SOILWAT) && defined(SWNETCDF)
 /**
+@brief Report that this program run continues from a cache file
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[in] cacheFileName Name of the program's generated cache file
+@param[in] year Calendar year of the first day to be simulated
+@param[in] doy Day of year [1-366] of the first day to be simulated
+*/
+static void report_cache_restart(
+    const SW_DOMAIN *SW_Domain,
+    const char *cacheFileName,
+    TimeInt year,
+    TimeInt doy
+) {
+    char reportStr[MAX_FILENAMESIZE] = "\0";
+
+    if (SW_Domain->rank == ROOT_PROC) {
+        snprintf(
+            reportStr,
+            MAX_FILENAMESIZE,
+            "continues on day %u (%04u-%03u) from cache file '%s' ...",
+            SW_Domain->startSimDay,
+            year,
+            doy,
+            cacheFileName
+        );
+
+        SW_MSG_ROOT(reportStr, SW_Domain->rank);
+    }
+}
+
+/**
 @brief Display the number of years that have been simulated by using
 a displace of consecutive periods
 
@@ -2321,6 +2353,10 @@ void SW_CTL_RunSimSet(
     }
 
 #if defined(SWNETCDF)
+    if (progRestart && main_LogInfo->printProgressMsg) {
+        report_cache_restart(SW_Domain, cacheFileName, *year, *doy);
+    }
+
     nYears = *year - SW_Domain->startyr;
     display_yearly_progress(
         SW_Domain->rank,
