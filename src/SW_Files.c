@@ -68,6 +68,7 @@ static FILE *create_logfile(int rank, const char *fileName, LOG_INFO *LogInfo) {
 
 #if defined(SWMPI)
     char *fileNamePtr = NULL;
+    int resSNP;
 
     char logBuffer[LARGE_VALUE] = "\0";
     char dir[MAX_FILENAMESIZE] = "\0";
@@ -78,9 +79,17 @@ static FILE *create_logfile(int rank, const char *fileName, LOG_INFO *LogInfo) {
     DirName(fileName, dir, LogInfo);
     checkJumpToLabel(LogInfo->stopRun, returnFunc);
 
-    failed = swFALSE;
+    resSNP = snprintf(
+        logBuffer, sizeof logBuffer, "%srank_%d_%s", dir, rank, baseName
+    );
+    if (resSNP < 0 || (unsigned) resSNP >= (sizeof logBuffer)) {
+        LogError(
+            LogInfo, LOGERROR, "Log file name is too long: '%s'.", logBuffer
+        );
+        goto returnFunc;
+    }
 
-    snprintf(logBuffer, sizeof logBuffer, "%srank_%d_%s", dir, rank, baseName);
+    failed = swFALSE;
 
     fileNamePtr = logBuffer;
 

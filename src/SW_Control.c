@@ -402,7 +402,7 @@ static void report_sim_start(SW_DOMAIN *SW_Domain, int worldSize) {
     char reportStr[MAX_FILENAMESIZE] = "\0";
 
     if (SW_Domain->rank == ROOT_PROC) {
-        snprintf(
+        (void) snprintf(
             reportStr,
             MAX_FILENAMESIZE,
             "is running simulations across the domain (%zu active sites) with "
@@ -436,7 +436,7 @@ static void report_cache_restart(
     char reportStr[MAX_FILENAMESIZE] = "\0";
 
     if (SW_Domain->rank == ROOT_PROC) {
-        snprintf(
+        (void) snprintf(
             reportStr,
             MAX_FILENAMESIZE,
             "continues on day %u (%04u-%03u) from cache file '%s' ...",

@@ -98,7 +98,7 @@ void SW_MPI_Fail(int rank, int failType, char *mpiErrStr) {
         failStr = (char *) compFail;
         break;
     default: // SW_MPI_FAIL_MPI
-        snprintf(
+        (void) snprintf(
             mpiFail,
             sizeof(mpiFail),
             "%s \"%s\".",
