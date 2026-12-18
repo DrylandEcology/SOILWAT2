@@ -98,7 +98,7 @@ vegtype variable forb and forb.cov.fCover
 #include "include/SW_Defines.h" // for ForEachVegType, NVEGTYPES, SW_SHRUB
 #include "include/SW_Files.h"   // for eVegProd
 #include "include/SW_Weather.h" // for deallocateClimateStructs, alloca...
-#include "include/Times.h"      // for interpolate_monthlyValues, Jan, Dec
+#include "include/Times.h"      // for interpolate_monthlyValues, Time_init_m...
 #include <math.h>               // for log, pow
 #include <stdio.h>              // for sscanf, NULL, FILE
 #include <stdlib.h>             // for free
@@ -118,33 +118,6 @@ const char *const key2veg[NVEGTYPES] = {
 /* =================================================== */
 /*             Local Function Definitions              */
 /* --------------------------------------------------- */
-
-/**
-@brief Allocate co2_multipliers for the current simulation run
-
-@param[in] veg Array of size NVEGTYPES of type VegType describing
-all NVEGTYPES vegetation types through simulation-specific inputs;
-return struct with allocated co2_multiplier arrays
-Return arrays with allocated memory
-@param[in] n_years Number of years in simulation
-@param[out] LogInfo Holds information on warnings and errors
-*/
-static void alloc_co2(VegTypeSim veg[], size_t n_years, LOG_INFO *LogInfo) {
-    int vegIndex;
-    int co2Arr;
-    const int nco2Arr = 2;
-
-    ForEachVegType(vegIndex) {
-        for (co2Arr = 0; co2Arr < nco2Arr; co2Arr++) {
-            veg[vegIndex].co2_multipliers[co2Arr] = (double *) Mem_Malloc(
-                sizeof(double) * n_years, "alloc_co2", LogInfo
-            );
-            if (LogInfo->stopRun) {
-                return;
-            }
-        }
-    }
-}
 
 /**
 @brief Moving window of long-term mean temperature
@@ -205,6 +178,35 @@ static void calc_annTempLongAvg(
 /* --------------------------------------------------- */
 
 /**
+@brief Allocate co2_multipliers for the current simulation run
+
+@param[out] VegProdSim Struct of type SW_VEGPROD_SIM holding vegetation
+production simulation information; Return arrays with allocated
+"co2_multiplier" memory
+@param[in] n_years Number of years in simulation
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_VPD_alloc_co2(
+    SW_VEGPROD_SIM *VegProdSim, size_t n_years, LOG_INFO *LogInfo
+) {
+    int vegIndex;
+    int co2Arr;
+    const int nco2Arr = 2;
+
+    ForEachVegType(vegIndex) {
+        for (co2Arr = 0; co2Arr < nco2Arr; co2Arr++) {
+            VegProdSim->veg.co2_multipliers[vegIndex][co2Arr] =
+                (double *) Mem_Malloc(
+                    sizeof(double) * n_years, "SW_VPD_alloc_co2", LogInfo
+                );
+            if (LogInfo->stopRun) {
+                return;
+            }
+        }
+    }
+}
+
+/**
 @brief Allocate dynamic arrays to hold up to n years worth of yearly history
 of values
 
@@ -216,7 +218,7 @@ used and/or modified mainly during simulation runs; dynamic arrays will be
 updated within this struct
 @param[out] LogInfo Holds information on warnings and errors
 */
-void alloc_nyear_arrays(
+void SW_VPD_alloc_nyear_arrays(
     TimeInt n_years,
     Bool annTempOnly,
     SW_VEGPROD_SIM *SW_VegProdSim,
@@ -240,7 +242,7 @@ void alloc_nyear_arrays(
 
     for (index = 0; index < numArrays; index++) {
         *(allocArray[index]) = (double *) Mem_Malloc(
-            sizeof(double) * n_years, "alloc_nyear_arrays()", LogInfo
+            sizeof(double) * n_years, "SW_VPD_alloc_nyear_arrays()", LogInfo
         );
         if (LogInfo->stopRun) {
             return;
@@ -442,7 +444,18 @@ void calc_yearly_hist_vals(
     TimeInt mon = 0;
     TimeInt nDaysYr = SW_ModelSim->cum_monthdays[MAX_MONTHS - 1];
 
-    for (doy = 0; doy < SW_ModelSim->lastdoy; doy++) {
+    if (!annTempOnly) {
+        /* Reset annual sums before accumulation;
+           the element may hold a value restored from a cache file */
+        SW_VegProdSim->annPrecip[yearIndex] = 0.;
+        SW_VegProdSim->annWaterDef[yearIndex] = 0.;
+        SW_VegProdSim->annWetDegDays[yearIndex] = 0.;
+    }
+
+    // All days of the calendar year, also in a partial first or last
+    // simulation year (days outside the output period are filled from a
+    // complete year if missing, see fill_weather_blocks())
+    for (doy = 0; doy < nDaysYr; doy++) {
         // Check if this day is a new month
         if (doy == SW_ModelSim->cum_monthdays[mon]) {
             // Increment monthly index to move to the next month
@@ -1235,12 +1248,12 @@ void update_veg_yearly(
         // Update vegetation values
         calc_CONUS_vegcov_2025(SW_SoilSim, SW_VegProdSim, RelAbundanceL0);
 
-        SW_VegProdRunIn->veg[SW_TREENL].cov.fCover = RelAbundanceL0[0];
-        SW_VegProdRunIn->veg[SW_TREEBL].cov.fCover = RelAbundanceL0[1];
-        SW_VegProdRunIn->veg[SW_SHRUB].cov.fCover = RelAbundanceL0[2];
-        SW_VegProdRunIn->veg[SW_FORBS].cov.fCover = RelAbundanceL0[3];
-        SW_VegProdRunIn->veg[SW_GRASS3].cov.fCover = RelAbundanceL0[4];
-        SW_VegProdRunIn->veg[SW_GRASS4].cov.fCover = RelAbundanceL0[5];
+        SW_VegProdRunIn->veg.cov[SW_TREENL].fCover = RelAbundanceL0[0];
+        SW_VegProdRunIn->veg.cov[SW_TREEBL].fCover = RelAbundanceL0[1];
+        SW_VegProdRunIn->veg.cov[SW_SHRUB].fCover = RelAbundanceL0[2];
+        SW_VegProdRunIn->veg.cov[SW_FORBS].fCover = RelAbundanceL0[3];
+        SW_VegProdRunIn->veg.cov[SW_GRASS3].fCover = RelAbundanceL0[4];
+        SW_VegProdRunIn->veg.cov[SW_GRASS4].fCover = RelAbundanceL0[5];
 
         SW_VegProdRunIn->bare_cov.fCover = RelAbundanceL0[6];
     }
@@ -1249,8 +1262,10 @@ void update_veg_yearly(
 /**
 @brief Reads file for SW_VegProdIn
 
-@param[in,out] SW_VegProdIn Struct of type SW_VEGPROD_INPUTS describing surface
-    cover conditions in the simulation
+@param[in,out] SW_VegProdIn Struct of type SW_VEGPROD_INPUTS describing
+    site-independent surface cover conditions in the simulation
+@param[in,out] SW_VegProdSim Struct of type SW_VEGPROD_INPUTS describing
+    site-dependent surface cover conditions in the simulation
 @param[in,out] SW_VegProdRunIn Struct of type SW_VEGPROD_RUN_INPUTS that
     holds run-specific input information about vegetation production
 @param[in] txtInFiles Array of program in/output files
@@ -1258,6 +1273,7 @@ void update_veg_yearly(
 */
 void SW_VPD_read(
     SW_VEGPROD_INPUTS *SW_VegProdIn,
+    SW_VEGPROD_SIM *SW_VegProdSim,
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
     char *txtInFiles[],
     LOG_INFO *LogInfo
@@ -1265,6 +1281,9 @@ void SW_VPD_read(
     /* =================================================== */
 
     const char *const lineErrStrings[] = {
+        "Select method for vegetation composition and biomass",
+        "Number of years over which long-term climate predictors",
+        "Number of years over which short-term climate predictors",
         "vegetation type components",
         "albedo values",
         "extinction coefficient for light attenuation",
@@ -1277,8 +1296,8 @@ void SW_VPD_read(
         "interception parameter kdead(veg)",
         "litter interception parameter kSmax(litter)",
         "parameter for partitioning of bare-soil evaporation and transpiration",
-        "parameter for Parameter for scaling and limiting bare soil ",
-        "evaporation rate",
+        ("parameter for Parameter for scaling and limiting bare soil "
+         "evaporation rate"),
         "shade scale",
         "shade max dead biomass",
         "shade xinflec",
@@ -1322,6 +1341,7 @@ void SW_VPD_read(
     char bareGroundStr[20] = {'\0'};
     const int numMonthVals = 4;
     int expectedNumInVals;
+    Bool singleInput;
 
     MyFileName = txtInFiles[eVegProd];
     f = OpenFile(MyFileName, "r", LogInfo);
@@ -1329,15 +1349,15 @@ void SW_VPD_read(
         return; // Exit function prematurely due to error
     }
 
-    while (GetALine(f, inbuf, MAX_FILENAMESIZE)) {
+    while (GetALine(f, inbuf, MAX_FILENAMESIZE, LogInfo)) {
         lineno++;
 
         if (lineno <= line_help) {
-            if ((lineno >= 1 && lineno <= 3) || lineno == 35 || lineno == 36) {
-
+            singleInput = (Bool) ((lineno >= 1 && lineno <= 3) ||
+                                  lineno == 35 || lineno == 36);
+            if (singleInput) {
                 x = sscanf(inbuf, "%19s", vegStrs[0]);
                 expectedNumInVals = 1;
-
             } else {
                 // Inputs must match order of veg types 0..NVEGTYPES
                 x = sscanf(
@@ -1353,7 +1373,24 @@ void SW_VPD_read(
                 );
 
                 expectedNumInVals = (lineno >= 6) ? NVEGTYPES : NVEGTYPES + 1;
+            }
 
+            if (x != expectedNumInVals) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Invalid input %s in '%s': "
+                    "found n = %d values but expected %d on input line %d",
+                    lineErrStrings[lineno - 1],
+                    MyFileName,
+                    x,
+                    expectedNumInVals,
+                    lineno
+                );
+                goto closeFile;
+            }
+
+            if (!singleInput) {
                 ForEachVegType(k) {
                     help_veg[k] = sw_strtod(vegStrs[k], MyFileName, LogInfo);
                     if (LogInfo->stopRun) {
@@ -1368,21 +1405,6 @@ void SW_VPD_read(
                         goto closeFile;
                     }
                 }
-            }
-
-            if (x != expectedNumInVals) {
-                LogError(
-                    LogInfo,
-                    LOGERROR,
-                    "Invalid input %s in '%s': "
-                    "found n = %d values but expected %d on input line %d",
-                    lineErrStrings[lineno],
-                    MyFileName,
-                    x,
-                    expectedNumInVals,
-                    lineno
-                );
-                goto closeFile;
             }
 
             switch (lineno) {
@@ -1400,6 +1422,30 @@ void SW_VPD_read(
                     LogError(
                         LogInfo, LOGERROR, "'veg_method' must be 0, 1 or 2."
                     );
+                }
+
+#if defined(STEPWAT)
+                // STEPWAT2 sets vegetation cover every year
+                if (SW_VegProdIn->veg_method != VEG_METHOD_FILE) {
+                    LogError(
+                        LogInfo,
+                        LOGERROR,
+                        "'veg_method' must be 0 with STEPWAT2."
+                    );
+                }
+#elif defined(SWNETCDF)
+                // Weather is read one year at a time
+                if (SW_VegProdIn->veg_method == VEG_METHOD_LONG_EST) {
+                    LogError(
+                        LogInfo,
+                        LOGERROR,
+                        "'veg_method' 1 (vegetation estimated from climate) "
+                        "is not available with netCDF-based modes."
+                    );
+                }
+#endif
+                if (LogInfo->stopRun) {
+                    goto closeFile;
                 }
 
                 break;
@@ -1448,7 +1494,7 @@ void SW_VPD_read(
             /* fractions of vegetation types */
             case 4:
                 ForEachVegType(k) {
-                    SW_VegProdRunIn->veg[k].cov.fCover = help_veg[k];
+                    SW_VegProdRunIn->veg.cov[k].fCover = help_veg[k];
                 }
                 SW_VegProdRunIn->bare_cov.fCover = help_bareGround;
                 break;
@@ -1456,65 +1502,65 @@ void SW_VPD_read(
             /* albedo */
             case 5:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].cov.albedo = help_veg[k];
+                    SW_VegProdIn->veg.cov[k].albedo = help_veg[k];
                 }
                 SW_VegProdIn->bare_cov.albedo = help_bareGround;
                 break;
 
             case 6:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].kExtVegAlbedo = help_veg[k];
+                    SW_VegProdIn->veg.kExtVegAlbedo[k] = help_veg[k];
                 }
                 break;
 
             /* canopy height */
             case 7:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].cnpy.xinflec = help_veg[k];
+                    SW_VegProdIn->veg.cnpy[k].xinflec = help_veg[k];
                 }
                 break;
 
             case 8:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].cnpy.yinflec = help_veg[k];
+                    SW_VegProdIn->veg.cnpy[k].yinflec = help_veg[k];
                 }
                 break;
 
             case 9:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].cnpy.range = help_veg[k];
+                    SW_VegProdIn->veg.cnpy[k].range = help_veg[k];
                 }
                 break;
 
             case 10:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].cnpy.slope = help_veg[k];
+                    SW_VegProdIn->veg.cnpy[k].slope = help_veg[k];
                 }
                 break;
 
             case 11:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].canopy_height_constant = help_veg[k];
+                    SW_VegProdIn->veg.canopy_height_constant[k] = help_veg[k];
                 }
                 break;
 
             /* vegetation interception parameters */
             case 12:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].veg_kSmax = help_veg[k];
+                    SW_VegProdIn->veg.veg_kSmax[k] = help_veg[k];
                 }
                 break;
 
             case 13:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].veg_kdead = help_veg[k];
+                    SW_VegProdIn->veg.veg_kdead[k] = help_veg[k];
                 }
                 break;
 
             /* litter interception parameters */
             case 14:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].lit_kSmax = help_veg[k];
+                    SW_VegProdIn->veg.lit_kSmax[k] = help_veg[k];
                 }
                 break;
 
@@ -1522,121 +1568,121 @@ void SW_VPD_read(
              * transpiration */
             case 15:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].EsTpartitioning_param = help_veg[k];
+                    SW_VegProdIn->veg.EsTpartitioning_param[k] = help_veg[k];
                 }
                 break;
 
             /* Parameter for scaling and limiting bare soil evaporation rate */
             case 16:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].Es_param_limit = help_veg[k];
+                    SW_VegProdIn->veg.Es_param_limit[k] = help_veg[k];
                 }
                 break;
 
             /* shade effects */
             case 17:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].shade_scale = help_veg[k];
+                    SW_VegProdIn->veg.shade_scale[k] = help_veg[k];
                 }
                 break;
 
             case 18:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].shade_deadmax = help_veg[k];
+                    SW_VegProdIn->veg.shade_deadmax[k] = help_veg[k];
                 }
                 break;
 
             case 19:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].tr_shade_effects.xinflec = help_veg[k];
+                    SW_VegProdIn->veg.tr_shade_effects[k].xinflec = help_veg[k];
                 }
                 break;
 
             case 20:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].tr_shade_effects.yinflec = help_veg[k];
+                    SW_VegProdIn->veg.tr_shade_effects[k].yinflec = help_veg[k];
                 }
                 break;
 
             case 21:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].tr_shade_effects.range = help_veg[k];
+                    SW_VegProdIn->veg.tr_shade_effects[k].range = help_veg[k];
                 }
                 break;
 
             case 22:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].tr_shade_effects.slope = help_veg[k];
+                    SW_VegProdIn->veg.tr_shade_effects[k].slope = help_veg[k];
                 }
                 break;
 
             /* Rooting profile parameters */
             case 23:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].rootProfileParam[0] = help_veg[k];
+                    SW_VegProdIn->veg.rootProfileParam[k][0] = help_veg[k];
                 }
                 break;
 
             case 24:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].rootProfileParam[1] = help_veg[k];
+                    SW_VegProdIn->veg.rootProfileParam[k][1] = help_veg[k];
                 }
                 break;
 
             case 25:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].rootProfileParam[2] = help_veg[k];
+                    SW_VegProdIn->veg.rootProfileParam[k][2] = help_veg[k];
                 }
                 break;
 
             /* Hydraulic redistribution */
             case 26:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].flagHydraulicRedistribution =
+                    SW_VegProdIn->veg.flagHydraulicRedistribution[k] =
                         (Bool) EQ(help_veg[k], 1.);
                 }
                 break;
 
             case 27:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].maxCondroot = help_veg[k];
+                    SW_VegProdIn->veg.maxCondroot[k] = help_veg[k];
                 }
                 break;
 
             case 28:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].swpMatric50 = help_veg[k];
+                    SW_VegProdIn->veg.swpMatric50[k] = help_veg[k];
                 }
                 break;
 
             case 29:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].shapeCond = help_veg[k];
+                    SW_VegProdIn->veg.shapeCond[k] = help_veg[k];
                 }
                 break;
 
             /* Critical soil water potential */
             case 30:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].SWPcrit = -10. * help_veg[k];
+                    SW_VegProdSim->veg.SWPcrit[k] = -10. * help_veg[k];
                     // for use with get_swa for properly partitioning swa
-                    SW_VegProdIn->critSoilWater[k] = help_veg[k];
+                    SW_VegProdSim->veg.critSoilWater[k] = help_veg[k];
                 }
-                get_critical_rank(SW_VegProdIn);
+                get_critical_rank(SW_VegProdSim);
                 break;
 
             /* CO2 Biomass Power Equation */
             // Coefficient 1
             case 31:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].co2_bio_coeff1 = help_veg[k];
+                    SW_VegProdIn->veg.co2_bio_coeff1[k] = help_veg[k];
                 }
                 break;
 
             // Coefficient 2
             case 32:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].co2_bio_coeff2 = help_veg[k];
+                    SW_VegProdIn->veg.co2_bio_coeff2[k] = help_veg[k];
                 }
                 break;
 
@@ -1644,14 +1690,14 @@ void SW_VPD_read(
             // Coefficient 1
             case 33:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].co2_wue_coeff1 = help_veg[k];
+                    SW_VegProdIn->veg.co2_wue_coeff1[k] = help_veg[k];
                 }
                 break;
 
             // Coefficient 2
             case 34:
                 ForEachVegType(k) {
-                    SW_VegProdIn->veg[k].co2_wue_coeff2 = help_veg[k];
+                    SW_VegProdIn->veg.co2_wue_coeff2[k] = help_veg[k];
                 }
                 break;
 
@@ -1722,13 +1768,16 @@ void SW_VPD_read(
                 }
             }
 
-            SW_VegProdRunIn->veg[k].litter[mon] = litt;
-            SW_VegProdRunIn->veg[k].biomass[mon] = biom;
-            SW_VegProdRunIn->veg[k].pct_live[mon] = pctl;
-            SW_VegProdRunIn->veg[k].lai_conv[mon] = laic;
+            SW_VegProdRunIn->veg.litter[k][mon] = litt;
+            SW_VegProdRunIn->veg.biomass[k][mon] = biom;
+            SW_VegProdRunIn->veg.pct_live[k][mon] = pctl;
+            SW_VegProdRunIn->veg.lai_conv[k][mon] = laic;
 
             mon++;
         }
+    }
+    if (LogInfo->stopRun) {
+        goto closeFile;
     }
 
     if (mon < Dec) {
@@ -1746,7 +1795,8 @@ closeFile: { CloseFile(&f, LogInfo); }
 Fractional cover of bare ground and of each vegetation type are normalized
 so that the sum across all cover components is exactly 1 (full land cover).
 
-Warn user if the sum deviates from 1 by more than a tolerance of 1e-4.
+Warn user if the sum deviates from 1 by more than a tolerance of 1e-4;
+error if the sum is not positive (cover cannot be normalized).
 
 @param[in,out] SW_VegProdRunIn Struct of type SW_VEGPROD_RUN_INPUTS that
     holds run-specific input information about vegetation production
@@ -1774,10 +1824,20 @@ void fixVegCoverInputs(
 
     /* Normalize cover */
     fraction_sum = SW_VegProdRunIn->bare_cov.fCover;
-    ForEachVegType(k) { fraction_sum += SW_VegProdRunIn->veg[k].cov.fCover; }
+    ForEachVegType(k) { fraction_sum += SW_VegProdRunIn->veg.cov[k].fCover; }
+
+    if (!GT(fraction_sum, 0.)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Sum of fractional land cover inputs (%.6f) must be > 0.",
+            fraction_sum
+        );
+        return; // Exit function prematurely due to error
+    }
 
     SW_VegProdRunIn->bare_cov.fCover /= fraction_sum;
-    ForEachVegType(k) { SW_VegProdRunIn->veg[k].cov.fCover /= fraction_sum; }
+    ForEachVegType(k) { SW_VegProdRunIn->veg.cov[k].fCover /= fraction_sum; }
 
 
     /* Generate warning if adjustment > tolerance */
@@ -1806,7 +1866,7 @@ void fixVegCoverInputs(
                 sizeof buf,
                 ", %s = %.4f",
                 key2veg[k],
-                SW_VegProdRunIn->veg[k].cov.fCover
+                SW_VegProdRunIn->veg.cov[k].fCover
             );
             fullBuffer = sw_memccpy_inc(
                 (void **) &writePtr, writeEndPtr, (void *) buf, '\0', &writeSize
@@ -1888,10 +1948,10 @@ void SW_VPD_deconstruct(SW_VEGPROD_SIM *SW_VegProdSim) {
 
     ForEachVegType(index) {
         for (co2Arr = 0; co2Arr < nCO2Arrs; co2Arr++) {
-            if (!isnull(SW_VegProdSim->veg[index].co2_multipliers[co2Arr])) {
-                free((void *) SW_VegProdSim->veg[index].co2_multipliers[co2Arr]
+            if (!isnull(SW_VegProdSim->veg.co2_multipliers[index][co2Arr])) {
+                free((void *) SW_VegProdSim->veg.co2_multipliers[index][co2Arr]
                 );
-                SW_VegProdSim->veg[index].co2_multipliers[co2Arr] = NULL;
+                SW_VegProdSim->veg.co2_multipliers[index][co2Arr] = NULL;
             }
         }
     }
@@ -1926,49 +1986,108 @@ void SW_VPD_init_ptrs(SW_VEGPROD_SIM *SW_VegProdSim) {
     }
 
     ForEachVegType(index) {
-        SW_VegProdSim->veg[index].co2_multipliers[0] = NULL;
-        SW_VegProdSim->veg[index].co2_multipliers[1] = NULL;
+        SW_VegProdSim->veg.co2_multipliers[index][0] = NULL;
+        SW_VegProdSim->veg.co2_multipliers[index][1] = NULL;
     }
+
+    SW_VegProdSim->shortIndex = 0;
+    SW_VegProdSim->longIndex = 0;
 }
 
-void SW_VPD_init_run(SW_RUN *sw, LOG_INFO *LogInfo) {
-    TimeInt year;
-    TimeInt n_years = sw->ModelIn.endyr - sw->ModelIn.startyr + 1;
-    int k;
-    LyrIndex n_layers = sw->RunIn.SiteRunIn.n_layers;
-    Bool inNorthHem = sw->RunIn.ModelRunIn.isnorth;
-    int veg_method = sw->VegProdIn.veg_method;
-    Bool allocAnnTemp = (Bool) (sw->SiteIn.methodMaxDepthSoilTemperature == 1);
+/**
+@brief Allocate memory necessary for VPD operations; i.e., CO2 multipliers
+and yearly averages arrays
+
+@param[in] veg_method The requested method to estimate vegetation values,
+    see SW_VEGPROD_INPUTS.veg_method
+@param[in] methodMaxDepthSoilTemperature Method for soil temperature at
+maximum depth:
+        0 (user provided value);
+        1 (dynamically calculated from a moving long-term mean annual air
+           temperature, see `nYearsDynamicLong` from veg.in)
+@param[in] n_years Number of years of simulation
+@param[in] spinupDuration How many years to run spinup for
+@param[out] SW_VegProdSim Struct of type SW_VEGPROD_SIM that holds information
+used and/or modified mainly during simulation runs; dynamic arrays will be
+initialized to NULl
+@param[out] main_LogInfo Main log information from the domain-level
+*/
+void SW_VPD_init_run_mem(
+    int veg_method,
+    unsigned int methodMaxDepthSoilTemperature,
+    TimeInt n_years,
+    TimeInt spinupDuration,
+    SW_VEGPROD_SIM *SW_VegProdSim,
+    LOG_INFO *main_LogInfo
+) {
+    Bool allocAnnTemp = (Bool) (methodMaxDepthSoilTemperature == 1);
     Bool annTempOnly =
         (Bool) (allocAnnTemp && veg_method != VEG_METHOD_DYN_EST);
 
-    alloc_co2(sw->VegProdSim.veg, n_years, LogInfo);
-    if (LogInfo->stopRun) {
+    TimeInt year;
+    int k;
+
+    SW_VPD_alloc_co2(SW_VegProdSim, n_years, main_LogInfo);
+    if (main_LogInfo->stopRun) {
         return;
     }
 
     /* Set co2-multipliers to default */
     for (year = 0; year < n_years; year++) {
         ForEachVegType(k) {
-            sw->VegProdSim.veg[k].co2_multipliers[BIO_INDEX][year] = 1.;
-            sw->VegProdSim.veg[k].co2_multipliers[WUE_INDEX][year] = 1.;
+            SW_VegProdSim->veg.co2_multipliers[k][BIO_INDEX][year] = 1.;
+            SW_VegProdSim->veg.co2_multipliers[k][WUE_INDEX][year] = 1.;
         }
     }
 
-    sw->VegProdSim.shortIndex = sw->VegProdSim.longIndex = 0;
+    if (veg_method == VEG_METHOD_DYN_EST || allocAnnTemp) {
+        /* Number of years for dynamic vegetation: spinup + simulation years */
+        n_years += spinupDuration;
+
+        SW_VPD_alloc_nyear_arrays(
+            n_years, annTempOnly, SW_VegProdSim, main_LogInfo
+        );
+        if (main_LogInfo->stopRun) {
+            return;
+        }
+    }
+}
+
+/**
+@brief Initialize vegetation of a simulation run
+
+Called once per site, before the spin-up and the simulation, by
+SW_CTL_prepare_simulation() (after SW_CTL_init_run() and
+SW_VPD_init_run_mem()):
+  - `veg_method = 1` (\ref VEG_METHOD_LONG_EST): estimate vegetation from the
+    weather of all years (see estimateVegetationFromClimate()), which must be
+    finalized
+  - `veg_method = 2` (\ref VEG_METHOD_DYN_EST): calculate time-invariant
+    inputs of dynamic vegetation (see calc_const_dynamic_veg_info());
+    the weather-based parts are calculated every year by SW_VPD_new_year()
+  - otherwise: fix and check vegetation cover
+  - check vegetation inputs
+
+@param[in,out] sw Comprehensive struct of type SW_RUN containing all
+    information in the simulation
+@param[out] siteLog Holds information on warnings and errors
+*/
+void SW_VPD_init_run_calc(SW_RUN *sw, LOG_INFO *siteLog) {
+    LyrIndex n_layers = sw->RunIn.SiteRunIn.n_layers;
+    Bool inNorthHem = sw->RunIn.ModelRunIn.isnorth;
+    int veg_method = sw->VegProdIn->veg_method;
 
     if (veg_method == VEG_METHOD_LONG_EST) {
         /* static veg: estimated from simulation-wide climate */
         estimateVegetationFromClimate(
             &sw->RunIn.VegProdRunIn,
             sw->RunIn.weathRunAllHist,
-            &sw->ModelIn,
-            &sw->ModelSim,
+            sw->ModelIn,
             inNorthHem,
             veg_method,
-            LogInfo
+            siteLog
         );
-        if (LogInfo->stopRun) {
+        if (siteLog->stopRun) {
             return; // Exit function prematurely due to error
         }
     }
@@ -1980,27 +2099,15 @@ void SW_VPD_init_run(SW_RUN *sw, LOG_INFO *LogInfo) {
         );
     }
 
-    if (veg_method == VEG_METHOD_DYN_EST || allocAnnTemp) {
-        /* Number of years for dynamic vegetation: spinup + simulation years */
-        if (sw->ModelIn.SW_SpinUp.duration > 0) {
-            n_years += sw->ModelIn.SW_SpinUp.duration;
-        }
-
-        alloc_nyear_arrays(n_years, annTempOnly, &sw->VegProdSim, LogInfo);
-        if (LogInfo->stopRun) {
-            return; // Exit function prematurely due to error
-        }
-    }
-
     if (veg_method != VEG_METHOD_DYN_EST) {
-        fixVegCoverInputs(&sw->RunIn.VegProdRunIn, LogInfo);
-        checkVegetationRun(&sw->RunIn.VegProdRunIn, LogInfo);
-        if (LogInfo->stopRun) {
+        fixVegCoverInputs(&sw->RunIn.VegProdRunIn, siteLog);
+        checkVegetationRun(&sw->RunIn.VegProdRunIn, siteLog);
+        if (siteLog->stopRun) {
             return; // Exit function prematurely due to error
         }
     }
 
-    checkVegetationInputs(&sw->VegProdIn, &sw->RunIn.VegProdRunIn, LogInfo);
+    checkVegetationInputs(sw->VegProdIn, &sw->RunIn.VegProdRunIn, siteLog);
 }
 
 /**
@@ -2022,42 +2129,72 @@ void checkVegetationInputs(
 
     ForEachVegType(k) {
         /* Don't check values of a vegetation type if zero cover */
-        if (ZRO(SW_VegProdRunIn->veg[k].cov.fCover)) {
+        if (!isfinite(SW_VegProdRunIn->veg.cov[k].fCover) ||
+            ZRO(SW_VegProdRunIn->veg.cov[k].fCover)) {
+
+            if (!isfinite(SW_VegProdRunIn->veg.cov[k].fCover)) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s cover (%.4f) is not finite",
+                    key2veg[k],
+                    SW_VegProdRunIn->veg.cov[k].fCover
+                );
+
+                return;
+            }
+
             continue;
         }
 
         /* Albedo parameters */
-        if (SW_VegProdIn->veg[k].cov.albedo < 0 ||
-            GT(SW_VegProdIn->veg[k].cov.albedo, 1.)) {
+        if (!isfinite(SW_VegProdIn->veg.cov[k].albedo) ||
+            SW_VegProdIn->veg.cov[k].albedo < 0 ||
+            GT(SW_VegProdIn->veg.cov[k].albedo, 1.)) {
+
             LogError(
                 LogInfo,
                 LOGERROR,
-                "%s albedo (%.4f) is outside 0-1",
+                "%s albedo (%.4f) is outside [0, 1].",
                 key2veg[k],
-                SW_VegProdIn->veg[k].cov.albedo
+                SW_VegProdIn->veg.cov[k].albedo
+            );
+        } else if (!isfinite(SW_VegProdIn->veg.kExtVegAlbedo[k]) ||
+                   SW_VegProdIn->veg.kExtVegAlbedo[k] < 0) {
+
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "%s kExtVegAlbedo (%.4f) is negative or not finite",
+                key2veg[k],
+                SW_VegProdIn->veg.kExtVegAlbedo[k]
             );
             return;
-        }
+        } else if (!isfinite(SW_VegProdIn->veg.canopy_height_constant[k]) ||
+                   SW_VegProdIn->veg.canopy_height_constant[k] < 0) {
 
-        if (SW_VegProdIn->veg[k].kExtVegAlbedo < 0) {
             LogError(
                 LogInfo,
                 LOGERROR,
-                "%s kExtVegAlbedo (%.4f) is negative",
+                "%s canopy_height_constant (%.4f) is negative or not finite",
                 key2veg[k],
-                SW_VegProdIn->veg[k].kExtVegAlbedo
+                SW_VegProdIn->veg.canopy_height_constant[k]
             );
-            return;
-        }
+        } else if (!isfinite(SW_VegProdIn->veg.maxCondroot[k]) ||
+                   GT(SW_VegProdIn->veg.maxCondroot[k], 0.)) {
 
-        if (SW_VegProdIn->veg[k].canopy_height_constant < 0) {
+            /* maxCondroot should be negative since it's unit is [-bar],
+               which is the unit for SOILWAT2's soil water potential */
+
             LogError(
                 LogInfo,
                 LOGERROR,
-                "%s canopy_height_constant (%.4f) is negative",
+                "%s maxCondroot (%.4f) is positive or not finite",
                 key2veg[k],
-                SW_VegProdIn->veg[k].canopy_height_constant
+                SW_VegProdIn->veg.maxCondroot[k]
             );
+        }
+        if (LogInfo->stopRun) {
             return;
         }
     }
@@ -2080,11 +2217,11 @@ void checkVegetationRun(
     double totalCover = SW_VegProdRunIn->bare_cov.fCover;
 
 
-    if (totalCover < 0 || GT(totalCover, 1.)) {
+    if (!isfinite(totalCover) || totalCover < 0 || GT(totalCover, 1.)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "bare-ground cover (%.6f) is outside 0-1",
+            "bare-ground cover (%.6f) is outside [0, 1].",
             totalCover
         );
         return;
@@ -2093,72 +2230,77 @@ void checkVegetationRun(
 
     ForEachVegType(k) {
 
-        if (SW_VegProdRunIn->veg[k].cov.fCover < 0 ||
-            GT(SW_VegProdRunIn->veg[k].cov.fCover, 1.)) {
+        if (!isfinite(SW_VegProdRunIn->veg.cov[k].fCover) ||
+            SW_VegProdRunIn->veg.cov[k].fCover < 0 ||
+            GT(SW_VegProdRunIn->veg.cov[k].fCover, 1.)) {
             LogError(
                 LogInfo,
                 LOGERROR,
-                "%s cover (%.4f) is outside 0-1",
+                "%s cover (%.4f) is outside [0, 1].",
                 key2veg[k],
-                SW_VegProdRunIn->veg[k].cov.fCover
+                SW_VegProdRunIn->veg.cov[k].fCover
             );
             return;
         }
 
-        totalCover += SW_VegProdRunIn->veg[k].cov.fCover;
+        totalCover += SW_VegProdRunIn->veg.cov[k].fCover;
 
-        /* Don't check values of a vegetation type if zero cover */
-        if (ZRO(SW_VegProdRunIn->veg[k].cov.fCover)) {
+        /* Don't check biomass values if zero cover */
+        if (ZRO(SW_VegProdRunIn->veg.cov[k].fCover)) {
             continue;
         }
 
         /* Check that monthly values are within expected ranges */
         for (mon = 0; mon < MAX_MONTHS; mon++) {
 
-            if (SW_VegProdRunIn->veg[k].litter[mon] < 0) {
+            if (!isfinite(SW_VegProdRunIn->veg.litter[k][mon]) ||
+                SW_VegProdRunIn->veg.litter[k][mon] < 0) {
                 LogError(
                     LogInfo,
                     LOGERROR,
-                    "%s litter (%.4f) is negative in month %d.",
+                    "%s litter (%.4f) is negative or not finite in month %d.",
                     key2veg[k],
-                    SW_VegProdRunIn->veg[k].litter[mon],
+                    SW_VegProdRunIn->veg.litter[k][mon],
                     mon + 1
                 );
                 return;
             }
 
-            if (SW_VegProdRunIn->veg[k].biomass[mon] < 0) {
+            if (!isfinite(SW_VegProdRunIn->veg.biomass[k][mon]) ||
+                SW_VegProdRunIn->veg.biomass[k][mon] < 0) {
                 LogError(
                     LogInfo,
                     LOGERROR,
-                    "%s biomass (%.4f) is negative in month %d.",
+                    "%s biomass (%.4f) is negative or not finite in month %d.",
                     key2veg[k],
-                    SW_VegProdRunIn->veg[k].biomass[mon],
+                    SW_VegProdRunIn->veg.biomass[k][mon],
                     mon + 1
                 );
                 return;
             }
 
-            if (SW_VegProdRunIn->veg[k].pct_live[mon] < 0 ||
-                SW_VegProdRunIn->veg[k].pct_live[mon] > 1) {
+            if (!isfinite(SW_VegProdRunIn->veg.pct_live[k][mon]) ||
+                SW_VegProdRunIn->veg.pct_live[k][mon] < 0 ||
+                SW_VegProdRunIn->veg.pct_live[k][mon] > 1) {
                 LogError(
                     LogInfo,
                     LOGERROR,
-                    "%s pct_live (%.4f) not within [0,1] in month %d.",
+                    "%s pct_live (%.4f) not within [0, 1] in month %d.",
                     key2veg[k],
-                    SW_VegProdRunIn->veg[k].pct_live[mon],
+                    SW_VegProdRunIn->veg.pct_live[k][mon],
                     mon + 1
                 );
                 return;
             }
 
-            if (SW_VegProdRunIn->veg[k].lai_conv[mon] < 0) {
+            if (!isfinite(SW_VegProdRunIn->veg.lai_conv[k][mon]) ||
+                SW_VegProdRunIn->veg.lai_conv[k][mon] < 0) {
                 LogError(
                     LogInfo,
                     LOGERROR,
-                    "%s lai_conv (%.4f) is negative in month %d.",
+                    "%s lai_conv (%.4f) is negative or not finite in month %d.",
                     key2veg[k],
-                    SW_VegProdRunIn->veg[k].lai_conv[mon],
+                    SW_VegProdRunIn->veg.lai_conv[k][mon],
                     mon + 1
                 );
                 return;
@@ -2166,11 +2308,11 @@ void checkVegetationRun(
         }
     }
 
-    if (totalCover < 0 || GT(totalCover, 1.)) {
+    if (!isfinite(totalCover) || totalCover < 0 || GT(totalCover, 1.)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "sum of cover components (%.6f) is outside 0-1",
+            "sum of cover components (%.6f) is not within [0, 1].",
             totalCover
         );
     }
@@ -2214,7 +2356,7 @@ information that will be used during simulations
         - true (1), values as if cover was 100%
 @param[in] veg_method The requested method to estimate vegetation values,
     see SW_VEGPROD_INPUTS.veg_method
-@param[in] startYearWeather First year of the weather data
+@param[in] weatherYearIndex Current year index the simulation is going through
 @param[in] nYearsDynamicShort Number of years over which short-term vegetation
 predictors are summarized (as anomaly to long-term predictors)
 @param[in] nYearsDynamicLong Number of years over which long-term vegetation
@@ -2226,12 +2368,11 @@ maximum depth:
            temperature, see `nYearsDynamicLong` from veg.in)
 @param[out] SW_VegProdRunIn Struct of type SW_VEGPROD_RUN_INPUTS that
     holds run-specific input information about vegetation production
-@param[out] vegSim Array of size NVEGTYPES of type VegTypeSim describing
-    all NVEGTYPES vegetation types through values used purely during simulation
-@param[out] vegIn Array of size NVEGTYPES of type VegTypeIn describing
-    all NVEGTYPES vegetation types through static simulation values (cannot
-    change between simulation runs)
-@param[out] LogInfo Holds information on warnings and errors
+@param[out] vegSim A struct of type VegTypeSim holding NVEGTYPES amount of
+values describing all vegetation types purely during simulations
+@param[out] vegIn A struct of type VegTypeIn holding arrays of size
+NVEGTYPES to hold static simulation data for each simulation type
+@param[out] siteLog Site-specific instance of LOG_INFO
 */
 void SW_VPD_new_year(
     SW_WEATHER_HIST *SW_YearWeathHist,
@@ -2240,14 +2381,14 @@ void SW_VPD_new_year(
     SW_SOIL_SIM *SW_SoilSim,
     Bool isBiomAsIf100Cover,
     int veg_method,
-    TimeInt startYearWeather,
+    TimeInt weatherYearIndex,
     TimeInt nYearsDynamicShort,
     TimeInt nYearsDynamicLong,
     unsigned int methodMaxDepthSoilTemperature,
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
-    VegTypeSim vegSim[],
-    VegTypeIn vegIn[],
-    LOG_INFO *LogInfo
+    VegTypeSim *vegSim,
+    VegTypeIn *vegIn,
+    LOG_INFO *siteLog
 ) {
     /* ================================================== */
     /*
@@ -2267,28 +2408,10 @@ void SW_VPD_new_year(
     *
     */
 
-    TimeInt doy; /* base1 */
-    TimeInt yearIdx = SW_ModelSim->yearIdx;
     TimeInt yearIdxSpinSim = SW_ModelSim->yearIdxSpinSim;
-    TimeInt weatherYearIndex = SW_ModelSim->year - startYearWeather;
-    int k;
-    int mon;
     Bool allocAnnTemp = (Bool) (methodMaxDepthSoilTemperature == 1);
     Bool annTempOnly =
         (Bool) (allocAnnTemp && veg_method != VEG_METHOD_DYN_EST);
-
-    VegTypeRunIn *vegRunIn = SW_VegProdRunIn->veg; // array of NVEGTYPES
-
-    // Interpolation is to be in base1 in `interpolate_monthlyValues()`
-    Bool interpAsBase1 = swTRUE;
-
-    /* Monthly biomass after CO2 effects */
-    double biomass_after_CO2[MAX_MONTHS];
-
-    /* Monthly biomass at 100% cover */
-    double biomassAsIf100Cover[MAX_MONTHS];
-    double litterAsIf100Cover[MAX_MONTHS];
-
 
     /* Update dynamic vegetation or boundary conditions of soil temperature */
     if ((allocAnnTemp || veg_method == VEG_METHOD_DYN_EST)) {
@@ -2313,26 +2436,82 @@ void SW_VPD_new_year(
         );
 
         if (veg_method == VEG_METHOD_DYN_EST) {
-            checkVegetationRun(SW_VegProdRunIn, LogInfo);
+            checkVegetationRun(SW_VegProdRunIn, siteLog);
         }
     }
 
+    SW_VPD_calc_daily_veg(
+        SW_ModelSim, SW_VegProdRunIn, isBiomAsIf100Cover, vegSim, vegIn
+    );
+}
+
+/**
+@brief Calculate daily vegetation of the current year from monthly values
+
+Monthly biomass, litter, percent live biomass, and LAI conversion are
+adjusted for CO2 effects (`co2_multipliers` of the current year), scaled to
+100% cover (unless inputs are already as if 100% cover), and interpolated
+to daily values; additional daily variables (e.g., vegetation height,
+live and dead biomass, leaf area indices) are derived from these.
+
+Called by `SW_VPD_new_year()` and, after a restart within a year, by
+`begin_year_site()` because the daily arrays are not stored in the cache
+file.
+
+@param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
+    time information about the simulation run (days of the current year)
+@param[in] SW_VegProdRunIn Struct of type SW_VEGPROD_RUN_INPUTS that
+    holds run-specific input information about vegetation production
+    (monthly values and cover)
+@param[in] isBiomAsIf100Cover Spatial reference of biomass inputs
+    (are inputs as if 100% cover)
+        - false (0): values as is (at given cover)
+        - true (1), values as if cover was 100%
+@param[in,out] vegSim A struct of type VegTypeSim holding NVEGTYPES amount
+    of values describing all vegetation types purely during simulations;
+    `co2_multipliers` are used, daily arrays are calculated
+@param[in] vegIn A struct of type VegTypeIn holding arrays of size
+    NVEGTYPES to hold static simulation data for each simulation type
+*/
+void SW_VPD_calc_daily_veg(
+    SW_MODEL_SIM *SW_ModelSim,
+    SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
+    Bool isBiomAsIf100Cover,
+    VegTypeSim *vegSim,
+    VegTypeIn *vegIn
+) {
+    TimeInt doy; /* base1 */
+    TimeInt yearIdx = SW_ModelSim->yearIdx;
+    int k;
+    int mon;
+
+    VegTypeRunIn *vegRunIn = &SW_VegProdRunIn->veg; // array of NVEGTYPES
+
+    // Interpolation is to be in base1 in `interpolate_monthlyValues()`
+    Bool interpAsBase1 = swTRUE;
+
+    /* Monthly biomass after CO2 effects */
+    double biomass_after_CO2[MAX_MONTHS];
+
+    /* Monthly biomass at 100% cover */
+    double biomassAsIf100Cover[MAX_MONTHS];
+    double litterAsIf100Cover[MAX_MONTHS];
 
     /* Calculate daily vegetation from monthly & adjust for aCO2 */
     ForEachVegType(k) {
-        if (GT(vegRunIn[k].cov.fCover, 0.)) {
+        if (GT(vegRunIn->cov[k].fCover, 0.)) {
 
             /* Scale biomass to as if 100% cover unless provided as inputs */
             for (mon = 0; mon < MAX_MONTHS; mon++) {
                 biomassAsIf100Cover[mon] =
                     isBiomAsIf100Cover ?
-                        vegRunIn[k].biomass[mon] :
-                        (vegRunIn[k].biomass[mon] / vegRunIn[k].cov.fCover);
+                        vegRunIn->biomass[k][mon] :
+                        (vegRunIn->biomass[k][mon] / vegRunIn->cov[k].fCover);
 
                 litterAsIf100Cover[mon] =
                     isBiomAsIf100Cover ?
-                        vegRunIn[k].litter[mon] :
-                        (vegRunIn[k].litter[mon] / vegRunIn[k].cov.fCover);
+                        vegRunIn->litter[k][mon] :
+                        (vegRunIn->litter[k][mon] / vegRunIn->cov[k].fCover);
             }
 
             if (k == SW_TREENL || k == SW_TREEBL) {
@@ -2341,8 +2520,8 @@ void SW_VPD_new_year(
                 // biomass is increasing
                 apply_biomassCO2effect(
                     biomass_after_CO2,
-                    vegRunIn[k].pct_live,
-                    vegSim[k].co2_multipliers[BIO_INDEX][yearIdx]
+                    vegRunIn->pct_live[k],
+                    vegSim->co2_multipliers[k][BIO_INDEX][yearIdx]
                 );
 
                 interpolate_monthlyValues(
@@ -2350,14 +2529,14 @@ void SW_VPD_new_year(
                     interpAsBase1,
                     SW_ModelSim->cum_monthdays,
                     SW_ModelSim->days_in_month,
-                    vegSim[k].pct_live_daily
+                    vegSim->pct_live_daily[k]
                 );
                 interpolate_monthlyValues(
                     biomassAsIf100Cover,
                     interpAsBase1,
                     SW_ModelSim->cum_monthdays,
                     SW_ModelSim->days_in_month,
-                    vegSim[k].biomass_daily
+                    vegSim->biomass_daily[k]
                 );
 
             } else {
@@ -2366,7 +2545,7 @@ void SW_VPD_new_year(
                 apply_biomassCO2effect(
                     biomass_after_CO2,
                     biomassAsIf100Cover,
-                    vegSim[k].co2_multipliers[BIO_INDEX][yearIdx]
+                    vegSim->co2_multipliers[k][BIO_INDEX][yearIdx]
                 );
 
                 interpolate_monthlyValues(
@@ -2374,14 +2553,14 @@ void SW_VPD_new_year(
                     interpAsBase1,
                     SW_ModelSim->cum_monthdays,
                     SW_ModelSim->days_in_month,
-                    vegSim[k].biomass_daily
+                    vegSim->biomass_daily[k]
                 );
                 interpolate_monthlyValues(
-                    vegRunIn[k].pct_live,
+                    vegRunIn->pct_live[k],
                     interpAsBase1,
                     SW_ModelSim->cum_monthdays,
                     SW_ModelSim->days_in_month,
-                    vegSim[k].pct_live_daily
+                    vegSim->pct_live_daily[k]
                 );
             }
 
@@ -2391,14 +2570,14 @@ void SW_VPD_new_year(
                 interpAsBase1,
                 SW_ModelSim->cum_monthdays,
                 SW_ModelSim->days_in_month,
-                vegSim[k].litter_daily
+                vegSim->litter_daily[k]
             );
             interpolate_monthlyValues(
-                vegRunIn[k].lai_conv,
+                vegRunIn->lai_conv[k],
                 interpAsBase1,
                 SW_ModelSim->cum_monthdays,
                 SW_ModelSim->days_in_month,
-                vegSim[k].lai_conv_daily
+                vegSim->lai_conv_daily[k]
             );
         }
     }
@@ -2407,72 +2586,121 @@ void SW_VPD_new_year(
     /* Calculate additional daily vegetation variables */
     for (doy = 1; doy <= MAX_DAYS; doy++) {
         ForEachVegType(k) {
-            if (GT(vegRunIn[k].cov.fCover, 0.)) {
+            if (GT(vegRunIn->cov[k].fCover, 0.)) {
                 /* vegetation height = 'veg_height_daily' is used for
                  * 'snowdepth_scale'; historically, also for 'vegcov' */
-                if (GT(vegIn[k].canopy_height_constant, 0.)) {
-                    vegSim[k].veg_height_daily[doy] =
-                        vegIn[k].canopy_height_constant;
+                if (GT(vegIn->canopy_height_constant[k], 0.)) {
+                    vegSim->veg_height_daily[k][doy] =
+                        vegIn->canopy_height_constant[k];
 
                 } else {
-                    vegSim[k].veg_height_daily[doy] = tanfunc(
-                        vegSim[k].biomass_daily[doy],
-                        vegIn[k].cnpy.xinflec,
-                        vegIn[k].cnpy.yinflec,
-                        vegIn[k].cnpy.range,
-                        vegIn[k].cnpy.slope
+                    vegSim->veg_height_daily[k][doy] = tanfunc(
+                        vegSim->biomass_daily[k][doy],
+                        vegIn->cnpy[k].xinflec,
+                        vegIn->cnpy[k].yinflec,
+                        vegIn->cnpy[k].range,
+                        vegIn->cnpy[k].slope
                     );
                 }
 
                 /* live biomass = 'biolive_daily' is used for
                  * canopy-interception, transpiration, bare-soil evaporation,
                  * and hydraulic redistribution */
-                vegSim[k].biolive_daily[doy] = vegSim[k].biomass_daily[doy] *
-                                               vegSim[k].pct_live_daily[doy];
+                vegSim->biolive_daily[k][doy] = vegSim->biomass_daily[k][doy] *
+                                                vegSim->pct_live_daily[k][doy];
 
                 /* dead biomass = 'biodead_daily' is used for
                  * canopy-interception and transpiration */
-                vegSim[k].biodead_daily[doy] =
-                    vegSim[k].biomass_daily[doy] - vegSim[k].biolive_daily[doy];
+                vegSim->biodead_daily[k][doy] = vegSim->biomass_daily[k][doy] -
+                                                vegSim->biolive_daily[k][doy];
 
                 /* live leaf area index = 'lai_live_daily' is used for E-T
                  * partitioning */
-                vegSim[k].lai_live_daily[doy] = vegSim[k].biolive_daily[doy] /
-                                                vegSim[k].lai_conv_daily[doy];
+                vegSim->lai_live_daily[k][doy] = vegSim->biolive_daily[k][doy] /
+                                                 vegSim->lai_conv_daily[k][doy];
 
                 /* compound leaf area index = 'bLAI_total_daily' is used for
                  * canopy-interception */
-                vegSim[k].bLAI_total_daily[doy] =
-                    vegSim[k].lai_live_daily[doy] +
-                    vegIn[k].veg_kdead * vegSim[k].biodead_daily[doy] /
-                        vegSim[k].lai_conv_daily[doy];
+                vegSim->bLAI_total_daily[k][doy] =
+                    vegSim->lai_live_daily[k][doy] +
+                    vegIn->veg_kdead[k] * vegSim->biodead_daily[k][doy] /
+                        vegSim->lai_conv_daily[k][doy];
 
                 /* total above-ground biomass = 'total_agb_daily' is used for
                  * bare-soil evaporation */
                 if (k == SW_TREENL || k == SW_TREEBL) {
-                    vegSim[k].total_agb_daily[doy] =
-                        vegSim[k].litter_daily[doy] +
-                        vegSim[k].biolive_daily[doy];
+                    vegSim->total_agb_daily[k][doy] =
+                        vegSim->litter_daily[k][doy] +
+                        vegSim->biolive_daily[k][doy];
                 } else {
-                    vegSim[k].total_agb_daily[doy] =
-                        vegSim[k].litter_daily[doy] +
-                        vegSim[k].biomass_daily[doy];
+                    vegSim->total_agb_daily[k][doy] =
+                        vegSim->litter_daily[k][doy] +
+                        vegSim->biomass_daily[k][doy];
                 }
 
             } else {
                 /* No cover -> set all daily vegetation variables to 0 */
-                vegSim[k].litter_daily[doy] = 0.;
-                vegSim[k].biomass_daily[doy] = 0.;
-                vegSim[k].pct_live_daily[doy] = 0.;
-                vegSim[k].veg_height_daily[doy] = 0.;
-                vegSim[k].lai_conv_daily[doy] = 0.;
-                vegSim[k].lai_live_daily[doy] = 0.;
-                vegSim[k].bLAI_total_daily[doy] = 0.;
-                vegSim[k].biolive_daily[doy] = 0.;
-                vegSim[k].biodead_daily[doy] = 0.;
-                vegSim[k].total_agb_daily[doy] = 0.;
+                vegSim->litter_daily[k][doy] = 0.;
+                vegSim->biomass_daily[k][doy] = 0.;
+                vegSim->pct_live_daily[k][doy] = 0.;
+                vegSim->veg_height_daily[k][doy] = 0.;
+                vegSim->lai_conv_daily[k][doy] = 0.;
+                vegSim->lai_live_daily[k][doy] = 0.;
+                vegSim->bLAI_total_daily[k][doy] = 0.;
+                vegSim->biolive_daily[k][doy] = 0.;
+                vegSim->biodead_daily[k][doy] = 0.;
+                vegSim->total_agb_daily[k][doy] = 0.;
             }
         }
+    }
+}
+
+/**
+@brief Recalculate annual predictors of the current year after a simulation
+restarted within that year
+
+Moving-window averages, indices, and vegetation cover are restored from the
+cache file and must not be updated again. However, the cached annual
+predictors of the current year are based on a partial year of weather if
+the previous simulation ended within the current year; they are
+recalculated here from weather of the complete current year before they
+are used at the start of the next year.
+
+@param[in] SW_YearWeathHist Array containing all historical data of a site
+@param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
+    time information about the simulation run
+@param[in] veg_method The requested method to estimate vegetation values,
+    see SW_VEGPROD_INPUTS.veg_method
+@param[in] weatherYearIndex Current year index the simulation is going through
+@param[in] methodMaxDepthSoilTemperature Method for soil temperature at
+maximum depth:
+        0 (user provided value);
+        1 (dynamically calculated from a moving long-term mean annual air
+           temperature, see `nYearsDynamicLong` from veg.in)
+@param[in,out] SW_VegProdSim Struct of type SW_VEGPROD_SIM that holds
+information used and/or modified mainly during simulation runs;
+annual predictors of the current year are updated
+*/
+void SW_VPD_restart_within_year(
+    SW_WEATHER_HIST *SW_YearWeathHist,
+    SW_MODEL_SIM *SW_ModelSim,
+    int veg_method,
+    TimeInt weatherYearIndex,
+    unsigned int methodMaxDepthSoilTemperature,
+    SW_VEGPROD_SIM *SW_VegProdSim
+) {
+    Bool allocAnnTemp = (Bool) (methodMaxDepthSoilTemperature == 1);
+    Bool annTempOnly =
+        (Bool) (allocAnnTemp && veg_method != VEG_METHOD_DYN_EST);
+
+    if (allocAnnTemp || veg_method == VEG_METHOD_DYN_EST) {
+        calc_yearly_hist_vals(
+            &SW_YearWeathHist[weatherYearIndex],
+            SW_ModelSim,
+            SW_ModelSim->yearIdxSpinSim,
+            annTempOnly,
+            SW_VegProdSim
+        );
     }
 }
 
@@ -2516,9 +2744,9 @@ void echo_VegProd(
         sw_printf(
             "%s   %1.2f   %1.2f   %d\n",
             key2veg[k],
-            SW_VegProdRunIn->veg[k].cov.fCover,
-            SW_VegProdIn->veg[k].cov.albedo,
-            SW_VegProdIn->veg[k].flagHydraulicRedistribution
+            SW_VegProdRunIn->veg.cov[k].fCover,
+            SW_VegProdIn->veg.cov[k].albedo,
+            SW_VegProdIn->veg.flagHydraulicRedistribution[k]
         );
     }
 
@@ -2532,13 +2760,13 @@ void echo_VegProd(
 /**
 @brief Determine vegetation type of decreasingly ranked the critical SWP
 
-@param[in,out] SW_VegProdIn Struct of type SW_VEGPROD_INPUTS describing surface
+@param[in,out] SW_VegProdSim Struct of type SW_VEGPROD_INPUTS describing surface
     cover conditions in the simulation
 
 @sideeffect Sets `SW_VegProdIn->rank_SWPcrits[]` based on
 `SW_VegProdIn->critSoilWater[]`
 */
-void get_critical_rank(SW_VEGPROD_INPUTS *SW_VegProdIn) {
+void get_critical_rank(SW_VEGPROD_SIM *SW_VegProdSim) {
     /*----------------------------------------------------------
             Get proper order for rank_SWPcrits
     ----------------------------------------------------------*/
@@ -2553,8 +2781,8 @@ void get_critical_rank(SW_VEGPROD_INPUTS *SW_VegProdIn) {
     double tempArrayUnsorted[NVEGTYPES];
 
     ForEachVegType(i) {
-        tempArray[i] = SW_VegProdIn->critSoilWater[i];
-        tempArrayUnsorted[i] = SW_VegProdIn->critSoilWater[i];
+        tempArray[i] = SW_VegProdSim->veg.critSoilWater[i];
+        tempArrayUnsorted[i] = SW_VegProdSim->veg.critSoilWater[i];
     }
 
     // insertion sort to rank the veg types and store them in their proper order
@@ -2573,7 +2801,7 @@ void get_critical_rank(SW_VEGPROD_INPUTS *SW_VegProdIn) {
     for (outerLoop = 0; outerLoop < NVEGTYPES; outerLoop++) {
         for (innerLoop = 0; innerLoop < NVEGTYPES; innerLoop++) {
             if (tempArray[outerLoop] == tempArrayUnsorted[innerLoop]) {
-                SW_VegProdIn->rank_SWPcrits[outerLoop] = innerLoop;
+                SW_VegProdSim->rank_SWPcrits[outerLoop] = innerLoop;
                 // set value to something impossible so if a duplicate a
                 // different index is picked next
                 tempArrayUnsorted[innerLoop] = SW_MISSING;
@@ -2603,8 +2831,6 @@ calculated and averaged, then values are estimated
 @param[in,out] Weather_hist Array containing all historical data of a site
 @param[in] SW_ModelIn Struct of type SW_MODEL_INPUTS holding basic input
     time information about the simulation
-@param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
-    time information about the simulation run
 @param[in] inNorthHem Bool value specifying if the current site is in the
     northern hemisphere
 @param[in] veg_method The requested method to estimate vegetation values,
@@ -2615,7 +2841,6 @@ void estimateVegetationFromClimate(
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
     SW_WEATHER_HIST *Weather_hist,
     SW_MODEL_INPUTS *SW_ModelIn,
-    SW_MODEL_SIM *SW_ModelSim,
     Bool inNorthHem,
     int veg_method,
     LOG_INFO *LogInfo
@@ -2630,6 +2855,14 @@ void estimateVegetationFromClimate(
         unsigned int numYears = SW_ModelIn->endyr - SW_ModelIn->startyr + 1;
         unsigned int k;
         unsigned int bareGroundIndex = 7;
+        unsigned int yearIdx;
+        TimeInt year;
+        TimeInt doy;
+        TimeInt lastDoy;
+        /* Calendar of each year is set by calcSiteClimate(); local arrays
+           leave the calendar of the simulation unchanged */
+        TimeInt days_in_month[MAX_MONTHS];
+        TimeInt cum_monthdays[MAX_MONTHS];
 
         SW_CLIMATE_YEARLY climateOutput;
         SW_CLIMATE_CLIM climateAverages;
@@ -2659,6 +2892,30 @@ void estimateVegetationFromClimate(
         Bool warnExtrapolation = swTRUE;
         Bool fixBareGround = swTRUE;
 
+        // Missing values would enter the climate normals
+        for (yearIdx = 0; yearIdx < numYears; yearIdx++) {
+            year = SW_ModelIn->startyr + yearIdx;
+            lastDoy = Time_get_lastdoy_y(year);
+
+            for (doy = 0; doy < lastDoy; doy++) {
+                if (missing(Weather_hist[yearIdx].temp_max[doy]) ||
+                    missing(Weather_hist[yearIdx].temp_min[doy]) ||
+                    missing(Weather_hist[yearIdx].ppt[doy])) {
+
+                    LogError(
+                        LogInfo,
+                        LOGERROR,
+                        "Vegetation cannot be estimated from climate "
+                        "('veg_method' 1): weather of day %u of year %u is "
+                        "missing (Tmax, Tmin, or precipitation).",
+                        doy + 1,
+                        year
+                    );
+                    return; // Exit function prematurely due to error
+                }
+            }
+        }
+
         // Allocate climate structs' memory
         allocateClimateStructs(
             numYears, &climateOutput, &climateAverages, LogInfo
@@ -2669,10 +2926,12 @@ void estimateVegetationFromClimate(
             return; // Exit function prematurely due to error
         }
 
+        Time_init_model(days_in_month);
+
         calcSiteClimate(
             Weather_hist,
-            SW_ModelSim->cum_monthdays,
-            SW_ModelSim->days_in_month,
+            cum_monthdays,
+            days_in_month,
             numYears,
             SW_ModelIn->startyr,
             inNorthHem,
@@ -2714,7 +2973,7 @@ void estimateVegetationFromClimate(
             }
 
             ForEachVegType(k) {
-                SW_VegProdRunIn->veg[k].cov.fCover = RelAbundanceL2[k];
+                SW_VegProdRunIn->veg.cov[k].fCover = RelAbundanceL2[k];
             }
 
             SW_VegProdRunIn->bare_cov.fCover = RelAbundanceL0[bareGroundIndex];

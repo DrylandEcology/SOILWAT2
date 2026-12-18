@@ -2,857 +2,887 @@
 /*                INCLUDES / DEFINES                   */
 /* --------------------------------------------------- */
 #include "include/SW_datastructs.h"
-#include "include/myMemory.h" // for Mem_Malloc
-#include <math.h>             // for fabs, pow, cos, fmod
-#include <stdlib.h>           // for free
+#include "include/filefuncs.h"  // for LogError
+#include "include/generic.h"    // for Bool, swTRUE, EQ_w_tol, isnull, LOGERROR
+#include "include/myMemory.h"   // for Mem_Malloc
+#include "include/SW_Defines.h" // for deg_to_rad, sw_converter_t
+#include <float.h>              // for DBL_MAX
+#include <limits.h>             // for UINT_MAX
+#include <math.h>               // for cos, fabs, floor, sqrt
+#include <stdint.h>             // for SIZE_MAX
+#include <stdlib.h>             // for free
 
 #if defined(SWNETCDF) && defined(SWUDUNITS)
 #include <udunits2.h> // for cv_convert_double
 #endif
-
-#define WITHIN_GRID 0
-#define TOP 1
-#define RIGHT 2
-#define BOTTOM 3
-#define LEFT 4
-
-#define TOP_LEFT 5
-#define TOP_RIGHT 6
-#define BOTTOM_LEFT 7
-#define BOTTOM_RIGHT 8
 
 /* =================================================== */
 /*             Local Function Definitions              */
 /* --------------------------------------------------- */
 
 /**
-@brief Swap coordinate arrays within the bigger list of them
+@brief Wrap a longitude or a longitude difference to [-180, 180)
 
-@param[in,out] locOne First location of an index array to be swapped
-@param[in,out] locTwo Second location of an index array to be swapped
+@param[in] lon Longitude or longitude difference [degree]
+
+@return Equivalent value in [-180, 180) [degree]
 */
-static void swapCoords(double **locOne, double **locTwo) {
-    double *temp = *locOne;
-    *locOne = *locTwo;
-    *locTwo = temp;
+static double wrapLon(double lon) {
+    return lon - 360. * floor((lon + 180.) / 360.);
 }
 
 /**
-@brief Swap index arrays within the bigger list of them
+@brief Squared distance between a point and a query point
 
-@param[in,out] locOne First location of an index array to be swapped
-@param[in,out] locTwo Second location of an index array to be swapped
+Euclidean distance for projected coordinates; for geographic coordinates,
+distance of a local equirectangular projection at the latitude of the
+query point, i.e., longitude differences are wrapped to [-180, 180) and
+multiplied by the cosine of the query latitude.
+
+@param[in] coords Latitude/y and longitude/x of a point
+@param[in] queryCoords Latitude/y and longitude/x of the query point
+@param[in] isGeo Coordinates are geographic (otherwise, projected)
+@param[in] cosLat Cosine of the latitude of the query point
+    (used only if `isGeo`)
+
+@return Squared distance [degree^2] (geographic) or
+    [squared coordinate units] (projected)
 */
-static void swapIndices(unsigned int **locOne, unsigned int **locTwo) {
-    unsigned int *temp = *locOne;
-    *locOne = *locTwo;
-    *locTwo = temp;
-}
-
-/**
-@brief Get the pivot point within a chunk of list to sort while sorting
-the specified chunk within the array
-
-This function uses Hoare's partition scheme for using a pivot point that
-is in the center of the specified chunk
-
-@param[out] coords List of coordinate pairs to sort based on one of
-the two dimensions
-@param[out] indices List of indices in which the coordinates exist within the
-input files that will be sorted with the coordinates to match coordinates
-to the coorect indices
-@param[in] compY Specifies if we are comparing the Y axis (swTRUE) or
-X axis value (swFALSE)
-@param[in] left Lower bound of the sorting while recursing through the
-function
-@param[in] right Upper bound of the sorting while recursing through the
-function
-*/
-static int get_pivot(
-    double **coords, unsigned int **indices, Bool compY, int left, int right
+static double sqDist(
+    const double coords[], const double queryCoords[], Bool isGeo, double cosLat
 ) {
-    const int inspectIndex = (compY) ? 0 : 1;
+    const double yDiff = coords[0] - queryCoords[0];
+    const double xDiff = (isGeo) ?
+                             cosLat * wrapLon(coords[1] - queryCoords[1]) :
+                             coords[1] - queryCoords[1];
 
-    double pivotVal = coords[left][inspectIndex];
-    int leftIndex = left - 1;
-    int rightIndex = right + 1;
+    return yDiff * yDiff + xDiff * xDiff;
+}
 
-    while (swTRUE) {
-        do {
-            leftIndex++;
-        } while (LT(coords[leftIndex][inspectIndex], pivotVal));
+/**
+@brief Smallest distance along longitude from a query longitude to the
+longitudes of the other side of a KD-tree split (longitude wraps)
 
-        do {
-            rightIndex--;
-        } while (GT(coords[rightIndex][inspectIndex], pivotVal));
+The longitudes of one side of a split lie in [-180, split], those of the
+other side in [split, 180).
 
-        if (leftIndex >= rightIndex) {
-            return rightIndex;
+@param[in] queryLon Longitude of the query point in [-180, 180) [degree]
+@param[in] splitLon Longitude of the split in [-180, 180) [degree]
+
+@return Smallest longitude difference [degree] to the side of the split
+    that does not contain the query point
+*/
+static double lonDistToOtherSide(double queryLon, double splitLon) {
+    double direct;
+    double wrapped;
+
+    if (queryLon < splitLon) {
+        /* Other side: [splitLon, 180) */
+        direct = splitLon - queryLon;
+        wrapped = queryLon + 180.;
+    } else {
+        /* Other side: [-180, splitLon] */
+        direct = queryLon - splitLon;
+        wrapped = 180. - queryLon;
+    }
+
+    return (direct < wrapped) ? direct : wrapped;
+}
+
+/**
+@brief Median of three values
+
+@param[in] a First value
+@param[in] b Second value
+@param[in] c Third value
+
+@return Median of the three values
+*/
+static double median3(double a, double b, double c) {
+    if (a < b) {
+        if (b < c) {
+            return b;
         }
-
-        swapCoords(&coords[leftIndex], &coords[rightIndex]);
-        swapIndices(&indices[leftIndex], &indices[rightIndex]);
+        return (a < c) ? c : a;
     }
+
+    if (a < c) {
+        return a;
+    }
+    return (b < c) ? c : b;
 }
 
 /**
-@brief Recursively sort a given chunk of values within a coordinate pair
-list by using the quick sort algorithm
+@brief Swap two KD-tree nodes (contents)
 
-@param[out] coords List of coordinate pairs to sort based on one of
-the two dimensions
-@param[out] indices List of indices in which the coordinates exist within the
-input files that will be sorted with the coordinates to match coordinates
-to the coorect indices
-@param[in] compY Specifies if we are comparing the Y axis (swTRUE) or
-X axis value (swFALSE)
-@param[in] left Lower bound of the sorting while recursing through the
-function
-@param[in] right Upper bound of the sorting while recursing through the
-function
+@param[in,out] nodeOne First node
+@param[in,out] nodeTwo Second node
 */
-// NOLINTBEGIN(misc-no-recursion)
-static void quickSort(
-    double **coords, unsigned int **indices, Bool compY, int left, int right
-) {
-    int pivot;
-
-    if (left >= 0 && right >= 0 && left < right) {
-        pivot = get_pivot(coords, indices, compY, left, right);
-
-        quickSort(coords, indices, compY, left, pivot);
-        quickSort(coords, indices, compY, pivot + 1, right);
-    }
-}
-
-// NOLINTEND(misc-no-recursion)
-
-/**
-@brief Helper function to `createNode()` to copy the data to be added into the
-tree to the newly created node
-
-@param[in] src_coord Coordinate list to copy from
-@param[in] src_indices Indices list to copy from
-@param[out] dest_coord Coordinate list to copy into
-@param[out] dest_indices Indices list to copy into
-@param[in] src_maxDist Source maximum allowed distance from a node that is
-on the edge of the domain
-@param[in] dest_maxDist Destination maximum allowed distance from a node that
-is on the edge of the domain
-*/
-static void copyData(
-    const double src_coord[],
-    const unsigned int src_indices[],
-    const double src_maxDist,
-    double dest_coord[],
-    unsigned int dest_indices[],
-    double *dest_maxDist
-) {
-    int index;
-
-    for (index = 0; index < KD_NDIMS; index++) {
-        dest_coord[index] = src_coord[index];
-    }
-
-    for (index = 0; index < KD_NINDICES; index++) {
-        dest_indices[index] = src_indices[index];
-    }
-
-    *dest_maxDist = src_maxDist;
+static void swapNodes(SW_KD_NODE *nodeOne, SW_KD_NODE *nodeTwo) {
+    const SW_KD_NODE temp = *nodeOne;
+    *nodeOne = *nodeTwo;
+    *nodeTwo = temp;
 }
 
 /**
-@brief Create a new KD-tree node and fill it with the provided coordinates
-and indices
+@brief Partially sort nodes so that the n-th node holds the value that it
+would hold if all nodes were sorted by one coordinate
 
-@param[in] coords Coordinate to be added into the KD-tree
-@param[in] indices List of indices in which the coordinates exist within the
-input files
-@param[out] LogInfo Holds information dealing with logfile output
+Nodes before the n-th node have coordinates up to, nodes after the n-th node
+from the coordinate of the n-th node on.
+Quickselect (FIND of Hoare 1961) with a median-of-three pivot and a
+three-way partition (cf. Bentley & McIlroy 1993), i.e.,
+linear time on average, also for presorted coordinates and duplicates
+(e.g., regular grids), and constant stack depth.
+
+Coordinates are compared exactly, i.e., not with `LT()` and `GT()`, because
+equality within a tolerance is not transitive. Thus, these macros would not
+sort values close to the pivot, but `searchNearest()` requires that
+each split correctly separates the coordinates of its two sides.
+
+@param[in,out] nodes Array of nodes
+@param[in] begin First node of the range to partition
+@param[in] end One past the last node of the range to partition
+@param[in] nth Position (within the range) of the node to select
+@param[in] axis Coordinate to sort by (0, latitude/y; 1, longitude/x)
 */
-static SW_KD_NODE *createNode(
-    double coords[],
-    const unsigned int indices[],
-    double maxDist,
-    LOG_INFO *LogInfo
+static void selectNth(
+    SW_KD_NODE *nodes, size_t begin, size_t end, size_t nth, int axis
 ) {
-    SW_KD_NODE *newNode = NULL;
+    size_t lessEnd;
+    size_t greaterBegin;
+    size_t pos;
+    double pivot;
+    double value;
 
-    newNode =
-        (SW_KD_NODE *) Mem_Malloc(sizeof(SW_KD_NODE), "createNode", LogInfo);
-
-    if (!LogInfo->stopRun) {
-        copyData(
-            coords,
-            indices,
-            maxDist,
-            newNode->coords,
-            newNode->indices,
-            &newNode->maxDist
+    while (end - begin > 1) {
+        pivot = median3(
+            nodes[begin].coords[axis],
+            nodes[begin + (end - begin) / 2].coords[axis],
+            nodes[end - 1].coords[axis]
         );
-        newNode->left = newNode->right = NULL;
-    }
 
-    return newNode;
-}
+        /* Three-way partition:
+           [begin, lessEnd) < pivot; [lessEnd, greaterBegin) == pivot;
+           [greaterBegin, end) > pivot */
+        lessEnd = begin;
+        pos = begin;
+        greaterBegin = end;
 
-/**
-@brief Calculate the distance between two coordinate pairs
+        while (pos < greaterBegin) {
+            value = nodes[pos].coords[axis];
 
-@note If the primary nc CRS is projected, we use Euclidean distance
-calculations, otherwise, the primary CRS is geographical and this function
-will use a FCC's formula for geographic distance
-
-@param[in] coordsOne Current coordinate pair
-@param[in] coordsTwo Coordinate pair that we want to know the distance from the
-current primary coordinate pair (coordsOne)
-@param[in] primCRSIsGeo Specifies if the current primary CRS is geographical
-@param[out] K1 Coefficient for the latitude/y distance calculation (kilometers
-per arcdegree)
-@param[out] K2 Coefficient for the longitude/x distance calculation (kilometers
-per arcdegree)
-
-@return Square of the distance between the two provided points with the units
-of 'km' for a geographic CRS and 'm' for projected CRS
-*/
-
-// NOLINTBEGIN(misc-no-recursion)
-static double calcDistance(
-    const double coordsOne[],
-    const double coordsTwo[],
-    Bool primCRSIsGeo,
-    double *K1,
-    double *K2
-) {
-    double result = 0.0;
-    double yDiff;
-    double xDiff;
-    double yMean;
-    double cosRes;
-    double cosResSquared;
-    double cosResCubed;
-    double T1;
-    double T2;
-    double T3;
-    double T4;
-    double T5;
-    int point;
-
-    if (primCRSIsGeo) {
-        /* FCC distance calculation (<= 475 kilometers)
-           with Chebyshev Polynomials to replace
-           cos(x * yMean) where 1 <= x <= 5 (T1 through T5),
-           in other words, Tn of cos(x) is the same as cos(nx) */
-        yDiff = (coordsTwo[0] - coordsOne[0]);
-        xDiff = (coordsTwo[1] - coordsOne[1]);
-        yMean = ((coordsTwo[0] + coordsOne[0]) / 2) * deg_to_rad;
-        cosRes = cos(yMean);
-        cosResSquared = pow(cosRes, 2);
-        cosResCubed = pow(cosRes, 3);
-
-        T1 = cosRes;
-        T2 = (2 * cosResSquared) - 1;
-        T3 = (4 * cosResCubed) - (3 * cosRes);
-        T4 = (8 * pow(cosRes, 4)) - (8 * cosResSquared) + 1;
-        T5 = (16 * pow(cosRes, 5)) - (20 * cosResCubed) + (5 * cosRes);
-
-        *K1 = 111.13209 - (0.56605 * T2) + (0.00120 * T4);
-        *K2 = (111.41513 * T1) - (0.09455 * T3) + (0.00012 * T5);
-
-        result = (*K1 * yDiff) * (*K1 * yDiff);
-        result += ((*K2 * xDiff) * (*K2 * xDiff));
-    } else {
-        /* Euclidean distance calculation */
-        for (point = 0; point < KD_NDIMS; point++) {
-            result += (coordsTwo[point] - coordsOne[point]) *
-                      (coordsTwo[point] - coordsOne[point]);
-        }
-    }
-
-    return result;
-}
-
-// NOLINTEND(misc-no-recursion)
-
-/**
-@brief Calculate the maximum allowed distance outside of the grid
-given edge node coordinates
-
-@param[in] yCoords Individual latitude/y coordiantes
-@param[in] xCoords Individual longitude/x coordiantes
-@param[in] location Location gathered from `getCoordLocInGrid`
-@param[in] indices A list of all the indices where each coordinate comes from
-within the coordinate variables
-@param[in] inPrimCRSIsGeo Specifies if the input coordinates from from a domain
-that has a primary CRS of geographical
-
-@return The maximum possibly distance outside the grid to be considered
-"within" in
-*/
-static double calcMaxNodeDist(
-    const double *yCoords,
-    const double *xCoords,
-    int location,
-    const unsigned int indices[],
-    Bool inPrimCRSIsGeo
-) {
-    double maxDist = -1.0;
-    double tempDist = 0.0;
-    long yIndexOffset = 0UL;
-    long xIndexOffset = 0UL;
-    double calcCoords[] = {yCoords[indices[0]], xCoords[indices[1]]};
-
-    double neighborCoord[2] = {0}; /* [yCoord, xCoord] */
-
-    /* Not used outside of `calcDistance()` */
-    double K1;
-    double K2;
-
-    if (location >= TOP_LEFT) {
-        switch (location) {
-        case TOP_LEFT:
-            yIndexOffset = 1;
-            xIndexOffset = 1;
-            break;
-        case TOP_RIGHT:
-            yIndexOffset = 1;
-            xIndexOffset = -1;
-            break;
-        case BOTTOM_LEFT:
-            yIndexOffset = -1;
-            xIndexOffset = 1;
-            break;
-        default: /* BOTTOM_RIGHT */
-            yIndexOffset = -1;
-            xIndexOffset = -1;
-            break;
+            if (value < pivot) {
+                swapNodes(&nodes[lessEnd], &nodes[pos]);
+                lessEnd++;
+                pos++;
+            } else if (value > pivot) {
+                greaterBegin--;
+                swapNodes(&nodes[pos], &nodes[greaterBegin]);
+            } else {
+                pos++;
+            }
         }
 
-        neighborCoord[0] = yCoords[indices[0] + yIndexOffset];
-        neighborCoord[1] = xCoords[indices[1] + xIndexOffset];
-    } else {
-        if (location == LEFT || location == RIGHT) {
-            xIndexOffset = (location == LEFT) ? 1 : -1;
-            yIndexOffset = 1;
-        } else { /* Location is TOP or BOTTOM */
-            xIndexOffset = 1;
-            yIndexOffset = (location == TOP) ? 1 : -1;
-        }
-
-        neighborCoord[0] = yCoords[indices[0] + yIndexOffset];
-        neighborCoord[1] = xCoords[indices[1] + xIndexOffset];
-
-        tempDist =
-            calcDistance(neighborCoord, calcCoords, inPrimCRSIsGeo, &K1, &K2);
-
-        if (location == LEFT || location == RIGHT) {
-            yIndexOffset = -1;
-        } else { /* Location is TOP or BOTTOM */
-            xIndexOffset = -1;
-        }
-
-        neighborCoord[0] = yCoords[indices[0] + yIndexOffset];
-        neighborCoord[1] = xCoords[indices[1] + xIndexOffset];
-    }
-
-    maxDist = calcDistance(neighborCoord, calcCoords, inPrimCRSIsGeo, &K1, &K2);
-    maxDist = (GT(tempDist, maxDist)) ? tempDist : maxDist;
-
-    return maxDist;
-}
-
-/**
-@brief If the coordinates come from a grid domain, we need to know where
-the location of the coordinates within the grid are, mainly we care about
-if it the coordinate pair is on the edge of the grid to later calculate
-the maximum distance allowed for a coordinate pair to be outside of the
-grid
-
-@param[in] yIndex Current latitude/y coordinate
-@param[in] xIndex Current longitude/x coordinate
-@param[in] ySize Size of the latitude/y dimension
-@param[in] xSize Size of the longitude/x dimension
-@param[out] posLocation Resulting position within the grid, default value is
-`WITHIN_GRID`
-*/
-static void getCoordLocInGrid(
-    const unsigned int yIndex,
-    const unsigned int xIndex,
-    const size_t ySize,
-    const size_t xSize,
-    int *posLocation
-) {
-    Bool onYEdge = (Bool) (yIndex == 0 || yIndex == ySize - 1);
-    Bool onXEdge = (Bool) (xIndex == 0 || xIndex == xSize - 1);
-
-    if (onXEdge && onYEdge) {
-        if (xIndex == 0) {
-            *posLocation = (yIndex == 0) ? TOP_LEFT : BOTTOM_LEFT;
+        if (nth < lessEnd) {
+            end = lessEnd;
+        } else if (nth >= greaterBegin) {
+            begin = greaterBegin;
         } else {
-            *posLocation = (yIndex == 0) ? TOP_RIGHT : BOTTOM_RIGHT;
+            return; /* n-th node holds the pivot value */
         }
-    } else if (onXEdge) {
-        *posLocation = (xIndex == 0) ? LEFT : RIGHT;
-    } else if (onYEdge) {
-        *posLocation = (yIndex == 0) ? TOP : BOTTOM;
     }
 }
 
 /**
-@brief Construct a KD-tree, that holds the latitude/y and longitude/x
-coordinate pairs to find the nearest neighbor to the programs spatial
-domain; construct the tree determinisitically instead of randomly
-putting points into the tree
+@brief Construct a balanced KD-tree from a range of nodes
 
-@param[in] yxCoords Preconstructed coordinate pairs to add into the tree
-@param[in] yCoords Individual latitude/y coordiantes
-@param[in] xCoords Individual longitude/x coordiantes
-@param[in] left Lower index of the coordinate pair list to sort/recursively
-construct with
-@param[in] right Upper index of the coordinate pair list to sort/recursively
-construct with
-@param[in] numY Number of unique latitude/y coordinates that exist in the
-coordinate pairs, or in other words, size of the latitude/y dimension when
-reading the input file coordinate variables
-@param[in] numX Number of unique longitude/x coordinates that exist in the
-coordinate pairs, or in other words, size of the longitude/x dimension when
-reading the input file coordinate variables
-@param[in] depth Recursive depth/level the tree is adding to which also
-specifies the dimension of the coordinates we sort by/compare
-@param[in] isInDomDiscrete Is input domain discrete (site-based)?
-    Otherwise, the input domain is gridded.
-@param[in] inPrimCRSIsGeo Specifies if the input coordinates from from a domain
-that has a primary CRS of geographical
-@param[in] indices A list of all the indices where each coordinate comes from
-within the coordinate variables
-@param[out] LogInfo Holds information dealing with logfile output
+The median node (by latitude/y at even depths and longitude/x at odd depths)
+becomes the root of the subtree; nodes before it form the left subtree
+and nodes after it the right subtree (KD-tree of Bentley 1975, with median
+splits as in Friedman et al. 1977).
 
-@return Left or right child node to the previous recursive call, if there is
-no parent node, it is the root node of the entire tree (at depth 0)
+@param[in,out] nodes Array of nodes that are reordered and linked
+@param[in] begin First node of the range
+@param[in] end One past the last node of the range
+@param[in] depth Depth of the subtree root within the tree
+
+@return Root node of the subtree (NULL for an empty range)
 */
 // NOLINTBEGIN(misc-no-recursion)
 static SW_KD_NODE *constructTree(
-    double **yxCoords,
-    double *yCoords,
-    double *xCoords,
-    int left,
-    int right,
-    size_t numY,
-    size_t numX,
-    int depth,
-    Bool isInDomDiscrete,
-    Bool inPrimCRSIsGeo,
-    unsigned int **indices,
-    LOG_INFO *LogInfo
+    SW_KD_NODE *nodes, size_t begin, size_t end, int depth
 ) {
-    SW_KD_NODE *newNode = NULL;
-    Bool compY = (Bool) (depth % 2 == 0);
+    size_t middle;
 
-    int middle = left + (right - left) / 2;
-    double maxDist = -1;
-    int posLocation = WITHIN_GRID;
-
-    if (left > right) {
+    if (begin >= end) {
         return NULL;
     }
 
-    quickSort(yxCoords, indices, compY, left, right);
+    middle = begin + (end - begin) / 2;
+    selectNth(nodes, begin, end, middle, depth % KD_NDIMS);
 
-    if (!isInDomDiscrete) {
-        getCoordLocInGrid(
-            indices[middle][0], indices[middle][1], numY, numX, &posLocation
-        );
+    /* Each subtree only reorders its own range; thus, links stay valid */
+    nodes[middle].left = constructTree(nodes, begin, middle, depth + 1);
+    nodes[middle].right = constructTree(nodes, middle + 1, end, depth + 1);
 
-        if (posLocation != WITHIN_GRID) {
-            maxDist = calcMaxNodeDist(
-                yCoords, xCoords, posLocation, indices[middle], inPrimCRSIsGeo
-            );
-        }
-    }
-
-    newNode = createNode(yxCoords[middle], indices[middle], maxDist, LogInfo);
-
-    newNode->left = constructTree(
-        yxCoords,
-        yCoords,
-        xCoords,
-        left,
-        middle - 1,
-        numY,
-        numX,
-        depth + 1,
-        isInDomDiscrete,
-        inPrimCRSIsGeo,
-        indices,
-        LogInfo
-    );
-
-    newNode->right = constructTree(
-        yxCoords,
-        yCoords,
-        xCoords,
-        middle + 1,
-        right,
-        numY,
-        numX,
-        depth + 1,
-        isInDomDiscrete,
-        inPrimCRSIsGeo,
-        indices,
-        LogInfo
-    );
-
-    return newNode;
-}
-
-// NOLINTEND(misc-no-recursion)
-
-/**
-@brief Allocate memory for a list of coordinate pairs
-
-@param[out] coords A list that will be filled with constructed coordinate pairs
-given lat/lon or y/x coordinates
-@param[out] indices A list that will be filled with indices from
-the given input file's closest spatial points to the programs domain spatial
-points
-@param[in] numPoints Number of coordinate pairs to be accounted (allocated) for
-@param[out] LogInfo Holds information dealing with logfile output
-*/
-static void alloc_coords_indices(
-    double ***coords,
-    unsigned int ***indices,
-    size_t numPoints,
-    LOG_INFO *LogInfo
-) {
-    size_t pair;
-
-    *coords = (double **) Mem_Malloc(
-        sizeof(double *) * numPoints, "alloc_coords_indices", LogInfo
-    );
-    if (LogInfo->stopRun) {
-        return; /* Exit function prematurely due to error */
-    }
-
-    *indices = (unsigned int **) Mem_Malloc(
-        sizeof(unsigned int *) * numPoints, "alloc_coords_indices", LogInfo
-    );
-    if (LogInfo->stopRun) {
-        return; /* Exit function prematurely due to error */
-    }
-
-    for (pair = 0; pair < numPoints; pair++) {
-        (*coords)[pair] = NULL;
-        (*indices)[pair] = NULL;
-    }
-
-    for (pair = 0; pair < numPoints; pair++) {
-        (*coords)[pair] = (double *) Mem_Malloc(
-            sizeof(double) * 2, "alloc_coords_indices", LogInfo
-        );
-        if (LogInfo->stopRun) {
-            return; /* Exit function prematurely due to error */
-        }
-
-        (*coords)[pair][0] = 0.0;
-        (*coords)[pair][1] = 0.0;
-
-        (*indices)[pair] = (unsigned int *) Mem_Malloc(
-            sizeof(unsigned int) * 2, "alloc_coords_indices", LogInfo
-        );
-        if (LogInfo->stopRun) {
-            return; /* Exit function prematurely due to error */
-        }
-
-        (*indices)[pair][0] = 0;
-        (*indices)[pair][1] = 0;
-    }
+    return &nodes[middle];
 }
 
 /**
-@brief Deallocate structured coordinates used for creating a KD-tree
+@brief Recursively search a KD-tree for the node nearest to a query point
 
-@param[in] numPoints Number of coordinate pairs
-@param[out] coords Coordinate lists to be freed
-@param[out] indices Index lists to be freed
+The search descends first into the side of a split that contains the
+query point, and into the other side only if that side can contain a
+point nearer than the nearest one so far (Friedman et al. 1977); the bound
+is exact also for longitude splits (longitude wraps).
+
+Distances are compared exactly, i.e., not with `LT()`: they are squared; thus,
+the absolute tolerance `D_DELTA` (about 2e-15) would correspond to a distance
+of about 5e-8 coordinate units, and a node with a slightly smaller distance
+could be missed.
+
+@param[in] node Current node
+@param[in] queryCoords Latitude/y and longitude/x of the query point
+    (longitude normalized to [-180, 180))
+@param[in] depth Depth of the current node within the tree
+@param[in] isGeo Coordinates are geographic (otherwise, projected)
+@param[in] cosLat Cosine of the latitude of the query point
+@param[in,out] bestNode Nearest node so far
+@param[in,out] bestSqDist Squared distance to the nearest node so far
 */
-static void dealloc_coords_indices(
-    size_t numPoints, double ***coords, unsigned int ***indices
+static void searchNearest(
+    const SW_KD_NODE *node,
+    const double queryCoords[],
+    int depth,
+    Bool isGeo,
+    double cosLat,
+    const SW_KD_NODE **bestNode,
+    double *bestSqDist
 ) {
-    size_t pair;
+    const int axis = depth % KD_NDIMS;
+    Bool goLeft;
+    double currSqDist;
+    double distOtherSide;
 
-    for (pair = 0; pair < numPoints; pair++) {
-        if (!isnull(*coords) && !isnull((*coords)[pair])) {
-            free((void *) (*coords)[pair]);
-            (*coords)[pair] = NULL;
-        }
-
-        if (!isnull(*indices) && !isnull((*indices)[pair])) {
-            free((void *) (*indices)[pair]);
-            (*indices)[pair] = NULL;
-        }
-    }
-
-    if (!isnull(*coords)) {
-        free((void *) *coords);
-        *coords = NULL;
-    }
-
-    if (!isnull(*indices)) {
-        free((void *) *indices);
-        *indices = NULL;
-    }
-}
-
-/* =================================================== */
-/*             Global Function Definitions             */
-/* --------------------------------------------------- */
-
-/**
-@brief Recursively query a built KD-tree for the nearest neighbor
-of a given coordinate pair that is within a maximum reasonable distance
-
-@param[in] currNode Current node within the tree that is in question
-@param[in] queryCoords Coordinates that the search is trying to find the
-nearest neighbor of
-@param[in] level Current level within the KD-tree
-@param[in] primCRSIsGeo Specifies if the current CRS type is geographic
-@param[out] bestNode Node of the nearest neighbor to the query coordinates
-@param[in,out] bestDist Current best distance while searching
-*/
-// NOLINTBEGIN(misc-no-recursion)
-void SW_DATA_queryTree(
-    SW_KD_NODE *currNode,
-    double queryCoords[],
-    int level,
-    Bool primCRSIsGeo,
-    SW_KD_NODE **bestNode,
-    double *bestDist
-) {
-    const int latitudeIndex = 0;
-
-    int inspectIndex = level % KD_NDIMS;
-    double currDist;
-
-    SW_KD_NODE *nextNode = NULL;
-    SW_KD_NODE *oppNode = NULL;
-
-    double K1 = 0.;
-    double K2 = 0.;
-    double queryCurrDist = 0.;
-
-    if (isnull(currNode)) {
+    if (isnull(node)) {
         return;
     }
 
-    Bool goLeft =
-        (Bool) LT(queryCoords[inspectIndex], currNode->coords[inspectIndex]);
+    goLeft = (Bool) (queryCoords[axis] < node->coords[axis]);
 
-    nextNode = (goLeft) ? currNode->left : currNode->right;
-    oppNode = (goLeft) ? currNode->right : currNode->left;
-
-    SW_DATA_queryTree(
-        nextNode, queryCoords, level + 1, primCRSIsGeo, bestNode, bestDist
+    searchNearest(
+        (goLeft) ? node->left : node->right,
+        queryCoords,
+        depth + 1,
+        isGeo,
+        cosLat,
+        bestNode,
+        bestSqDist
     );
 
-    currDist =
-        calcDistance(currNode->coords, queryCoords, primCRSIsGeo, &K1, &K2);
+    currSqDist = sqDist(node->coords, queryCoords, isGeo, cosLat);
 
-    if (LT(fabs(currDist), *bestDist) &&
-        (EQ(currNode->maxDist, -1.0) || LE(currDist, currNode->maxDist))) {
-        *bestNode = currNode;
-        *bestDist = currDist;
+    if (currSqDist < *bestSqDist) {
+        *bestNode = node;
+        *bestSqDist = currSqDist;
     }
 
-    queryCurrDist =
-        fabs(queryCoords[inspectIndex] - currNode->coords[inspectIndex]);
+    /* Smallest distance from the query point to the other side */
+    distOtherSide =
+        (isGeo && axis == 1) ?
+            cosLat * lonDistToOtherSide(queryCoords[1], node->coords[1]) :
+            fabs(queryCoords[axis] - node->coords[axis]);
 
-    if (primCRSIsGeo) {
-        queryCurrDist *= (inspectIndex == latitudeIndex) ? K1 : K2;
-    }
-
-    /* Check to see if the other child branch holds a value that's closer
-       than the current best option */
-    if (LT(queryCurrDist * queryCurrDist, *bestDist)) {
-        SW_DATA_queryTree(
-            oppNode, queryCoords, level + 1, primCRSIsGeo, bestNode, bestDist
+    if (distOtherSide * distOtherSide < *bestSqDist) {
+        searchNearest(
+            (goLeft) ? node->right : node->left,
+            queryCoords,
+            depth + 1,
+            isGeo,
+            cosLat,
+            bestNode,
+            bestSqDist
         );
     }
 }
 
 // NOLINTEND(misc-no-recursion)
 
+/**
+@brief Coordinates of an input site or grid cell center
+
+@param[in] tree KD-tree with input coordinates
+@param[in] yIndex Site index or grid row
+@param[in] xIndex Grid column (ignored for sites)
+@param[out] coords Latitude/y and longitude/x
+*/
+static void getCoords(
+    const SW_KD_TREE *tree, size_t yIndex, size_t xIndex, double coords[]
+) {
+    size_t yPos = yIndex;
+    size_t xPos = xIndex;
+
+    if (tree->isInDomDiscrete) {
+        xPos = yIndex;
+    } else if (tree->has2DCoordVars) {
+        yPos = xPos = yIndex * tree->xSize + xIndex;
+    }
+
+    coords[0] = tree->yCoords[yPos];
+    coords[1] = tree->xCoords[xPos];
+}
+
+/**
+@brief Is a query point at least as near to a cell center as to another
+(neighboring) cell center, within the spatial tolerance?
+
+@param[in] tree KD-tree with input coordinates
+@param[in] queryCoords Latitude/y and longitude/x of the query point
+@param[in] cosLat Cosine of the latitude of the query point
+@param[in] distCell Distance from the query point to the cell center
+@param[in] neighbor Latitude/y and longitude/x of the other cell center
+
+@return swTRUE if the cell center is not farther away than the other cell
+    center plus the spatial tolerance
+*/
+static Bool isNearerThan(
+    const SW_KD_TREE *tree,
+    const double queryCoords[],
+    double cosLat,
+    double distCell,
+    const double neighbor[]
+) {
+    const double distNeighbor =
+        sqrt(sqDist(neighbor, queryCoords, tree->inPrimCRSIsGeo, cosLat));
+
+    return (Bool) (distCell <= distNeighbor + tree->spatialTol);
+}
+
+/**
+@brief Is a query point within a grid cell of a gridded input?
+
+The query point is within a cell if the cell center is (within the spatial
+tolerance) at least as near as the centers of the neighboring cells along
+rows and columns; at the edge of the grid, a missing neighbor is replaced by
+the mirror image of the opposite neighbor, i.e., a cell extends half a cell
+beyond its center also at the edge of the grid. For a grid with one row
+(column), cells are assumed to extend across the row (column) by as many
+units (degrees) as along it, i.e., by half of the coordinate difference to the
+neighboring cell.
+
+@param[in] tree KD-tree of a gridded input with more than one cell
+@param[in] row Row of the cell
+@param[in] col Column of the cell
+@param[in] queryCoords Latitude/y and longitude/x of the query point
+    (longitude normalized to [-180, 180))
+@param[in] cosLat Cosine of the latitude of the query point
+
+@return swTRUE if the query point is within the cell
+*/
+static Bool isInGridCell(
+    const SW_KD_TREE *tree,
+    size_t row,
+    size_t col,
+    const double queryCoords[],
+    double cosLat
+) {
+    const Bool isGeo = tree->inPrimCRSIsGeo;
+    const size_t sizes[KD_NDIMS] = {tree->ySize, tree->xSize};
+    const size_t pos[KD_NDIMS] = {row, col};
+
+    double cell[KD_NDIMS];
+    double neighbor[KD_NDIMS];
+    double step[KD_NDIMS];
+    double distCell;
+    size_t nbPos[KD_NDIMS];
+    int axis;
+    int dir;
+    int sign;
+    Bool hasNeighbor;
+
+    getCoords(tree, row, col, cell);
+    distCell = sqrt(sqDist(cell, queryCoords, isGeo, cosLat));
+
+    for (axis = 0; axis < KD_NDIMS; axis++) {
+        if (sizes[axis] > 1) {
+            for (dir = -1; dir <= 1; dir += 2) {
+                /* Neighbor, or the opposite neighbor (for the mirror image) */
+                nbPos[0] = row;
+                nbPos[1] = col;
+
+                if (dir < 0) {
+                    hasNeighbor = (Bool) (pos[axis] > 0);
+                    nbPos[axis] = (hasNeighbor) ? pos[axis] - 1 : pos[axis] + 1;
+                } else {
+                    hasNeighbor = (Bool) (pos[axis] + 1 < sizes[axis]);
+                    nbPos[axis] = (hasNeighbor) ? pos[axis] + 1 : pos[axis] - 1;
+                }
+
+                getCoords(tree, nbPos[0], nbPos[1], neighbor);
+
+                if (!hasNeighbor) {
+                    /* Mirror image of the opposite neighbor */
+                    neighbor[0] = 2. * cell[0] - neighbor[0];
+                    neighbor[1] =
+                        cell[1] + ((isGeo) ? wrapLon(cell[1] - neighbor[1]) :
+                                             cell[1] - neighbor[1]);
+                }
+
+                if (!isNearerThan(
+                        tree, queryCoords, cosLat, distCell, neighbor
+                    )) {
+                    return swFALSE;
+                }
+            }
+        } else {
+            /* One row (column): neighbor along the other axis */
+            nbPos[0] = row;
+            nbPos[1] = col;
+            nbPos[1 - axis] =
+                (pos[1 - axis] > 0) ? pos[1 - axis] - 1 : pos[1 - axis] + 1;
+            getCoords(tree, nbPos[0], nbPos[1], neighbor);
+
+            step[0] = neighbor[0] - cell[0];
+            step[1] = (isGeo) ? wrapLon(neighbor[1] - cell[1]) :
+                                neighbor[1] - cell[1];
+
+            /* Virtual neighbors across the row (column): rotate the step to
+               the neighbor along the row (column) by +/-90 degrees */
+            for (sign = -1; sign <= 1; sign += 2) {
+                neighbor[0] = cell[0] + sign * step[1];
+                neighbor[1] = cell[1] - sign * step[0];
+
+                if (!isNearerThan(
+                        tree, queryCoords, cosLat, distCell, neighbor
+                    )) {
+                    return swFALSE;
+                }
+            }
+        }
+    }
+
+    return swTRUE;
+}
+
+/**
+@brief Copy input coordinates, convert units (projected) or normalize
+longitude (geographic)
+
+@param[in] src Coordinate values
+@param[in] nVals Number of values
+@param[in] isLon Values are longitudes (normalized if `isGeo`)
+@param[in] isGeo Coordinates are geographic (otherwise, projected)
+@param[in] conv Unit converter (projected coordinates; NULL if none)
+@param[out] dest Resulting array (allocated here)
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void copyCoords(
+    const double *src,
+    size_t nVals,
+    Bool isLon,
+    Bool isGeo,
+    sw_converter_t *conv,
+    double **dest,
+    LOG_INFO *LogInfo
+) {
+    size_t index;
+
+    *dest =
+        (double *) Mem_Malloc(sizeof(double) * nVals, "copyCoords", LogInfo);
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    for (index = 0; index < nVals; index++) {
+        (*dest)[index] = (isGeo && isLon) ? wrapLon(src[index]) : src[index];
+
+#if defined(SWNETCDF) && defined(SWUDUNITS)
+        if (!isGeo && !isnull(conv)) {
+            (*dest)[index] = cv_convert_double(conv, src[index]);
+        }
+#endif
+    }
+
+#if !(defined(SWNETCDF) && defined(SWUDUNITS))
+    (void) conv;
+#endif
+}
+
+/**
+@brief Recursively search a KD-tree for another node within the spatial
+tolerance of a node along each coordinate
+
+@param[in] node Root of the (sub)tree to search
+@param[in] self Node whose neighbors are searched (it is skipped)
+@param[in] depth Depth of the current node within the tree
+@param[in] isGeo Coordinates are geographic (longitude differences wrap)
+@param[in] tol Spatial tolerance
+
+@return A node within the tolerance of `self`, or NULL if there is none
+*/
+// NOLINTBEGIN(misc-no-recursion)
+static const SW_KD_NODE *findNodeWithinTol(
+    const SW_KD_NODE *node,
+    const SW_KD_NODE *self,
+    int depth,
+    Bool isGeo,
+    double tol
+) {
+    const int axis = depth % KD_NDIMS;
+    const double *coords = self->coords;
+    const SW_KD_NODE *found = NULL;
+    double xDiff;
+    Bool boxWraps;
+
+    if (isnull(node)) {
+        return NULL;
+    }
+
+    xDiff = (isGeo) ? wrapLon(node->coords[1] - coords[1]) :
+                      node->coords[1] - coords[1];
+
+    if (node != self && EQ_w_tol(node->coords[0], coords[0], tol) &&
+        EQ_w_tol(xDiff, 0., tol)) {
+        return node;
+    }
+
+    /* A box that crosses the antimeridian may extend to both sides */
+    boxWraps = (Bool) (isGeo && axis == 1 &&
+                       (coords[1] - tol < -180. || coords[1] + tol >= 180.));
+
+    if (boxWraps || coords[axis] - tol <= node->coords[axis]) {
+        found = findNodeWithinTol(node->left, self, depth + 1, isGeo, tol);
+    }
+
+    if (isnull(found) &&
+        (boxWraps || coords[axis] + tol >= node->coords[axis])) {
+        found = findNodeWithinTol(node->right, self, depth + 1, isGeo, tol);
+    }
+
+    return found;
+}
+
+// NOLINTEND(misc-no-recursion)
+
+/**
+@brief Check that no two input sites are within the spatial tolerance of
+each other along each coordinate
+
+A site of the simulation domain cannot be matched unambiguously with one of
+two input sites at the same location.
+
+@param[in] tree KD-tree of a site-based input
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void checkUniqueSites(const SW_KD_TREE *tree, LOG_INFO *LogInfo) {
+    size_t node;
+    size_t nDuplicates = 0;
+    unsigned int sites[2] = {UINT_MAX, UINT_MAX};
+    const SW_KD_NODE *other;
+
+    for (node = 0; node < tree->nNodes; node++) {
+        other = findNodeWithinTol(
+            tree->root,
+            &tree->nodes[node],
+            0,
+            tree->inPrimCRSIsGeo,
+            tree->spatialTol
+        );
+
+        if (!isnull(other)) {
+            nDuplicates++;
+
+            /* Report the duplicate with the smallest site index */
+            if (tree->nodes[node].indices[0] < sites[0]) {
+                sites[0] = tree->nodes[node].indices[0];
+                sites[1] = other->indices[0];
+            }
+        }
+    }
+
+    if (nDuplicates > 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Input sites must not be within the spatial tolerance of each "
+            "other: %zu sites are, e.g., input sites %u and %u (base 0).",
+            nDuplicates,
+            sites[0],
+            sites[1]
+        );
+    }
+}
+
 /* =================================================== */
 /*             Global Function Definitions             */
 /* --------------------------------------------------- */
 
 /**
-@brief Recursively destroy the construct KD-tree
+@brief Construct a KD-tree of the sites or grid cells of an input
 
-@param[in] currNode Current node within the tree being freed
+The tree holds one node per site, i.e., the pairs (yCoords[i], xCoords[i]),
+for site-based inputs; one node per grid cell for gridded inputs, i.e.,
+the pairs (yCoords[row], xCoords[col]) for 1-D coordinates or
+(yCoords[k], xCoords[k]) with k = row * xSize + col for 2-D coordinates.
 
-@return Reference to the freed node (NULL)
-*/
-// NOLINTBEGIN(misc-no-recursion)
-SW_KD_NODE *SW_DATA_destroyTree(SW_KD_NODE *currNode) {
-    if (!isnull(currNode)) {
-        currNode->left = SW_DATA_destroyTree(currNode->left);
-        currNode->right = SW_DATA_destroyTree(currNode->right);
+The KD-tree (k-dimensional binary search tree) @cite bentley1975CACM
+is balanced: each node splits its subtree at the median coordinate
+@cite friedman1977ACMTMS, which is found by quickselect
+@cite hoare1961CACM with a median-of-three pivot and a three-way
+partition (cf. @cite bentley1993SPE).
 
-        free(currNode);
-    }
+If the tree is constructed, two sites of a site-based input must not be
+within `spatialTol` of each other along both coordinates (longitude
+differences wrap).
 
-    return NULL;
-}
-
-// NOLINTEND(misc-no-recursion)
-
-/**
-@brief Recursively add a new node into the KD-tree
-
-@param[in] currNode Reference to the current node being examined
-while adding the new information into the tree
-@param[in] coords List of lat/lon or y/x coordinates to add into the tree
-@param[in] indices List of indices in which the coordinates exist within the
-input files
-@param[in] level Current level within the tree
-@param[in] maxDist Calculated maximum allowed distance from a node that is
-on the edge of the domain
-@param[out] LogInfo Holds information dealing with logfile output
-
-@return Reference to the left or right child node of the parent
-*/
-// NOLINTBEGIN(misc-no-recursion)
-SW_KD_NODE *SW_DATA_addNode(
-    SW_KD_NODE *currNode,
-    double coords[],
-    const unsigned int indices[],
-    double maxDist,
-    int level,
-    LOG_INFO *LogInfo
-) {
-    int inspectIndex = level % KD_NDIMS;
-
-    if (!LogInfo->stopRun) {
-        if (isnull(currNode)) {
-            return createNode(coords, indices, maxDist, LogInfo);
-        }
-        if (LT(coords[inspectIndex], currNode->coords[inspectIndex])) {
-            currNode->left = SW_DATA_addNode(
-                currNode->left, coords, indices, maxDist, level + 1, LogInfo
-            );
-        } else {
-            currNode->right = SW_DATA_addNode(
-                currNode->right, coords, indices, maxDist, level + 1, LogInfo
-            );
-        }
-    }
-
-    return currNode;
-}
-
-// NOLINTEND(misc-no-recursion)
-
-/**
-@brief Construct a KD-tree given lat/lon or y/x coordinates
-
-@param[out] treeRoot Root of the KD-tree that will be constructed
-@param[in] yCoords Latitude or y coordinates from input files
-@param[in] xCoords Longitude or x coordinates from input files
-@param[in] ySize Amount of latitude or y coordinates being provided
-@param[in] xSize Amount of longitude or x coordinates being provided
+@param[out] tree KD-tree that is constructed
+    (release with `SW_DATA_destroyTree()`, also after an error)
+@param[in] yCoords Latitude/y coordinates of the input
+@param[in] xCoords Longitude/x coordinates of the input
+@param[in] ySize Number of sites, or number of grid rows
+@param[in] xSize Number of sites, or number of grid columns
 @param[in] isInDomDiscrete Is input domain discrete (site-based)?
     Otherwise, the input domain is gridded.
-@param[in] has2DCoordVars Specifies if the coordinates that are being sent in
-originated from coordinate variables that we 2D, i.e., in matrix form
-@param[in] inPrimCRSIsGeo Specifies if the current CRS type is geographic
-@param[in] yxConvs A list of two unit converters for the coordinate variables
-(one for y and one for x)
-@param[out] LogInfo Holds information dealing with logfile output
+@param[in] has2DCoordVars Coordinates of a gridded input are 2-D
+    (flattened arrays of size ySize * xSize, row-major)
+@param[in] inPrimCRSIsGeo Input coordinates are geographic
+    (otherwise, projected)
+@param[in] spatialTol Tolerance for a match of a site or of the cell of a
+    1x1 grid (coordinate units of the simulation domain)
+@param[in] yxConvs Two unit converters (y and x) from the units of the
+    projected input coordinates to those of the simulation domain
+    (NULL if no conversion)
+@param[in] buildNodes Construct the tree; otherwise, prepare only the
+    coordinates, which is sufficient for `SW_DATA_isMatch()`
+@param[out] LogInfo Holds information on warnings and errors
 */
 void SW_DATA_create_tree(
-    SW_KD_NODE **treeRoot,
-    double *yCoords,
-    double *xCoords,
+    SW_KD_TREE *tree,
+    const double *yCoords,
+    const double *xCoords,
     size_t ySize,
     size_t xSize,
     Bool isInDomDiscrete,
     Bool has2DCoordVars,
     Bool inPrimCRSIsGeo,
+    double spatialTol,
     sw_converter_t *yxConvs[],
+    Bool buildNodes,
     LOG_INFO *LogInfo
 ) {
-    double **coordPairs = NULL;
-    size_t yIndex;
-    size_t xIndex;
-    size_t numPoints = ySize * xSize;
-    size_t pair = 0;
-    unsigned int **indices = NULL;
+    size_t nYVals;
+    size_t nXVals;
+    size_t node;
+    size_t row;
+    size_t col;
+    sw_converter_t *convs[KD_NDIMS] = {NULL, NULL};
 
-    alloc_coords_indices(&coordPairs, &indices, numPoints, LogInfo);
-    if (LogInfo->stopRun) {
-        goto freeInfo; /* Exit function prematurely due to error */
+    tree->nodes = tree->root = NULL;
+    tree->yCoords = tree->xCoords = NULL;
+    tree->ySize = ySize;
+    tree->xSize = xSize;
+    tree->spatialTol = spatialTol;
+    tree->isInDomDiscrete = isInDomDiscrete;
+    tree->has2DCoordVars = (Bool) (!isInDomDiscrete && has2DCoordVars);
+    tree->inPrimCRSIsGeo = inPrimCRSIsGeo;
+
+    if (!inPrimCRSIsGeo && !isnull(yxConvs)) {
+        convs[0] = yxConvs[0];
+        convs[1] = yxConvs[1];
     }
 
-    /* Check to see if the input coordinate variables are already
-       in matrix form;
-       If they are, we simply need to pair the coordinates one-to-one;
-       Otherwise, we need to construct the grid from the coordinates
-       meaning all coordinate pairs should be created */
-    for (yIndex = 0; yIndex < ySize; yIndex++) {
-        for (xIndex = 0; xIndex < xSize; xIndex++) {
-#if defined(SWNETCDF) && defined(SWUDUNITS)
-            if (!inPrimCRSIsGeo) {
-                if (!isnull(yxConvs[0]) && xIndex == 0) {
-                    yCoords[yIndex] =
-                        cv_convert_double(yxConvs[0], yCoords[yIndex]);
-                }
-
-                if (!isnull(yxConvs[1]) && yIndex == 0) {
-                    xCoords[xIndex] =
-                        cv_convert_double(yxConvs[1], xCoords[xIndex]);
-                }
-            }
-#endif
-            if (has2DCoordVars) {
-                coordPairs[pair][0] = yCoords[pair];
-                coordPairs[pair][1] = xCoords[pair];
-
-                indices[pair][0] = pair / xSize;
-                indices[pair][1] = pair % xSize;
-            } else {
-                indices[pair][0] = yIndex;
-                indices[pair][1] = xIndex;
-
-                coordPairs[pair][0] = yCoords[yIndex];
-                coordPairs[pair][1] = xCoords[xIndex];
-            }
-
-            if (inPrimCRSIsGeo) {
-                /* Convert the possibility of [0, 360] to [-180, 180] before
-                inserting into the KD-tree */
-                coordPairs[pair][1] =
-                    fmod(180.0 + coordPairs[pair][1], 360.0) - 180.0;
-            }
-
-            pair++;
-        }
+    if (ySize == 0 || xSize == 0 || (isInDomDiscrete && ySize != xSize) ||
+        ySize > UINT_MAX || xSize > UINT_MAX ||
+        (!isInDomDiscrete && ySize > SIZE_MAX / sizeof(SW_KD_NODE) / xSize)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Unsupported number of input coordinates (%zu x %zu) "
+            "for a spatial index.",
+            ySize,
+            xSize
+        );
+        return; /* Exit function prematurely due to error */
     }
 
-    *treeRoot = constructTree(
-        coordPairs,
+    tree->nNodes = (isInDomDiscrete) ? ySize : ySize * xSize;
+
+    if (isInDomDiscrete) {
+        nYVals = nXVals = ySize;
+    } else if (tree->has2DCoordVars) {
+        nYVals = nXVals = tree->nNodes;
+    } else {
+        nYVals = ySize;
+        nXVals = xSize;
+    }
+
+    copyCoords(
         yCoords,
-        xCoords,
-        0,
-        (int) numPoints - 1,
-        ySize,
-        xSize,
-        0,
-        isInDomDiscrete,
+        nYVals,
+        swFALSE,
         inPrimCRSIsGeo,
-        indices,
+        convs[0],
+        &tree->yCoords,
         LogInfo
     );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
 
-freeInfo:
-    dealloc_coords_indices(numPoints, &coordPairs, &indices);
+    copyCoords(
+        xCoords,
+        nXVals,
+        swTRUE,
+        inPrimCRSIsGeo,
+        convs[1],
+        &tree->xCoords,
+        LogInfo
+    );
+    if (LogInfo->stopRun || !buildNodes) {
+        return; /* Exit function prematurely due to error or as requested */
+    }
+
+    tree->nodes = (SW_KD_NODE *) Mem_Malloc(
+        sizeof(SW_KD_NODE) * tree->nNodes, "SW_DATA_create_tree", LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return; /* Exit function prematurely due to error */
+    }
+
+    for (node = 0; node < tree->nNodes; node++) {
+        row = (isInDomDiscrete) ? node : node / xSize;
+        col = (isInDomDiscrete) ? 0 : node % xSize;
+
+        getCoords(tree, row, col, tree->nodes[node].coords);
+        tree->nodes[node].indices[0] = (unsigned int) row;
+        tree->nodes[node].indices[1] = (unsigned int) col;
+        tree->nodes[node].left = tree->nodes[node].right = NULL;
+    }
+
+    tree->root = constructTree(tree->nodes, 0, tree->nNodes, 0);
+
+    if (isInDomDiscrete) {
+        checkUniqueSites(tree, LogInfo);
+    }
+}
+
+/**
+@brief Release the memory of a KD-tree
+
+@param[in,out] tree KD-tree to release (may be partially constructed)
+*/
+void SW_DATA_destroyTree(SW_KD_TREE *tree) {
+    free(tree->nodes);
+    free(tree->yCoords);
+    free(tree->xCoords);
+
+    tree->nodes = tree->root = NULL;
+    tree->yCoords = tree->xCoords = NULL;
+    tree->nNodes = 0;
+}
+
+/**
+@brief Find the input site or grid cell center nearest to a query point
+
+Branch-and-bound search of the KD-tree @cite friedman1977ACMTMS with the
+distance metric of the input (see `SW_DATA_queryTree()`).
+
+@param[in] tree KD-tree of an input
+@param[in] queryCoords Latitude/y and longitude/x of the query point
+
+@return Nearest node (NULL if the tree is empty); see `SW_DATA_queryTree()`
+for a node that also matches the query point
+*/
+const SW_KD_NODE *SW_DATA_nearestNode(
+    const SW_KD_TREE *tree, const double queryCoords[]
+) {
+    const SW_KD_NODE *bestNode = NULL;
+    double bestSqDist = DBL_MAX;
+    double query[KD_NDIMS] = {queryCoords[0], queryCoords[1]};
+    double cosLat = 1.;
+
+    if (tree->inPrimCRSIsGeo) {
+        query[1] = wrapLon(query[1]);
+        cosLat = cos(query[0] * deg_to_rad);
+    }
+
+    searchNearest(
+        tree->root,
+        query,
+        0,
+        tree->inPrimCRSIsGeo,
+        cosLat,
+        &bestNode,
+        &bestSqDist
+    );
+
+    return bestNode;
+}
+
+/**
+@brief Find the input site or grid cell that matches a query point
+
+@param[in] tree KD-tree of an input
+@param[in] queryCoords Latitude/y and longitude/x of the query point
+
+@return Node of the matching site or grid cell, i.e., the nearest node if
+    `SW_DATA_isMatch()` accepts it, otherwise NULL
+*/
+const SW_KD_NODE *SW_DATA_queryTree(
+    const SW_KD_TREE *tree, const double queryCoords[]
+) {
+    const SW_KD_NODE *nearest = SW_DATA_nearestNode(tree, queryCoords);
+
+    return (!isnull(nearest) &&
+            SW_DATA_isMatch(tree, nearest->indices, queryCoords)) ?
+               nearest :
+               NULL;
+}
+
+/**
+@brief Does an input site or grid cell match a query point?
+
+A site matches if its latitude/y and longitude/x are each within the
+spatial tolerance of those of the query point; this also applies to
+the cell of a 1x1 grid. A grid cell (of a grid with more than one cell)
+matches if it contains the query point, see `isInGridCell()`.
+
+@param[in] tree KD-tree of an input (nodes are not required)
+@param[in] indices Site index, or row and column of a grid cell
+@param[in] queryCoords Latitude/y and longitude/x of the query point
+
+@return swTRUE if the indices are within the input and the site or grid cell
+    matches the query point
+*/
+Bool SW_DATA_isMatch(
+    const SW_KD_TREE *tree,
+    const unsigned int indices[],
+    const double queryCoords[]
+) {
+    const Bool isGeo = tree->inPrimCRSIsGeo;
+    double query[KD_NDIMS] = {queryCoords[0], queryCoords[1]};
+    double coords[KD_NDIMS];
+    double xDiff;
+    double cosLat = 1.;
+
+    if (indices[0] >= tree->ySize ||
+        (!tree->isInDomDiscrete && indices[1] >= tree->xSize)) {
+        return swFALSE;
+    }
+
+    if (isGeo) {
+        query[1] = wrapLon(query[1]);
+        cosLat = cos(query[0] * deg_to_rad);
+    }
+
+    if (tree->isInDomDiscrete || tree->ySize * tree->xSize == 1) {
+        getCoords(tree, indices[0], indices[1], coords);
+        xDiff = (isGeo) ? wrapLon(coords[1] - query[1]) : coords[1] - query[1];
+
+        return (Bool) (EQ_w_tol(coords[0], query[0], tree->spatialTol) &&
+                       EQ_w_tol(xDiff, 0., tree->spatialTol));
+    }
+
+    return isInGridCell(tree, indices[0], indices[1], query, cosLat);
 }

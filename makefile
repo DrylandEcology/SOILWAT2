@@ -62,6 +62,13 @@
 #                  consider cleaning previous build artifacts beforehand,
 #                  e.g., `make clean_test`
 #
+# --- Code checks ------
+# make tidy-bin    check code with clang-tidy; version 18 is used if available,
+#                  set `CLANG_TIDY` to use a specific one, e.g.,
+#                  `CLANG_TIDY=clang-tidy-22 make tidy-bin`
+# make tidy-mpi    same as `make tidy-bin` for mpi-based SOILWAT2
+# make tidy-test   check code of unit tests with clang-tidy
+#
 # --- Code coverage ------
 # make cov         same as 'make test_run' with code coverage support and
 #                  running `gcov` on each source file
@@ -320,6 +327,10 @@ endif
 #     (or `-std=gnu++11` or `_GNU_SOURCE`)
 # see https://github.com/google/googletest/issues/813 and
 # see https://github.com/google/googletest/pull/2839#issue-613300962
+#
+# macOS hides C11 declarations if `_POSIX_C_SOURCE` is defined,
+# e.g., `at_quick_exit` which libstdc++ (gcc) requires
+# --> restore them by defining `_DARWIN_C_SOURCE`
 
 set_std := -std=c99
 set_std++_tests := -std=c++17
@@ -328,6 +339,9 @@ set_std++_tests := -std=c++17
 #------ FLAGS
 # Diagnostic warning/error messages
 warning_flags := -Wall -Wextra
+
+# Track header dependencies: write `.d` files next to objects (see `-include`)
+dep_flags := -MMD -MP
 
 # Instrumentation options for debugging and testing
 instr_flags := -fstack-protector-strong
@@ -344,6 +358,9 @@ bin_flags := -O2 -fno-stack-protector $(SW2_FLAGS)
 debug_flags := -g -O0 -DSWDEBUG $(SW2_FLAGS)
 #cov_flags := -O0 -coverage
 gtest_flags := -D_POSIX_C_SOURCE=200809L # googletest requires POSIX API
+ifeq ($(shell uname -s),Darwin)
+  gtest_flags += -D_DARWIN_C_SOURCE
+endif
 
 
 # Linker flags and libraries
@@ -485,21 +502,21 @@ $(lib_gmock) : | $(dir_build_test)
 
 #--- Compile source files for library and executable
 $(dir_build_sw2)/%.o: $(dir_src)/%.c | $(dir_build_sw2)
-		$(CC) $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std) -c $< -o $@
+		$(CC) $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std) $(dep_flags) -c $< -o $@
 
 $(dir_build_sw2)/%.o: $(dir_pcg)/%.c | $(dir_build_sw2)
-		$(CC) $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std) -c $< -o $@
+		$(CC) $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std) $(dep_flags) -c $< -o $@
 
 
 #--- Compile source files for unit tests
 $(dir_build_test)/%.o: $(dir_src)/%.c | $(dir_build_test)
-		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -c $< -o $@
+		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) $(dep_flags) -c $< -o $@
 
 $(dir_build_test)/%.o: $(dir_pcg)/%.c | $(dir_build_test)
-		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -c $< -o $@
+		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) $(dep_flags) -c $< -o $@
 
 $(dir_build_test)/%.o: $(dir_test)/%.cc | $(dir_build_test)
-		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -isystem ${dir_gmock}/include -isystem ${dir_gtest}/include -pthread -c $< -o $@
+		$(CXX) $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -isystem ${dir_gmock}/include -isystem ${dir_gtest}/include -pthread $(dep_flags) -c $< -o $@
 
 
 #--- Create directories
@@ -508,11 +525,14 @@ $(dir_bin) $(dir_build_sw2) $(dir_build_test):
 
 
 #--- Include "makefiles" created by the CPPFLAG options `-MMD -MP`
-#-include $(objects_bin:.o=.d) $(objects_lib:.o=.d) $(objects_lib_pcg:.o=.d)
+deps := $(objects_lib:.o=.d) $(objects_bin:.o=.d) $(objects_lib_pcg:.o=.d) \
+        $(objects_lib_test:.o=.d) $(objects_test:.o=.d) $(objects_test_pcg:.o=.d)
+-include $(deps)
 
 
 
 #--- Convenience targets for testing
+# `+` lets scripts that call `make` use the parallel jobs of `make -j`
 .PHONY : bin_run
 bin_run : all
 		./tools/run_bin.sh --ntasks=$(SW_NTASKS)
@@ -523,11 +543,11 @@ test_run : test
 
 .PHONY : test_severe
 test_severe :
-		./tools/run_test_severe.sh
+		+./tools/run_test_severe.sh
 
 .PHONY : test_sanitizer
 test_sanitizer :
-		./tools/run_test_sanitizer.sh
+		+./tools/run_test_sanitizer.sh
 
 .PHONY : test_leaks
 test_leaks : test
@@ -543,15 +563,15 @@ test_rep3rnd : test
 
 .PHONY : bin_debug
 bin_debug :
-		./tools/run_debug.sh --ntasks=$(SW_NTASKS)
+		+./tools/run_debug.sh --ntasks=$(SW_NTASKS)
 
 .PHONY : bin_debug_severe
 bin_debug_severe :
-		./tools/run_debug_severe.sh --ntasks=$(SW_NTASKS)
+		+./tools/run_debug_severe.sh --ntasks=$(SW_NTASKS)
 
 .PHONY : bin_sanitizer
 bin_sanitizer :
-		./tools/run_bin_sanitizer.sh --ntasks=$(SW_NTASKS)
+		+./tools/run_bin_sanitizer.sh --ntasks=$(SW_NTASKS)
 
 .PHONY : bin_leaks
 bin_leaks : all
@@ -565,14 +585,18 @@ cov :
 
 
 #--- Targets for clang-tidy
+# `CLANG_TIDY`: name or path of clang-tidy; by default, a suitable version is
+# searched for (only if one of these targets is run)
+CLANG_TIDY ?= $(shell ./tools/findClangTidy.sh)
+
 tidy-bin: $(sources_lib) $(sources_bin)
-		clang-tidy --config-file=.clang-tidy $(sources_lib) $(sources_bin) -- $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std)
+		"$(CLANG_TIDY)" --config-file=.clang-tidy $(sources_lib) $(sources_bin) -- $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std)
 
 tidy-mpi: $(sources_lib) $(sources_bin)
-		clang-tidy --config-file=.clang-tidy_mpi $(sources_lib) $(sources_bin) -- $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std)
+		"$(CLANG_TIDY)" --config-file=.clang-tidy_mpi $(sources_lib) $(sources_bin) -- $(sw_CPPFLAGS_bin) $(sw_CFLAGS) $(bin_flags) $(warning_flags) $(set_std)
 
 tidy-test: $(sources_test)
-		clang-tidy --config-file=.clang-tidy_swtest $(sources_test) -- $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -isystem ${dir_gmock}/include -isystem ${dir_gtest}/include
+		"$(CLANG_TIDY)" --config-file=.clang-tidy_swtest $(sources_test) -- $(sw_CPPFLAGS_test) $(sw_CXXFLAGS) $(gtest_flags) $(debug_flags) $(warning_flags) $(instr_flags) $(set_std++_tests) -isystem ${dir_gmock}/include -isystem ${dir_gtest}/include
 
 
 #--- Convenience targets for documentation
@@ -606,7 +630,9 @@ clean_example:
 		-@$(RM) -f tests/example/Input_nc/domain_template.nc
 		-@$(RM) -f tests/example/Input_nc/domain.nc
 		-@$(RM) -f tests/example/Input_nc/progress.nc
+		-@$(RM) -f tests/example/Input_nc/cached_state.nc
 		-@find tests/example/Input_nc -type f -name 'index*.nc' -delete
+		-@find tests/example/Input_nc -type f -name '*.nc.tmp' -delete
 
 .PHONY : clean_test
 clean_test:

@@ -27,8 +27,6 @@ extern "C" {
 /* --------------------------------------------------- */
 void SW_MKV_construct(size_t rng_seed, SW_MARKOV_INPUTS *SW_MarkovIn);
 
-void copyMKV(SW_MARKOV_INPUTS *dest_MKV, SW_MARKOV_INPUTS *template_MKV);
-
 void SW_MKV_init_ptrs(SW_MARKOV_INPUTS *SW_MarkovIn);
 
 void allocateMKV(SW_MARKOV_INPUTS *SW_MarkovIn, LOG_INFO *LogInfo);
@@ -36,6 +34,8 @@ void allocateMKV(SW_MARKOV_INPUTS *SW_MarkovIn, LOG_INFO *LogInfo);
 void deallocateMKV(SW_MARKOV_INPUTS *SW_Markov);
 
 void SW_MKV_deconstruct(SW_MARKOV_INPUTS *SW_MarkovIn);
+
+void copyMKV(SW_MARKOV_INPUTS *dest_MKV, SW_MARKOV_INPUTS *template_MKV);
 
 Bool SW_MKV_read_prob(
     char *txtInFiles[], SW_MARKOV_INPUTS *SW_MarkovIn, LOG_INFO *LogInfo
@@ -62,6 +62,18 @@ void SW_MKV_today(
     double *rain,
     LOG_INFO *LogInfo
 );
+
+
+#ifdef SWDEBUG
+// Test hooks: function pointers to static functions, defined in the source
+// file (declared here so that the compiler checks the signatures)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+extern void (*test_temp_correct_wetdry)(
+    double *, double *, double, double, double, double, double
+);
+extern void (*test_mvnorm)(double *, double *, double, double, double, double, double, sw_random_t *, LOG_INFO *);
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
 
 
 #ifdef __cplusplus

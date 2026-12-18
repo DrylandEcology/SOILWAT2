@@ -1,4 +1,3 @@
-
 #------------------------------------------------------------------------------#
 # Compare nc-output from two simulation runs
 #
@@ -39,7 +38,7 @@
 
 #------ Requirements ------
 stopifnot(
-  requireNamespace("RNetCDF"),
+  requireNamespace("ncdf4"),
   requireNamespace("ggplot2"),
   requireNamespace("patchwork")
 )
@@ -66,6 +65,8 @@ dir_tools <- if (any(ids)) {
 
 stopifnot(dir.exists(dir_tools))
 
+source(file.path(dir_tools, "rscripts", "Functions_compareOutput.R"))
+
 ids <- grepl("--pathToFigures", args, fixed = TRUE)
 dir_figures <- if (any(ids)) {
   sub("--pathToFigures", "", args[ids], fixed = TRUE) |>
@@ -81,7 +82,7 @@ pathToOut1 <- if (any(ids)) {
     sub("=", "", x = _, fixed = TRUE) |>
     trimws()
 } else {
- stop("--pathToOut1 is a required argument")
+  stop("--pathToOut1 is a required argument")
 }
 
 stopifnot(dir.exists(pathToOut1))
@@ -109,8 +110,8 @@ if (identical(tag1, tag2)) {
   tag2 <- paste(basename(dirname(dirname(pathToOut2))), tag2, sep = "-")
 
   if (identical(tag1, tag2)) {
-    tag1 <- dirname(pathToOut1)
-    tag2 <- dirname(pathToOut2)
+    tag1 <- basename(pathToOut1)
+    tag2 <- basename(pathToOut2)
 
     if (identical(tag1, tag2)) {
       stop("Cannot distinguish pathToOut1 and pathToOut2", call. = FALSE)
@@ -145,17 +146,10 @@ if (!skipEqualityCheck) {
     sprintf("Comparison of values in nc-output (%s vs. %s): ", tag1, tag2),
     fill = TRUE
   )
-  compareOut <- function(filename, path1, path2) {
-    nc1 <- RNetCDF::open.nc(file.path(path1, filename))
-    on.exit(RNetCDF::close.nc(nc1), add = TRUE)
-    nc2 <- RNetCDF::open.nc(file.path(path2, filename))
-    on.exit(RNetCDF::close.nc(nc2), add = TRUE)
-    all.equal(RNetCDF::read.nc(nc1), RNetCDF::read.nc(nc2))
-  }
   res <- vapply(
     fnames,
     function(fn) {
-      isTRUE(try(compareOut(fn, pathToOut1, pathToOut2), silent = TRUE))
+      compareFiles(file.path(pathToOut1, fn), file.path(pathToOut2, fn)) < 2L
     },
     FUN.VALUE = NA
   )
@@ -179,7 +173,7 @@ if (!skipFigures) {
 
   dir.create(dir_figures, recursive = TRUE, showWarnings = FALSE)
 
-  tpout <- c("day", "week", "month", "year")
+  tpout <- c("day", "week", "month", "season", "year")
 
   fnameFigs <- file.path(
     dir_figures,
@@ -199,27 +193,34 @@ if (!skipFigures) {
     for (kf in usedFnamesIDs) {
       fn <- fnames[[kf]]
 
-      nc1 <- RNetCDF::open.nc(file.path(pathToOut1, fn))
-      x1 <- RNetCDF::read.nc(nc1)
-      RNetCDF::close.nc(nc1)
-
-      nc2 <- RNetCDF::open.nc(file.path(pathToOut2, fn))
-      x2 <- RNetCDF::read.nc(nc2)
-      RNetCDF::close.nc(nc2)
+      x1 <- readNC(file.path(pathToOut1, fn), raw = FALSE)
+      x2 <- readNC(file.path(pathToOut2, fn), raw = FALSE)
 
       vars <- setdiff(
         names(x1),
         c(
           "site",
-          "lat", "lon", "latitude", "longitude", "x", "y",
-          "lat_bnds", "lon_bnds",
-          "latitude_bnds", "longitude_bnds",
-          "y_bnds", "x_bnds",
+          "lat",
+          "lon",
+          "latitude",
+          "longitude",
+          "x",
+          "y",
+          "lat_bnds",
+          "lon_bnds",
+          "latitude_bnds",
+          "longitude_bnds",
+          "y_bnds",
+          "x_bnds",
           "domain",
-          "crs_geogsc", "crs_projsc",
-          "time", "time_bnds",
+          "crs_geogsc",
+          "crs_projsc",
+          "time",
+          "time_bnds",
           "pft",
-          "vertical", "vertical_bnds"
+          "pft_label",
+          "vertical",
+          "vertical_bnds"
         )
       )
 
@@ -242,11 +243,13 @@ if (!skipFigures) {
 
           # SOILWAT2 <= v8.4.0: [pft, vertical, time, spatial]
           idsVerticalVeg <- rep_len(
-            seq_len(nSizeVerticalVeg), length.out = nSizeVar
+            seq_len(nSizeVerticalVeg),
+            length.out = nSizeVar
           ) |>
             factor()
           timeVals <- rep_len(
-            rep(x1[["time"]], each = nSizeVerticalVeg), length.out = nSizeVar
+            rep(x1[["time"]], each = nSizeVerticalVeg),
+            length.out = nSizeVar
           )
           suids <- rep_len(
             rep(seq_len(nSizeDomain), each = nSizeVerticalVeg * nSizeTime),
@@ -315,7 +318,6 @@ if (!skipFigures) {
         ggplot2::theme_bw() +
         ggplot2::theme(legend.position = "bottom")
 
-
       tmpg[[2L]] <- ggplot2::ggplot(
         data = res[res[["id"]] %in% "difference", ],
         mapping = ggplot2::aes(
@@ -337,7 +339,6 @@ if (!skipFigures) {
 
       tmpg[[2L]] <- tmpg[[2L]] +
         ggplot2::theme_bw()
-
 
       tmp <- patchwork::wrap_plots(
         tmpg,

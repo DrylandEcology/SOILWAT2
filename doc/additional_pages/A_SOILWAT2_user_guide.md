@@ -51,7 +51,10 @@ on your side.
       - `POSIX API` (needs to be activated on `cygwin`, see `makefile`)
       - [gcc][] version 13 or newer and [clang/llvm][] version 15 or newer
         that support compilation flags used by testing and debugging scripts
-        (see `tools/compile_flags.sh`)
+        (see `tools/compile_flags.sh`);
+        recent versions of macOS may require a newer version, see section
+        "Sanitizers & leaks" of the
+        [contribution guidelines](doc/additional_pages/code_contribution_guidelines.md)
     - GNU-compliant [make](https://www.gnu.org/software/make/)
     - [git][] to download the code from the `github` repository
   - additionally, on Windows OS:
@@ -148,6 +151,23 @@ on your side.
     make USERNAME=nobody HOSTNAME=nowhere
 ```
 
+  * Request pentads as output weeks (instead of heptads), e.g.,
+```{.sh}
+    make CPPFLAGS="-DSW_WEEKDAYS=\'P\'"
+```
+
+  * Use several processors to compile faster, e.g.,
+```{.sh}
+    make -j 4 CPPFLAGS=-DSWNC
+```
+
+  * Remove previously compiled files before compiling with a different compiler
+    or with different options, e.g., to switch from text-mode to nc-mode
+    (otherwise, `make` does not update the existing executable)
+```{.sh}
+    make clean
+    make CPPFLAGS=-DSWNC
+```
 <br>
 
 
@@ -163,6 +183,12 @@ on your side.
     * \subpage doc/additional_pages/SOILWAT2_Inputs.md "SOILWAT2 Inputs"
     * \subpage doc/additional_pages/SOILWAT2_Outputs.md "SOILWAT2 Outputs"
 
+  * Additional notes on SOILWAT2
+    * \subpage doc/additional_pages/SOILWAT2_Notes.md "SOILWAT2 Notes"
+
+  * Spin-up, cache files, and restarts of nc-based simulations
+    * \subpage doc/additional_pages/SOILWAT2_Restarts.md "SOILWAT2 Spin-up, cache files, and restarts"
+
   * Additional documentation for the mpi-based SOILWAT2
     * \subpage doc/additional_pages/SOILWAT2_Parallelization.md "SOILWAT2 Parallelization"
 
@@ -173,7 +199,7 @@ on your side.
 
 
 ### Example simulation
-  * The source code contains a complete example simulation simulation in
+  * The source code contains a complete example simulation in
     `tests/example/`
 
   * The inputs comprise the configuration file `files.in` and
@@ -199,8 +225,11 @@ on your side.
     or, equivalently,
 ```{.sh}
     make CPPFLAGS=-DSWNC
-    bin/SOILWAT2 -d ./tests/example -f files.in
+    bin/SOILWAT2 -d ./tests/example -f files.in -r
 ```
+    Option `-r` uses the automatically created template as domain netCDF;
+    without it, the first run stops after creating the template.
+
     See the section "nc-based SOILWAT2" in `makefile` for an overview on how to
     provide the compilation with specific headers and libraries of
     the dependencies including netcdf-c and udunits2.
@@ -212,26 +241,58 @@ on your side.
     or, equivalently,
 ```{.sh}
     make CPPFLAGS=-DSWMPI CC=mpicc
-    mpirun -n 2 bin/SOILWAT2 -d ./tests/example -f files.in
+    mpirun -n 1 bin/SOILWAT2 -d ./tests/example -f files.in -r
 ```
+    The example simulation has only one site and can use only one process;
+    simulations with more sites or grid cells can use more processes.
+
     See the section "mpi-based SOILWAT2" in `makefile` for an overview on how to
     provide the compilation with specific headers and libraries of
     the dependencies including netcdf-c and udunits2.
 
+  * Remove output, logfiles, and automatically created netCDFs before repeating
+    the example simulation
+    (otherwise, nc-mode and mpi-mode stop because all sites are completed), e.g.,
+```{.sh}
+    make clean_example
+```
+
   * Warning and error messages, if any, are written to a
     logfile `logs/logfile.log`
     (the file name and path is controlled by input from `"files.in"`) or,
-    if in mpi-mode, to a separate logfile for each I/O and compute process
-    `logs/<rank>_IO_logfile.log` and `logs/<rank>_COMP_logfile.log`.
+    if in mpi-mode, to a separate logfile for each process
+    `logs/rank_<rank>_logfile.log`.
+
+  * The exit status is non-zero if the program stops because of an error,
+    e.g., invalid inputs or too many failed simulation units.
+        * In text-mode, the program stops if the simulation fails.
+        * In nc-mode and mpi-mode, the program stops if the number of failed
+          simulation units reaches the limit set by `MaxPercSimErrors` in
+          \ref domainin. The exit status is zero if some simulation units fail
+          but fewer than this limit; the number of failed simulation units
+          is printed at the end of the run (unless run quietly) and
+          failed simulation units are marked in the progress netCDF file.
+        * In mpi-mode, the error message of the first (lowest rank) process
+          with an error is printed to the console (unless run quietly).
+
+  * The exit status is 3 if the program stops on request (signal `SIGINT`,
+    `SIGTERM`, or `SIGUSR1`) before the end of the simulation; in nc-mode and
+    mpi-mode, the next run continues the simulation
+    (see \ref spinup_restarts).
+    The exit status is 0 if the run completes the requested days,
+    including a partial run with option `-s <n>`.
 
   * Simulation outputs are written to `Output/`.
         * In text-mode, the output files are in `.csv` format
         * In nc-mode and mpi-mode, the output files are in `.nc` format
   * Outputs are explained in detail
-    [here](doc/additional_pages/SOILWAT2_Inputs.md).
+    [here](doc/additional_pages/SOILWAT2_Outputs.md).
+
+  * Checks of the code and comparisons of output between simulation runs are
+    described in the
+    [contribution guidelines](doc/additional_pages/code_contribution_guidelines.md).
 
 <br>
 
 <hr>
 Go back to the [main page](README.md).
-

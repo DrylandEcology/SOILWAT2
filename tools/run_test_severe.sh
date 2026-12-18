@@ -14,7 +14,9 @@ source "${myDir}/compile_flags.sh"
 
 #--- flags
 flags0=$(debug_flags "O1")
-flags1=$(compile_flags "CXX" "sanitizer-yes")
+# Set environment variable `SW2_SANITIZER` to "sanitizer-no" if sanitizers do not
+# work with the current compiler
+flags1=$(compile_flags "CXX" "${SW2_SANITIZER:-sanitizer-yes}")
 
 
 #--- make

@@ -27,7 +27,7 @@ stopifnot(
   requireNamespace("sf", quietly = TRUE),
   requireNamespace(
     "rSW2st",
-    versionCheck = list(op = ">=", version = "0.3.0"),
+    versionCheck = list(op = ">=", version = "0.3.3"),
     quietly = TRUE
   ),
   requireNamespace("rSOILWAT2", quietly = TRUE),
@@ -43,10 +43,9 @@ ids <- grepl("--testRuns", args, fixed = TRUE)
 reqTestRuns <- if (any(ids)) {
   sub("--testRuns", "", args[ids], fixed = TRUE) |>
     sub("=", "", x = _, fixed = TRUE) |>
-    trimws() |>
-    as.integer()
+    trimws()
 } else {
-  -1L
+  "-1"
 }
 
 ids <- grepl("--swMode", args, fixed = TRUE)
@@ -120,6 +119,7 @@ exampleSite <- NULL
 locateExampleSite <- NULL
 getRunIDs <- NULL
 copyInputTemplateNC <- NULL
+setStorageNC <- NULL
 copySW2Example <- NULL
 createTestRunSoils <- NULL
 createTestRunData <- NULL
@@ -129,11 +129,15 @@ getCRSParam <- NULL
 readTSV <- NULL
 runSW2 <- NULL
 detectMPIExecutor <- NULL
+setNCOutputTSV <- NULL
 setNCInputTSV <- NULL
 modifyNCUnitsTSV <- NULL
 getModifiedNCUnits <- NULL
 setTxtInput <- NULL
 writeTSV <- NULL
+createTestWeather <- NULL
+setTxtClimate <- NULL
+parseTestRuns <- NULL
 
 res <- lapply(
   list.files(path = dir_R, pattern = ".R$", full.names = TRUE),
@@ -153,13 +157,57 @@ listTestRuns <- utils::read.csv(
 
 stopifnot(anyDuplicated(listTestRuns[["testrun"]]) == 0L)
 
+# Slow dynamics are set separately, so that each option that selects cached
+# state variables (see `SW_NCIN_handle_cache_vals()`) can be tested alone:
+#   * dynTsoilBoundary: soil temperature at maximum depth from the long-term
+#     mean air temperature (methodMaxDepthSoilTemperature = 1)
+#   * dynAlbedo: dynamic surface albedo (methodAlbedo = 1)
+#   * dynVegetation: dynamic vegetation (veg_method = 2)
+stopifnot(
+  vapply(
+    listTestRuns[c("dynTsoilBoundary", "dynAlbedo", "dynVegetation")],
+    function(x) all(x %in% c("yes", "no")),
+    FUN.VALUE = NA
+  )
+)
+
+# Daily weather inputs ("inWeather"):
+#   * "sw2": example weather from nc
+#   * "wGen": weather generator only, no nc weather variable
+#   * "wGenNC": weather generator only, nc weather variables active
+#   * "txt": daily weather from the txt files of the example
+#   * "gridMET", "MACAv2METDATA", "Daymet": external datasets
+# Modified weather of "sw2" and "wGenNC" (see `createTestWeather()`):
+#   * dailyHumidity: "no", "hurs" (relative humidity), or
+#     "huss" (specific humidity), which replace mean monthly relative humidity
+#   * missingTemp: missing air temperature on a few days ("yes", "no")
+# Other settings:
+#   * imputeWeather: method to impute missing weather (`NA`: as example)
+#   * ncInputsOff: ";"-separated input keys whose nc inputs are turned off
+#     after the testRun is set up (inputs from txt files instead), or `NA`
+#   * txtClimateDiffers: "yes" sets mean monthly cloud cover, wind speed, and
+#     relative humidity of `climate.in` to values that differ from the
+#     nc climate inputs of the example site
+hasModifiedWeather <- listTestRuns[["dailyHumidity"]] != "no" |
+  listTestRuns[["missingTemp"]] != "no"
+
+stopifnot(
+  listTestRuns[["inWeather"]] %in%
+    c("sw2", "wGen", "wGenNC", "txt", "gridMET", "MACAv2METDATA", "Daymet"),
+  listTestRuns[["dailyHumidity"]] %in% c("no", "hurs", "huss"),
+  listTestRuns[["missingTemp"]] %in% c("yes", "no"),
+  listTestRuns[["txtClimateDiffers"]] %in% c("yes", "no"),
+  # Modified weather is implemented for nc weather of the example
+  !hasModifiedWeather | listTestRuns[["inWeather"]] %in% c("sw2", "wGenNC")
+)
+
 nTotalTestRuns <- nrow(listTestRuns)
 
-if (reqTestRuns > 0L) {
-  stopifnot(reqTestRuns <= nrow(listTestRuns))
-  ids <- which(listTestRuns[["testrun"]] %in% reqTestRuns)
-  listTestRuns <- listTestRuns[ids, , drop = FALSE]
-}
+ids <- which(
+  listTestRuns[["testrun"]] %in%
+    parseTestRuns(reqTestRuns, available = listTestRuns[["testrun"]])
+)
+listTestRuns <- listTestRuns[ids, , drop = FALSE]
 
 #--- Domain size
 listTestRuns[["nDomDims"]] <- countDims(
@@ -209,10 +257,24 @@ sw_xyvars <- list(
 
 #--- Domain sites and bounding box
 
-# 6 sites/locations
-#   * include the location used by SOILWAT2/test/example
-#   * sites are organized on a regular grid
-#   * span 4 gridmet and 4 daymet cells
+# Grid layouts: offsets of sites/grid cells from the example site
+# (in units of the resolution `res_xy`)
+#   * "3x2" (default, 6 sites/locations):
+#       * include the location used by SOILWAT2/test/example
+#       * sites are organized on a regular grid
+#       * span 4 gridmet and 4 daymet cells
+#   * "5x4" (20 sites/locations): "3x2" surrounded by one ring of cells,
+#     i.e., an input grid with interior cells
+gridLayouts <- list(
+  "3x2" = list(x = -1L:1L, y = -1L:0L),
+  "5x4" = list(x = -2L:2L, y = -2L:1L)
+)
+
+# Grid layout of a domain or input size (default "3x2")
+gridLayoutOf <- function(size) {
+  if (size %in% names(gridLayouts)) size else "3x2"
+}
+
 sw_examplesite <- lapply(
   sw_crs,
   function(x) exampleSite(x[["crs"]])
@@ -223,38 +285,44 @@ res_xy <- list(
   projected = c(600L, 900L)
 )
 
-sw_sites <- lapply(
-  stats::setNames(nm = names(sw_crs)),
-  function(gm) {
-    swesc <- sf::st_coordinates(sw_examplesite[[gm]])
-    expand.grid(
-      x = swesc[1L, 1L] + c(-1L, 0L, 1L) * res_xy[[gm]][[1L]],
-      y = swesc[1L, 2L] + c(-1L, 0L) * res_xy[[gm]][[2L]]
-    ) |>
-      data.matrix() |>
-      sf::st_multipoint() |>
-      sf::st_sfc(crs = sw_crs[[gm]][["crs"]]) |>
-      sf::st_cast(to = "POINT")
-  }
-)
+# Sites, example site, and grid cells for each grid layout and CRS
+sw_layouts <- lapply(
+  gridLayouts,
+  function(layout) {
+    sites <- lapply(
+      stats::setNames(nm = names(sw_crs)),
+      function(gm) {
+        swesc <- sf::st_coordinates(sw_examplesite[[gm]])
+        expand.grid(
+          x = swesc[1L, 1L] + layout[["x"]] * res_xy[[gm]][[1L]],
+          y = swesc[1L, 2L] + layout[["y"]] * res_xy[[gm]][[2L]]
+        ) |>
+          data.matrix() |>
+          sf::st_multipoint() |>
+          sf::st_sfc(crs = sw_crs[[gm]][["crs"]]) |>
+          sf::st_cast(to = "POINT")
+      }
+    )
 
-id_examplesite <- lapply(
-  stats::setNames(nm = names(sw_crs)),
-  function(gm) {
-    locateExampleSite(sw_sites[[gm]])
-  }
-)
-
-sw_grids <- lapply(
-  stats::setNames(nm = names(sw_sites)),
-  function(gm) {
-    sf::st_make_grid(
-      sw_sites[[gm]],
-      cellsize = res_xy[[gm]],
-      offset = sf::st_bbox(sw_sites[[gm]])[c("xmin", "ymin")] -
-        res_xy[[gm]] / 2.0,
-      what = "polygons",
-      n = c(3L, 2L)
+    list(
+      sites = sites,
+      es = lapply(
+        sites,
+        locateExampleSite
+      ),
+      grids = lapply(
+        stats::setNames(nm = names(sites)),
+        function(gm) {
+          sf::st_make_grid(
+            sites[[gm]],
+            cellsize = res_xy[[gm]],
+            offset = sf::st_bbox(sites[[gm]])[c("xmin", "ymin")] -
+              res_xy[[gm]] / 2.0,
+            what = "polygons",
+            n = lengths(layout)
+          )
+        }
+      )
     )
   }
 )
@@ -268,7 +336,7 @@ inputWeatherTSV <- readTSV(
 hasWeather <- vapply(
   unique(listTestRuns[["inWeather"]]),
   function(wd) {
-    if (identical(wd, "sw2")) {
+    if (wd %in% c("sw2", "wGen", "wGenNC", "txt")) {
       TRUE
     } else {
       tmp <- list.files(
@@ -414,13 +482,8 @@ pb <- utils::txtProgressBar(max = nrow(listTestRuns), style = 3L)
 
 for (k0 in seq_len(nrow(listTestRuns))) {
   #------ . ------
-  useWeatherGenerator <- identical(listTestRuns[k0, "inWeather"], "wGen")
-
   # Skip a testRun if weather inputs and no weather data available
-  if (
-    !useWeatherGenerator &&
-      isFALSE(hasWeather[[listTestRuns[k0, "inWeather"]]])
-  ) {
+  if (isFALSE(hasWeather[[listTestRuns[k0, "inWeather"]]])) {
     utils::setTxtProgressBar(pb, value = k0)
     next
   }
@@ -453,17 +516,18 @@ for (k0 in seq_len(nrow(listTestRuns))) {
 
   nDomDims <- listTestRuns[k0, "nDomDims"][[1L]]
   nDomRuns <- as.integer(listTestRuns[k0, "nDomRuns"])
-  stopifnot(nDomRuns <= length(sw_grids[[domCRS]]))
+  domLayout <- sw_layouts[[gridLayoutOf(listTestRuns[k0, "domainSize"])]]
+  stopifnot(nDomRuns <= length(domLayout[["grids"]][[domCRS]]))
 
   ids <- getRunIDs(
     nRuns = nDomRuns,
     kcrs = domCRS,
-    es = id_examplesite,
-    grids = sw_grids
+    es = domLayout[["es"]],
+    grids = domLayout[["grids"]]
   )
 
-  domBB <- sf::st_bbox(sw_grids[[domCRS]][ids, ])
-  domSites <- sf::st_as_sf(sw_sites[[domCRS]][ids, ])
+  domBB <- sf::st_bbox(domLayout[["grids"]][[domCRS]][ids, ])
+  domSites <- sf::st_as_sf(domLayout[["sites"]][[domCRS]][ids, ])
 
   #--- ..** Shift domain location ------
   if (!anyNA(listTestRuns[k0, "domainShift"])) {
@@ -575,13 +639,15 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   inDimNames <- lapply(inDimPermCounts, names)
 
   #--- ....*** Identify example site among inputs ------
+  inLayout <- sw_layouts[[gridLayoutOf(listTestRuns[k0, "inputSize"])]]
+  inCRS <- listTestRuns[k0, "inputCRS"]
   ids <- getRunIDs(
     nRuns = as.integer(listTestRuns[k0, "nInputRuns"]),
-    kcrs = listTestRuns[k0, "inputCRS"],
-    es = id_examplesite,
-    grids = sw_grids
+    kcrs = inCRS,
+    es = inLayout[["es"]],
+    grids = inLayout[["grids"]]
   )
-  inputSites <- sf::st_as_sf(sw_sites[[listTestRuns[k0, "inputCRS"]]][ids, ])
+  inputSites <- sf::st_as_sf(inLayout[["sites"]][[inCRS]][ids, ])
   idInputExampleSite <- locateExampleSite(inputSites)
   stopifnot(length(idInputExampleSite) == 1L)
 
@@ -617,6 +683,8 @@ for (k0 in seq_len(nrow(listTestRuns))) {
 
   #--- ..** Copy SOILWAT2/tests/example ------
   # Exclude all netCDF files
+  # Replace an existing testRun template (domain templates are re-used)
+  unlink(dir_testRun, recursive = TRUE)
   stopifnot(copySW2Example(from = dir_swex, to = dir_testRun))
 
   dir_testrun_swinnc <- file.path(dir_testRun, "Input_nc")
@@ -665,13 +733,26 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     value = listTestRuns[k0, "simEndYear"]
   )
 
-  #--- Spinup
-  if (identical(listTestRuns[k0, "spinup"], "yes")) {
+  #--- First day of output in the first year (StartDoy)
+  if (isTRUE(listTestRuns[k0, "simStartDoy"] > 1L)) {
     setTxtInput(
       filename = fname,
-      tag = "SpinupDuration",
-      value = 2L
+      tag = "StartDoy",
+      value = listTestRuns[k0, "simStartDoy"]
     )
+  }
+
+  #--- Spinup
+  # Same spin-up settings as reference runs (script 00)
+  if (identical(listTestRuns[k0, "spinup"], "yes")) {
+    spinupParam <- getSpinupParam()
+    for (tag in names(spinupParam)) {
+      setTxtInput(
+        filename = fname,
+        tag = tag,
+        value = spinupParam[[tag]]
+      )
+    }
   }
 
   #--- Early end date
@@ -697,6 +778,12 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   setTxtInput(filename = fname, tag = "primary_crs", value = domCRS)
 
   setTxtInput(filename = fname, tag = "siteName", value = sw_xyvars[["site"]])
+
+  setTxtInput(
+    filename = fname,
+    tag = "baseCalendarYear",
+    value = as.integer(listTestRuns[k0, "baseCalendarYear"])
+  )
 
   setTxtInput(
     filename = fname,
@@ -782,6 +869,39 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     )
   }
 
+  setTxtInput(
+    filename = fname,
+    tag = "strideOutYears",
+    value = listTestRuns[k0, "outputStride"]
+  )
+
+  # "raiseEndTrimmed" and "raiseEndRenamed" require the default settings:
+  # output files are trimmed and simulation time is not expanded
+  doStopExtend <- !listTestRuns[k0, "StopExtend"] %in%
+    c("no", "raiseEndTrimmed", "raiseEndRenamed")
+  if (doStopExtend) {
+    setTxtInput(
+      filename = fname,
+      tag = "enableExpandedSimulationTime",
+      # 1: allow to expand simulation time; 0: default
+      value = if (doStopExtend) 1L else 0L
+    )
+
+    setTxtInput(
+      filename = fname,
+      tag = "trimOutputToSimulationTime",
+      # 0: use full output stride, don't trim output to simulation time
+      # 1: default
+      value = if (doStopExtend) 0L else 1L
+    )
+  }
+
+  #--- ....*** Set ncoutputs.tsv ------
+  fname_ncouttsv <- file.path(
+    dir_testrun_swinnc,
+    "SW2_netCDF_output_variables.tsv"
+  )
+
   #--- ....*** Set ncinputs.tsv ------
   fname_ncintsv <- file.path(
     dir_testrun_swinnc,
@@ -799,7 +919,12 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     filename = fname_ncintsv,
     testrun = listTestRuns[k0, , drop = TRUE],
     inkeys = c("inDomain", "inDomain", "inSpatial", "inSpatial"),
-    sw2vars = c("domain", "progress", "latitude", "longitude"),
+    sw2vars = c(
+      "domain",
+      "progress_status",
+      "latitude",
+      "longitude"
+    ),
     list_xyvars = sw_xyvars,
     list_crs = sw_crs
   )
@@ -997,6 +1122,15 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     RNetCDF::close.nc(nc)
   }
 
+  #--- ....*** Adjust storage layout of domain ------
+  if (!is.na(listTestRuns[k0, "domainStorage"])) {
+    setStorageNC(
+      filename = fname_domain,
+      variable = "domain",
+      storage = as.character(listTestRuns[k0, "domainStorage"])
+    )
+  }
+
   #------ . ------
   #--- Inputs ------
   dataType <- switch(
@@ -1010,6 +1144,57 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     )
   )
 
+  #------ . ------
+  #--- * Requested ncOutputs ------
+
+  #--- ..** Packed output variables ------
+  if (identical(listTestRuns[k0, "packOutput"], "yes")) {
+    # Values for packing across a range [min, max] with
+    #   * scale_factor = (max - min) / (2^bits - 2)
+    #   * add_offset = (max + min) / 2
+    # where NC_SHORT has 16 and NC_INT 32 bits;
+    # this reserves the minimum packed value for the fill value
+    # (NetCDF Users Guide, Best Practices, Packed Data Values)
+
+    # Pack tasmax across the range of the example weather inputs
+    # (min = -26.03, max = 33.85)
+    setNCOutputTSV(
+      filename = fname_ncouttsv,
+      outkeys = "TEMP",
+      sw2vars = "temp_max",
+      values = list(
+        "Output type" = "short",
+        "Scale factor" = (33.85 - -26.03) / (2^16 - 2),
+        "Add offset" = (33.85 + -26.03) / 2
+      )
+    )
+
+    # Pack tgs across a fixed range [-30, 40] C with 1.6e-8 C resolution
+    setNCOutputTSV(
+      filename = fname_ncouttsv,
+      outkeys = "TEMP",
+      sw2vars = "surfaceAvg",
+      values = list(
+        "Output type" = "integer",
+        "Scale factor" = 70 / (2^32 - 2),
+        "Add offset" = 5
+      )
+    )
+
+    # Pack vwc-bulk across its physical range [0, 1] with 2.3e-10 resolution
+    setNCOutputTSV(
+      filename = fname_ncouttsv,
+      outkeys = "VWCBULK",
+      sw2vars = "vwcBulk",
+      values = list(
+        "Output type" = "integer",
+        "Scale factor" = 1 / (2^32 - 2),
+        "Add offset" = 0.5
+      )
+    )
+  }
+
+  #------ . ------
   #--- * inTopo ------
   dir_topo <- file.path(dir_testrun_swinnc, "inTopo")
   dir.create(dir_topo, recursive = TRUE, showWarnings = FALSE)
@@ -1291,6 +1476,42 @@ for (k0 in seq_len(nrow(listTestRuns))) {
           digits = nDigsClim
         ),
         otherValues = NULL,
+        usedUnits = u,
+        dims = inDimCounts[["clim"]],
+        dimPermutation = inDimPerms[["clim"]],
+        spDims = inputSpDims,
+        idExampleSite = idInputExampleSite
+      ),
+      count = inDimPermCounts[["clim"]]
+    )
+
+    #--- ..** inClimate: shortWaveRad ------
+    # Values represent daily global horizontal irradiation [MJ m-2 d-1]
+    # (`desc_rsds = 0`); they are used only if the mean monthly shortwave
+    # radiation flag in `weathsetup.in` is turned on.
+    # Other sites/grid cells (located near the example site) receive 90% of
+    # the example values (site-specific values that remain below
+    # extraterrestrial irradiation)
+    u <- getModifiedNCUnits(usedUnits, "inClimate", "shortWaveRad")
+    tmpRSDS <- Cloud["ShortWR", , drop = TRUE]
+
+    rSW2st::setVariableNCSW(
+      nc,
+      varName = "shortWaveRad",
+      long_name = "mean monthly downward surface shortwave radiation",
+      dimensions = inDimNames[["clim"]],
+      # units in nc-inputs.tsv are NA because they depend on `desc_rsds`
+      units = if (is.na(u[["ncVarUnitsModified"]])) {
+        "MJ m-2 d-1"
+      } else {
+        u[["ncVarUnitsModified"]]
+      },
+      coordinates = varAttrSp[["coordinates"]],
+      grid_mapping = varAttrSp[["grid_mapping"]],
+      dataType = dataType,
+      values = createTestRunData(
+        x = round(tmpRSDS, digits = nDigsClim),
+        otherValues = round(0.9 * tmpRSDS, digits = nDigsClim),
         usedUnits = u,
         dims = inDimCounts[["clim"]],
         dimPermutation = inDimPerms[["clim"]],
@@ -1872,7 +2093,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     )
   }
 
-  if (identical(listTestRuns[k0, "slowDynamics"], "yes")) {
+  if (identical(listTestRuns[k0, "dynTsoilBoundary"], "yes")) {
     # Activate slow-dynamic estimation of soil temperature boundary
     setTxtInput(
       filename = fname,
@@ -1886,7 +2107,9 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       value = 999, # junk value
       classic = TRUE
     )
+  }
 
+  if (identical(listTestRuns[k0, "dynAlbedo"], "yes")) {
     # Activate dynamic surface albedo
     setTxtInput(
       filename = fname,
@@ -1951,7 +2174,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   fname_tasclim <- file.path(dir_site, "tas-clim.nc")
 
   if (
-    !identical(listTestRuns[k0, "slowDynamics"], "yes") &&
+    !identical(listTestRuns[k0, "dynTsoilBoundary"], "yes") &&
       !file.exists(fname_tasclim)
   ) {
     tasclim <- round(
@@ -1979,7 +2202,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       units = u[["ncVarUnitsModified"]],
       coordinates = varAttrSp[["coordinates"]],
       grid_mapping = varAttrSp[["grid_mapping"]],
-      cell_method = "time: mean within days time: mean over days",
+      cell_methods = "time: mean within days time: mean over days",
       attributes = list(units_metadata = "temperature: on_scale"),
       dataType = dataType,
       values = createTestRunData(
@@ -2001,7 +2224,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   fname_soilalbedo <- file.path(dir_site, "albedosoil.nc")
 
   if (
-    identical(listTestRuns[k0, "slowDynamics"], "yes") &&
+    identical(listTestRuns[k0, "dynAlbedo"], "yes") &&
       !file.exists(fname_soilalbedo)
   ) {
     alpha_soil_dry <- round(swin@site@AlbedoSoilDry, digits = nDigsSite)
@@ -2093,7 +2316,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   #--- ..** inSite: set ncinputs.tsv ------
   toggleNCInputTSV(filename = fname_ncintsv, inkeys = "inSite", value = 1L)
 
-  if (identical(listTestRuns[k0, "slowDynamics"], "yes")) {
+  if (identical(listTestRuns[k0, "dynTsoilBoundary"], "yes")) {
     # Deactivate Tsoil_constant as input
     toggleNCInputTSV(
       filename = fname_ncintsv,
@@ -2101,7 +2324,9 @@ for (k0 in seq_len(nrow(listTestRuns))) {
       sw2vars = "Tsoil_constant",
       value = 0L
     )
-  } else {
+  }
+
+  if (!identical(listTestRuns[k0, "dynAlbedo"], "yes")) {
     # Deactivate soil albedo parameters as input
     toggleNCInputTSV(
       filename = fname_ncintsv,
@@ -2137,7 +2362,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   #--- ..** inSite: set siteparam.in ------
   fname <- file.path(dir_testRun, "Input", "siteparam.in")
 
-  if (identical(listTestRuns[k0, "slowDynamics"], "yes")) {
+  if (identical(listTestRuns[k0, "dynAlbedo"], "yes")) {
     # Soil albedo parameters from nc-inputs (not from txt-inputs)
     setTxtInput(
       filename = fname,
@@ -2674,7 +2899,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   #--- ..** inVeg: set veg.in ------
   fname <- file.path(dir_testRun, "Input", "veg.in")
 
-  if (identical(listTestRuns[k0, "slowDynamics"], "yes")) {
+  if (identical(listTestRuns[k0, "dynVegetation"], "yes")) {
     setTxtInput(
       filename = fname,
       tag = "# 0 - Use composition and biomass inputs from veg.in or veg.nc$",
@@ -2688,15 +2913,8 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   dir_weather <- file.path(dir_testrun_swinnc, "inWeather")
   dir.create(dir_weather, recursive = TRUE, showWarnings = FALSE)
 
-  stopifnot(
-    listTestRuns[k0, "inWeather"] %in%
-      c("sw2", "wGen", "gridMET", "MACAv2METDATA", "Daymet")
-  )
-
-  useWeatherDatasets <- !any(
-    useWeatherGenerator,
-    identical(listTestRuns[k0, "inWeather"], "sw2")
-  )
+  useWeatherDatasets <- !listTestRuns[k0, "inWeather"] %in%
+    c("sw2", "wGen", "wGenNC", "txt")
 
   ids1 <- which(inputWeatherTSV[["dataset"]] == listTestRuns[k0, "inWeather"])
   tmp <- sw_crs[[listTestRuns[k0, "inputCRS"]]][["grid_mapping_name"]]
@@ -2725,19 +2943,81 @@ for (k0 in seq_len(nrow(listTestRuns))) {
   desc_rsds <- NULL
   impute_weather <- NULL
   fix_weather <- NULL
+  # Daily humidity input of modified example weather (see below)
+  humidityInput <- NULL
 
   stopifnot(
     !useWeatherDatasets || length(vars_weather) > 0L,
     anyDuplicated(vars_weather) == 0L
   )
 
-  if (identical(listTestRuns[k0, "inWeather"], "sw2")) {
-    #--- ..** inWeather sw2 ------
+  if (listTestRuns[k0, "inWeather"] %in% c("sw2", "wGenNC")) {
+    #--- ..** inWeather sw2 (and wGenNC) ------
     vars_weather <- c("temp_max", "temp_min", "ppt")
     desc_rsds <- 0L # daily global horizontal irradiation
+
+    # Modified example weather: daily humidity and missing air temperature
+    # (same weather as the reference run, see script 00)
+    dailyHumidity <- listTestRuns[k0, "dailyHumidity"]
+    useModifiedWeather <- !identical(dailyHumidity, "no") ||
+      identical(listTestRuns[k0, "missingTemp"], "yes")
+    stopifnot(!useModifiedWeather || identical(calendarForcing, "standard"))
+
+    if (!identical(dailyHumidity, "no")) {
+      humidityInput <- switch(
+        EXPR = dailyHumidity,
+        hurs = list(
+          sw2var = "r_humidity",
+          ncVarName = "hurs",
+          long_name = "relative humidity",
+          units = "%",
+          ncUnits = "%",
+          otherValues = 50.0
+        ),
+        huss = list(
+          sw2var = "spec_humidity",
+          ncVarName = "huss",
+          long_name = "specific humidity",
+          units = "g kg-1",
+          # CF canonical units, which SOILWAT2 converts to g kg-1
+          ncUnits = "1",
+          otherValues = 5.0
+        )
+      )
+    }
+
+    # Weather in one file (default), in yearly files (file names with one
+    # year), or in files of several years (file names with first/last year)
+    weatherStrideYears <- listTestRuns[k0, "weatherStrideYears"]
+    useWeatherStride <- isTRUE(is.finite(weatherStrideYears))
+    weatherStridePattern <- if (isTRUE(weatherStrideYears == 1L)) {
+      "%4d"
+    } else {
+      "%4d-%4d"
+    }
+    valuesStrideTSV <- if (useWeatherStride) {
+      list(
+        ncFileName = paste0(
+          "Input_nc/inWeather/weather_",
+          weatherStridePattern,
+          ".nc"
+        ),
+        ncStrideYears = weatherStrideYears,
+        ncStrideStart = listTestRuns[k0, "weatherStrideStart"],
+        # Data set without a known last year: last file ends with its stride
+        ncStrideEnd = NA,
+        ncStridePattern = weatherStridePattern
+      )
+    }
+
     weatherValuesInputTSV <- do.call(
       what = rbind,
-      args = lapply(seq_along(vars_weather), function(k) valuesInputTSV)
+      args = lapply(
+        seq_along(vars_weather),
+        function(k) {
+          c(valuesInputTSV, valuesStrideTSV)
+        }
+      )
     )
 
     if (identical(calendar, "365_day")) {
@@ -2748,6 +3028,31 @@ for (k0 in seq_len(nrow(listTestRuns))) {
 
     if (!file.exists(fname_weather)) {
       nDigsMeteo <- 4L
+
+      # Dynamic vegetation is undefined without precipitation (0 / 0):
+      # use weather of example site at every site/gridcell
+      useExampleWeatherEverywhere <- identical(
+        listTestRuns[k0, "dynVegetation"],
+        "yes"
+      )
+
+      xweather <- if (useModifiedWeather) {
+        createTestWeather(
+          as.data.frame(sweather[[calendarForcing]]),
+          dailyHumidity = dailyHumidity,
+          missingTemp = listTestRuns[k0, "missingTemp"],
+          elevation = swin@site@IntrinsicSiteParams[["Altitude"]]
+        )
+      } else {
+        sweather[[calendarForcing]]
+      }
+
+      tmax <- round(xweather[, "Tmax_C", drop = TRUE], digits = nDigsMeteo)
+      tmin <- round(xweather[, "Tmin_C", drop = TRUE], digits = nDigsMeteo)
+      ppt <- round(
+        10.0 * xweather[, "PPT_cm", drop = TRUE],
+        digits = nDigsMeteo
+      )
 
       copyInputTemplateNC(
         fname_weather,
@@ -2785,15 +3090,12 @@ for (k0 in seq_len(nrow(listTestRuns))) {
         units = u[["ncVarUnitsModified"]],
         coordinates = varAttrSp[["coordinates"]],
         grid_mapping = varAttrSp[["grid_mapping"]],
-        cell_method = "time: maximum",
+        cell_methods = "time: maximum",
         attributes = list(units_metadata = "temperature: on_scale"),
         dataType = dataType,
         values = createTestRunData(
-          x = round(
-            sweather[[calendarForcing]][, "Tmax_C", drop = TRUE],
-            digits = nDigsMeteo
-          ),
-          otherValues = 20.0,
+          x = tmax,
+          otherValues = if (useExampleWeatherEverywhere) tmax else 20.0,
           usedUnits = u,
           dims = inDimCounts[["meteo"]],
           dimPermutation = inDimPerms[["meteo"]],
@@ -2814,15 +3116,12 @@ for (k0 in seq_len(nrow(listTestRuns))) {
         units = u[["ncVarUnitsModified"]],
         coordinates = varAttrSp[["coordinates"]],
         grid_mapping = varAttrSp[["grid_mapping"]],
-        cell_method = "time: minimum",
+        cell_methods = "time: minimum",
         attributes = list(units_metadata = "temperature: on_scale"),
         dataType = dataType,
         values = createTestRunData(
-          x = round(
-            sweather[[calendarForcing]][, "Tmin_C", drop = TRUE],
-            digits = nDigsMeteo
-          ),
-          otherValues = 5.0,
+          x = tmin,
+          otherValues = if (useExampleWeatherEverywhere) tmin else 5.0,
           usedUnits = u,
           dims = inDimCounts[["meteo"]],
           dimPermutation = inDimPerms[["meteo"]],
@@ -2843,14 +3142,11 @@ for (k0 in seq_len(nrow(listTestRuns))) {
         units = u[["ncVarUnitsModified"]],
         coordinates = varAttrSp[["coordinates"]],
         grid_mapping = varAttrSp[["grid_mapping"]],
-        cell_method = "time: sum",
+        cell_methods = "time: sum",
         dataType = dataType,
         values = createTestRunData(
-          x = round(
-            10.0 * sweather[[calendarForcing]][, "PPT_cm", drop = TRUE],
-            digits = nDigsMeteo
-          ),
-          otherValues = 0.0,
+          x = ppt,
+          otherValues = if (useExampleWeatherEverywhere) ppt else 0.0,
           usedUnits = u,
           dims = inDimCounts[["meteo"]],
           dimPermutation = inDimPerms[["meteo"]],
@@ -2860,7 +3156,86 @@ for (k0 in seq_len(nrow(listTestRuns))) {
         count = inDimPermCounts[["meteo"]]
       )
 
+      #--- ....*** inWeather sw2: hurs or huss ------
+      if (!is.null(humidityInput)) {
+        rSW2st::setVariableNCSW(
+          nc,
+          varName = humidityInput[["ncVarName"]],
+          long_name = humidityInput[["long_name"]],
+          dimensions = inDimNames[["meteo"]],
+          units = humidityInput[["ncUnits"]],
+          coordinates = varAttrSp[["coordinates"]],
+          grid_mapping = varAttrSp[["grid_mapping"]],
+          cell_methods = "time: mean",
+          dataType = dataType,
+          values = createTestRunData(
+            x = xweather[, humidityInput[["ncVarName"]], drop = TRUE],
+            otherValues = humidityInput[["otherValues"]],
+            usedUnits = list(
+              originalUnits = humidityInput[["units"]],
+              newUnits = humidityInput[["ncUnits"]]
+            ),
+            dims = inDimCounts[["meteo"]],
+            dimPermutation = inDimPerms[["meteo"]],
+            spDims = inputSpDims,
+            idExampleSite = idInputExampleSite
+          ),
+          count = inDimPermCounts[["meteo"]]
+        )
+      }
+
       RNetCDF::close.nc(nc)
+
+      #--- ....*** inWeather sw2: split into files of several years ------
+      # File names span full strides ("ncStrideEnd" is NA); files contain
+      # only years with weather data
+      if (useWeatherStride) {
+        yearsWeather <- sweather[[calendarForcing]][, "Year", drop = TRUE]
+        endYearWeather <- listTestRuns[k0, "simEndYear"]
+        startYearsFiles <- seq(
+          from = listTestRuns[k0, "weatherStrideStart"],
+          to = endYearWeather,
+          by = weatherStrideYears
+        )
+
+        for (yr1 in startYearsFiles) {
+          yr2 <- yr1 + weatherStrideYears - 1L
+          fname_weatherFile <- if (identical(weatherStridePattern, "%4d")) {
+            sprintf("weather_%4d.nc", yr1)
+          } else {
+            sprintf("weather_%4d-%4d.nc", yr1, yr2)
+          }
+
+          stopifnot(
+            copyTimeSubsetNC(
+              filename = file.path(dir_weather, fname_weatherFile),
+              template = fname_weather,
+              idsTime = which(yearsWeather >= yr1 & yearsWeather <= yr2),
+              timeName = "time"
+            )
+          )
+        }
+
+        # Recreated (and split again) if script runs again
+        unlink(fname_weather)
+      }
+    }
+
+    if (!is.null(humidityInput)) {
+      # Values of ncinputs.tsv (same file as the other weather variables)
+      humidityInput[["valuesTSV"]] <- c(
+        valuesInputTSV,
+        if (is.null(valuesStrideTSV)) {
+          list(ncFileName = "Input_nc/inWeather/weather.nc")
+        } else {
+          valuesStrideTSV
+        },
+        list(
+          ncVarName = humidityInput[["ncVarName"]],
+          ncVarUnits = humidityInput[["ncUnits"]],
+          ncTAxisName = "time"
+        )
+      )
     }
   }
 
@@ -2870,24 +3245,52 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     vars_weather <- NULL
   }
 
+  if (identical(listTestRuns[k0, "inWeather"], "wGenNC")) {
+    #--- ..** inWeather weather generator with nc weather variables ------
+    # nc weather variables are active but not read
+    impute_weather <- 2L
+  }
+
+  if (identical(listTestRuns[k0, "inWeather"], "txt")) {
+    #--- ..** inWeather from txt files ------
+    # Daily weather from the example's txt files ("Input/data_weather/"),
+    # i.e., all nc weather variables are turned off
+    vars_weather <- NULL
+  }
+
+  if (!is.na(listTestRuns[k0, "imputeWeather"])) {
+    impute_weather <- as.integer(listTestRuns[k0, "imputeWeather"])
+  }
+
   if (identical(listTestRuns[k0, "inWeather"], "gridMET")) {
     #--- ..** inWeather gridMET ------
     desc_rsds <- 1L # shortWaveRad is flux density over 24 hours
-    vars_climate_deactivate <- c("cloudcov", "windspeed", "r_humidity")
+    vars_climate_deactivate <- c(
+      "cloudcov",
+      "windspeed",
+      "r_humidity",
+      "shortWaveRad"
+    )
     fix_weather <- "fixPERCENT"
   }
 
   if (identical(listTestRuns[k0, "inWeather"], "MACAv2METDATA")) {
     #--- ..** inWeather MACAv2METDATA ------
     desc_rsds <- 1L # shortWaveRad is flux density over 24 hours
-    vars_climate_deactivate <- c("cloudcov", "windspeed", "r_humidity")
-    fix_weather <- "fixPERCENT"
+    vars_climate_deactivate <- c(
+      "cloudcov",
+      "windspeed",
+      "r_humidity",
+      "shortWaveRad"
+    )
+    # rhsmin > rhsmax occurs (e.g., 1983-09-14; independent bias correction)
+    fix_weather <- c("fixMINMAX", "fixPERCENT")
   }
 
   if (identical(listTestRuns[k0, "inWeather"], "Daymet")) {
     #--- ..** inWeather Daymet ------
     desc_rsds <- 2L # shortWaveRad is flux density over daylight period
-    vars_climate_deactivate <- c("cloudcov", "r_humidity")
+    vars_climate_deactivate <- c("cloudcov", "r_humidity", "shortWaveRad")
     impute_weather <- 3L # use LOCF to handle fixed 365-day calendar of Daymet
     fix_weather <- c("fixPERCENT", "fixMAXRSDS")
   }
@@ -2927,7 +3330,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     # Set radiation description
     setTxtInput(
       filename = fname,
-      tag = "Description of downward surface shortwave radiation",
+      tag = "# Description of downward surface shortwave radiation",
       value = desc_rsds,
       classic = TRUE
     )
@@ -2940,9 +3343,10 @@ for (k0 in seq_len(nrow(listTestRuns))) {
         filename = fname,
         tag = switch(
           EXPR = vars_climate_deactivate[[kc]],
-          cloudcov = "# Sky cover$",
-          windspeed = "# Wind speed$",
-          r_humidity = "# Relative humidity$",
+          cloudcov = "# Mean monthly sky cover$",
+          windspeed = "# Mean monthly wind speed$",
+          r_humidity = "# Mean monthly relative humidity$",
+          shortWaveRad = "# Mean monthly downward surface shortwave radiation",
           stop(vars_climate_deactivate[[kc]], " is not implemented.")
         ),
         value = 0L,
@@ -2951,13 +3355,48 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     }
   }
 
-  if (!is.null(vars_weather)) {
+  if (identical(listTestRuns[k0, "monthlyRSDS"], "yes")) {
+    # Turn on mean monthly shortwave radiation
+    # (values from inClimate's `monthlyClimate.nc`)
+    stopifnot(!"shortWaveRad" %in% vars_climate_deactivate)
+    setTxtInput(
+      filename = fname,
+      tag = "# Mean monthly downward surface shortwave radiation",
+      value = 1L,
+      classic = TRUE
+    )
+
+    # Turn off cloud cover inputs so that cloud cover is estimated from
+    # shortwave radiation (consistent short- and longwave radiation)
+    stopifnot(!"cloudcov" %in% vars_weather)
+    setTxtInput(
+      filename = fname,
+      tag = "# Mean monthly sky cover$",
+      value = 0L,
+      classic = TRUE
+    )
+  }
+
+  if (!is.null(humidityInput)) {
+    # Turn off mean monthly relative humidity (it overrides daily humidity)
+    stopifnot(!"r_humidity" %in% vars_climate_deactivate)
+    setTxtInput(
+      filename = fname,
+      tag = "# Mean monthly relative humidity$",
+      value = 0L,
+      classic = TRUE
+    )
+  }
+
+  vars_weatherDaily <- c(vars_weather, humidityInput[["sw2var"]])
+
+  if (!is.null(vars_weatherDaily)) {
     # Turn on daily weather inputs
-    for (kw in seq_along(vars_weather)) {
+    for (kw in seq_along(vars_weatherDaily)) {
       setTxtInput(
         filename = fname,
         tag = switch(
-          EXPR = vars_weather[[kw]],
+          EXPR = vars_weatherDaily[[kw]],
           temp_max = "# Maximum daily temperature \\[C\\]$",
           temp_min = "# Minimum daily temperature \\[C\\]$",
           ppt = "# Precipitation \\[cm\\]$",
@@ -2972,7 +3411,7 @@ for (k0 in seq_len(nrow(listTestRuns))) {
           temp_dewpoint = "# Dew point temperature \\[C\\]$",
           actualVaporPressure = "# Actual vapor pressure \\[kPa\\]$",
           shortWaveRad = "# Downward surface shortwave radiation",
-          stop(vars_weather[[kw]], " is not implemented.")
+          stop(vars_weatherDaily[[kw]], " is not implemented.")
         ),
         value = 1L,
         classic = TRUE
@@ -2988,12 +3427,17 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     value = 0L
   )
 
-  toggleNCInputTSV(
-    filename = fname_ncintsv,
-    inkeys = rep("inWeather", times = 1L + length(vars_weather)),
-    sw2vars = c("indexSpatial", vars_weather),
-    value = 1L
-  )
+  # Daily weather from txt files: all nc weather variables stay turned off
+  useNCWeather <- !identical(listTestRuns[k0, "inWeather"], "txt")
+
+  if (useNCWeather) {
+    toggleNCInputTSV(
+      filename = fname_ncintsv,
+      inkeys = rep("inWeather", times = 1L + length(vars_weatherDaily)),
+      sw2vars = c("indexSpatial", vars_weatherDaily),
+      value = 1L
+    )
+  }
 
   if (length(vars_climate_deactivate) > 0L) {
     toggleNCInputTSV(
@@ -3018,14 +3462,59 @@ for (k0 in seq_len(nrow(listTestRuns))) {
     )
   }
 
-  setNCInputTSV(
-    filename = fname_ncintsv,
-    testrun = listTestRuns[k0, , drop = TRUE],
-    inkeys = "inWeather",
-    sw2vars = "indexSpatial",
-    list_xyvars = sw_xyvars,
-    list_crs = sw_crs
-  )
+  if (!is.null(humidityInput)) {
+    setNCInputTSV(
+      filename = fname_ncintsv,
+      testrun = listTestRuns[k0, , drop = TRUE],
+      inkeys = "inWeather",
+      sw2vars = humidityInput[["sw2var"]],
+      values = humidityInput[["valuesTSV"]],
+      list_xyvars = sw_xyvars,
+      list_crs = sw_crs
+    )
+  }
+
+  if (useNCWeather) {
+    setNCInputTSV(
+      filename = fname_ncintsv,
+      testrun = listTestRuns[k0, , drop = TRUE],
+      inkeys = "inWeather",
+      sw2vars = "indexSpatial",
+      list_xyvars = sw_xyvars,
+      list_crs = sw_crs
+    )
+  }
+
+  #------ . ------
+  #--- * Turn off nc inputs (inputs from txt files instead) ------
+  if (!is.na(listTestRuns[k0, "ncInputsOff"])) {
+    inkeysOff <- strsplit(
+      listTestRuns[k0, "ncInputsOff"],
+      split = ";",
+      fixed = TRUE
+    )[[1L]]
+    stopifnot(
+      length(inkeysOff) > 0L,
+      !inkeysOff %in% c("inDomain", "inWeather")
+    )
+
+    toggleNCInputTSV(filename = fname_ncintsv, inkeys = inkeysOff, value = 0L)
+  }
+
+  #------ . ------
+  #--- * Mean monthly climate of climate.in differs from nc inputs ------
+  # Sites must use their nc climate inputs (not the template's `climate.in`),
+  # also with daily weather from txt files
+  if (identical(listTestRuns[k0, "txtClimateDiffers"], "yes")) {
+    fname <- file.path(dir_testRun, "Input", "climate.in")
+    setTxtClimate(fname, tag = "^# Sky cover", values = rep(5.0, 12L))
+    setTxtClimate(fname, tag = "^# Wind speed", values = rep(9.0, 12L))
+    setTxtClimate(
+      fname,
+      tag = "^# Relative humidity",
+      values = rep(95.0, 12L)
+    )
+  }
 
   utils::setTxtProgressBar(pb, value = k0)
 }

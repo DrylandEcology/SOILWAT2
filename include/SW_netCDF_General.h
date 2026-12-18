@@ -19,18 +19,56 @@ extern "C" {
 /*                  Local Definitions                  */
 /* --------------------------------------------------- */
 
-/** Domain netCDF index within `InFilesNC` and `varNC` (SW_NETCDF_OUT) */
-#define vNCdom 0
-
-/** Progress netCDF index within `InFilesNC` and `varNC` (SW_NETCDF_OUT) */
-#define vNCprog 1
+// Enumerations for netCDF domain, progress status and progress day
+// file respectively
+typedef enum { vNCdom, vNCprogStatus, vNCNumDomFiles } ncDomFile;
 
 #define MAX_NUM_DIMS 5
 
 /** Number of possible keys within `attributes_nc.in` */
-#define NUM_ATT_IN_KEYS 37
+#define NUM_ATT_IN_KEYS 38
 
 #define MAX_ATTVAL_SIZE 256
+
+/* Memory uncertainty fractions */
+#define OUT_MEM_DIV (double) 10
+
+/* Maximum output variable chunk size (MB) */
+#define MAX_CHUNK_MEM 16
+
+/** Suffix of the temporary file that holds a netCDF file while it is
+    created or rewritten (see `SW_NC_tmp_name()`) */
+#define SW_NC_TMP_SUFFIX ".tmp"
+
+/* When calling `SW_NC_get_values()` do don't convert to double */
+#define SW_NC_CONV_TO_DOUBLE swTRUE
+#define SW_NC_NO_CONV_TO_DOUBLE swFALSE
+
+/**
+@brief Fill value of packed output variables of type short
+
+The fill value is the minimum of the type, i.e., -2^(16 - 1), which is
+thus reserved and excluded from the range of valid packed values
+(see NetCDF Users Guide, Best Practices, "Packed Data Values").
+It is used for the attribute `"_FillValue"` and for the packed values
+of missing output.
+
+Note: this differs from netCDF's default fill value `NC_FILL_SHORT`
+(= `NC_MIN_SHORT + 1`).
+*/
+#define SW_NC_PACKED_FILL_SHORT ((short) NC_MIN_SHORT)
+
+/**
+@brief Fill value of packed output variables of type integer
+
+The fill value is the minimum of the type, i.e., -2^(32 - 1).
+
+Note: this differs from netCDF's default fill value `NC_FILL_INT`
+(= `NC_MIN_INT + 1`).
+
+@sa #SW_NC_PACKED_FILL_SHORT
+*/
+#define SW_NC_PACKED_FILL_INT ((int) NC_MIN_INT)
 
 /* =================================================== */
 /*             Global Function Declarations            */
@@ -59,6 +97,16 @@ void SW_NC_get_att_type(
 
 void SW_NC_get_dimlen_from_dimid(
     int ncFileID, int dimID, size_t *dimVal, LOG_INFO *LogInfo
+);
+
+void SW_NC_get_index_vals(
+    int fileID,
+    const char *varName,
+    const size_t start[],
+    const size_t count[],
+    size_t nVals,
+    unsigned int *values,
+    LOG_INFO *LogInfo
 );
 
 void SW_NC_get_vardimids(
@@ -101,6 +149,8 @@ void SW_NC_write_att(
     int ncType,
     LOG_INFO *LogInfo
 );
+
+const char *SW_NC_time_coverage_resolution(const char *freqAtt);
 
 void SW_NC_write_string_att(
     const char *attName,
@@ -151,10 +201,14 @@ void SW_NC_get_dimlen_from_dimname(
 void SW_NC_create_full_var(
     int *ncFileID,
     Bool isSimDomDiscrete,
+    Bool uTimeDim,
     int newVarType,
     size_t timeSize,
     size_t vertSize,
     size_t pftSize,
+    size_t latSChunkSize,
+    size_t lonChunkSize,
+    size_t timeChunkSize,
     const char *varName,
     const char *attNames[],
     const char *attVals[],
@@ -164,6 +218,8 @@ void SW_NC_create_full_var(
     double lyrDepths[],
     int posTimeInBnds,
     double *startTime,
+    double scaleFactor,
+    double addOffset,
     unsigned int baseCalendarYear,
     unsigned int startYr,
     OutPeriod pd,
@@ -202,9 +258,18 @@ void SW_NC_create_template(
     LOG_INFO *LogInfo
 );
 
+char *SW_NC_tmp_name(const char *fileName, LOG_INFO *LogInfo);
+
+void SW_NC_close_new_file(int *fileID, const char *fileName, LOG_INFO *LogInfo);
+
+void SW_NC_commit_tmp(
+    const char *tmpName, const char *fileName, LOG_INFO *LogInfo
+);
+
 void SW_NC_deconstruct(SW_NETCDF_OUT *SW_netCDFOut);
 
 void SW_NC_deepCopy(
+    size_t nSites,
     SW_NETCDF_OUT *source_output,
     SW_NETCDF_IN *source_input,
     SW_NETCDF_OUT *dest_output,
@@ -212,14 +277,7 @@ void SW_NC_deepCopy(
     LOG_INFO *LogInfo
 );
 
-void SW_NC_read(
-    SW_NETCDF_IN *SW_netCDFIn,
-    SW_NETCDF_OUT *SW_netCDFOut,
-    SW_PATH_INPUTS *SW_PathInputs,
-    TimeInt startYr,
-    TimeInt endYr,
-    LOG_INFO *LogInfo
-);
+void SW_NC_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
 
 void SW_NC_alloc_unitssw(char ***units_sw, int nVar, LOG_INFO *LogInfo);
 
@@ -247,6 +305,9 @@ void SW_NC_get_vals(
     int ncFileID,
     int *varID,
     const char *varName,
+    const size_t *start,
+    const size_t *count,
+    Bool destConvToDouble,
     void *values,
     LOG_INFO *LogInfo
 );
@@ -256,10 +317,18 @@ void SW_NC_open(
 );
 
 #if defined(SWMPI)
-void SW_NC_open_par(
-    const char *fileName, int mode, MPI_Comm comm, int *id, LOG_INFO *LogInfo
-);
+void SW_NC_open_par(const char *fileName, int mode, int *id, LOG_INFO *LogInfo);
 #endif
+
+void SW_NC_open_mode(
+    const char *fileName, int mode, int *id, LOG_INFO *LogInfo
+);
+
+void SW_NC_proc_sites(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
+
+void SW_NC_calc_read_write_sizes(
+    int worldSize, SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo
+);
 
 #ifdef __cplusplus
 }
