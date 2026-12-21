@@ -1770,9 +1770,9 @@ typedef struct {
         *cfxd,       /*correction factor for tmax for dry days */
         *cfnw,       /*correction factor for tmin for wet days */
         *cfnd,       /*correction factor for tmin for dry days */
-        u_cov[MAX_WEEKS][2], /* mean weekly maximum and minimum temperature in
+        u_cov[2][MAX_WEEKS], /* mean weekly maximum and minimum temperature in
                                 degree Celsius */
-        v_cov[MAX_WEEKS][2][2]; /* covariance matrix */
+        v_cov[2][2][MAX_WEEKS]; /* covariance matrix */
     int ppt_events;             /* number of ppt events generated this year */
     sw_random_t markov_rng;     // used by STEPWAT2
 

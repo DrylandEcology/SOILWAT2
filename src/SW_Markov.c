@@ -1033,8 +1033,8 @@ static void calc_markov_covar_info(
     double *cfxd,
     double *cfnw,
     double *cfnd,
-    double u_cov[][2],
-    double v_cov[][2][2]
+    double u_cov[][MAX_WEEKS],
+    double v_cov[][2][MAX_WEEKS]
 ) {
     Bool noneType = (Bool) (Str_CompareI(typeCFTemp, (char *) "none") == 0);
     Bool allType = (Bool) (Str_CompareI(typeCFTemp, (char *) "all") == 0);
@@ -1075,12 +1075,12 @@ static void calc_markov_covar_info(
             v_cov[week][1][1] = coeffInfo->tMinVar[week] / denominator;
         }
 
-        u_cov[week][0] = u_cov[week][1] = SW_MISSING;
+        u_cov[0][week] = u_cov[1][week] = SW_MISSING;
         if (!coeffInfo->wTMaxMissing[week] || removeMissing) {
-            u_cov[week][0] = coeffInfo->wTmax_C[week];
+            u_cov[0][week] = coeffInfo->wTmax_C[week];
         }
         if (!coeffInfo->wTMinMissing[week] || removeMissing) {
-            u_cov[week][1] = coeffInfo->wTmin_C[week];
+            u_cov[1][week] = coeffInfo->wTmin_C[week];
         }
 
         cfxw[week] = cfxd[week] = cfnw[week] = cfnd[week] = 0.;
@@ -1215,88 +1215,12 @@ static IntU count_and_impute_values_mean(
     return nMissingVals;
 }
 
-/**
-@brief Impute one covariance-matrix cell across all weeks.
-
-Extracts the selected row/column cell from each week's covariance matrix,
-imputes the resulting weekly series when requested, and writes it back
-
-@param[in] imputeSpan Number of neighboring weeks on each side to use
-@param[in,out] v_cov Weekly covariance matrices to scan and update
-@param[in] row Covariance-matrix row (0 or 1)
-@param[in] col Covariance-matrix column (0 or 1)
-@param[in] imputeValues Whether to impute missing values
-
-@return Number of missing values found before imputation
-*/
-static IntU impute_v_cov_values_mean(
-    IntU imputeSpan,
-    double v_cov[MAX_WEEKS][2][2],
-    IntU row,
-    IntU col,
-    Bool imputeValues
-) {
-    double weeklyVals[MAX_WEEKS];
-
-    for (IntU week = 0; week < MAX_WEEKS; week++) {
-        weeklyVals[week] = v_cov[week][row][col];
-    }
-
-    const IntU nMissingVals = count_and_impute_values_mean(
-        MAX_WEEKS, imputeSpan, weeklyVals, imputeValues
-    );
-
-    for (IntU week = 0; week < MAX_WEEKS; week++) {
-        v_cov[week][row][col] = weeklyVals[week];
-    }
-
-    return nMissingVals;
-}
-
-/**
-@brief Impute one weekly-mean series from `u_cov`.
-
-Extracts the selected temperature column across all weeks, imputes the
-resulting series when requested, and writes it back
-
-@param[in] imputeSpan Number of neighboring weeks on each side to use
-@param[in,out] u_cov Weekly maximum/minimum temperature means to scan and update
-@param[in] col Temperature column (0 for maximum, 1 for minimum)
-@param[in] imputeValues Whether to impute missing values
-
-@return Number of missing values found before imputation
-*/
-static IntU impute_u_cov_values_mean(
-    IntU imputeSpan, double u_cov[MAX_WEEKS][2], IntU col, Bool imputeValues
-) {
-    double weeklyVals[MAX_WEEKS];
-
-    for (IntU week = 0; week < MAX_WEEKS; week++) {
-        weeklyVals[week] = u_cov[week][col];
-    }
-
-    const IntU nMissingVals = count_and_impute_values_mean(
-        MAX_WEEKS, imputeSpan, weeklyVals, imputeValues
-    );
-
-    for (IntU week = 0; week < MAX_WEEKS; week++) {
-        u_cov[week][col] = weeklyVals[week];
-    }
-
-    return nMissingVals;
-}
-
 #ifdef SWDEBUG
 // Expose the static imputation helpers to unit tests.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 void (*test_impute_values_mean)(IntU, IntU, double[]) = &impute_values_mean;
 IntU (*test_count_and_impute_values_mean)(IntU, IntU, double[], Bool) =
     &count_and_impute_values_mean;
-IntU (*test_impute_v_cov_values_mean)(
-    IntU, double[MAX_WEEKS][2][2], IntU, IntU, Bool
-) = &impute_v_cov_values_mean;
-IntU (*test_impute_u_cov_values_mean)(IntU, double[MAX_WEEKS][2], IntU, Bool) =
-    &impute_u_cov_values_mean;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
@@ -1357,14 +1281,17 @@ static void check_valid_markov_impute(
 
     for (IntU row = 0; row < nCovVarsSide; row++) {
         for (IntU col = 0; col < nCovVarsSide; col++) {
-            nWeeksMissing += impute_v_cov_values_mean(
-                imputeSpan, SW_MarkovIn->v_cov, row, col, imputeTypeMean
+            nWeeksMissing += count_and_impute_values_mean(
+                MAX_WEEKS,
+                imputeSpan,
+                SW_MarkovIn->v_cov[row][col],
+                imputeTypeMean
             );
             nWeeklyVars++;
         }
 
-        nWeeksMissing += impute_u_cov_values_mean(
-            imputeSpan, SW_MarkovIn->u_cov, row, imputeTypeMean
+        nWeeksMissing += count_and_impute_values_mean(
+            MAX_WEEKS, imputeSpan, SW_MarkovIn->u_cov[row], imputeTypeMean
         );
         nWeeklyVars++;
     }
