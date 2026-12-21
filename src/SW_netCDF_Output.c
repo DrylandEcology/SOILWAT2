@@ -4730,9 +4730,7 @@ void SW_NCOUT_write_output(
     IntU numFilesToWrite[SW_OUTNKEYS][SW_OUTNPERIODS] = {{0}};
     size_t newStartIndices[SW_OUTNKEYS][SW_OUTNPERIODS] = {{0}};
 
-#if defined(SWMPI)
     int accVar;
-#endif
 
     size_t numElem = 0;
     size_t valNum;
@@ -4809,6 +4807,36 @@ void SW_NCOUT_write_output(
                                 *currFileID, varID, NC_COLLECTIVE, LogInfo
                             );
                             checkReturn(LogInfo->stopRun);
+                        }
+                    }
+#else
+                    /* Blocks end at chunk boundaries, i.e., written chunks
+                       are not needed again: do not keep them in memory
+                       (default: up to 64 MiB per variable until the file is
+                       closed) */
+                    for (accVar = 0; accVar < OutDom->nvar_OUT[key]; accVar++) {
+                        varID = outVarIDs[key][accVar][pd];
+
+                        if (!OutDom->netCDFOutput.reqOutputVars[key][accVar] ||
+                            !OutDom->netCDFOutput
+                                 .activeOutPeriod[key][accVar][pd] ||
+                            varID < 0) {
+
+                            continue; // Skip variables that are not written
+                        }
+
+                        if (nc_set_var_chunk_cache(
+                                *currFileID, varID, 0, 1, 0.0F
+                            ) != NC_NOERR) {
+
+                            LogError(
+                                LogInfo,
+                                LOGERROR,
+                                "Could not set the chunk cache of a variable "
+                                "in '%s'.",
+                                fileName
+                            );
+                            return; // Exit function prematurely due to error
                         }
                     }
 #endif
