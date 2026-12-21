@@ -1770,11 +1770,16 @@ typedef struct {
         *cfxd,       /*correction factor for tmax for dry days */
         *cfnw,       /*correction factor for tmin for wet days */
         *cfnd,       /*correction factor for tmin for dry days */
-        u_cov[2][MAX_WEEKS], /* mean weekly maximum and minimum temperature in
-                                degree Celsius */
-        v_cov[2][2][MAX_WEEKS]; /* covariance matrix */
-    int ppt_events;             /* number of ppt events generated this year */
-    sw_random_t markov_rng;     // used by STEPWAT2
+        wTempMax[MAX_WEEKS],     /* mean weekly maximum temperature in degree
+                                   Celsius */
+        wTempMin[MAX_WEEKS],     /* mean weekly minimum temperature in degree
+                                   Celsius */
+        tMaxVar[MAX_WEEKS],      /* variance of weekly maximum temperatures */
+        tMaxMinCovar[MAX_WEEKS], /* covariance between weekly maximum and
+                                    minimum temperatures */
+        tMinVar[MAX_WEEKS];      /* variance of weekly minimum temperatures */
+    int ppt_events;              /* number of ppt events generated this year */
+    sw_random_t markov_rng;      // used by STEPWAT2
 
 #if !defined(RSOILWAT) && !defined(STEPWAT)
     uint64_t eoy_rng_state[TWO_DAYS]; /* end of year state of the random number

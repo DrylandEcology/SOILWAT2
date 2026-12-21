@@ -1020,10 +1020,12 @@ relevant information per-day found within `mkv_covar.in`
 @param[out] cfxd Dry-day maximum-temperature offsets for each week
 @param[out] cfnw Wet-day minimum-temperature offsets for each week
 @param[out] cfnd Dry-day minimum-temperature offsets for each week
-@param[out] u_cov Weekly mean maximum and minimum temperatures; index 0 is
-                  maximum and index 1 is minimum
-@param[out] v_cov Weekly covariance matrices; rows and columns are maximum
-                  and minimum daily temperature, respectively
+@param[out] wTempMax Weekly mean maximum temperatures
+@param[out] wTempMin Weekly mean minimum temperatures
+@param[out] tMaxVar Weekly variances of maximum temperatures
+@param[out] tMaxMinCovar Weekly covariances of maximum and minimum
+                         temperatures
+@param[out] tMinVar Weekly variances of minimum temperatures
 */
 static void calc_markov_covar_info(
     char *typeCFTemp,
@@ -1033,8 +1035,11 @@ static void calc_markov_covar_info(
     double *cfxd,
     double *cfnw,
     double *cfnd,
-    double u_cov[][MAX_WEEKS],
-    double v_cov[][2][MAX_WEEKS]
+    double *wTempMax,
+    double *wTempMin,
+    double *tMaxVar,
+    double *tMaxMinCovar,
+    double *tMinVar
 ) {
     Bool noneType = (Bool) (Str_CompareI(typeCFTemp, (char *) "none") == 0);
     Bool allType = (Bool) (Str_CompareI(typeCFTemp, (char *) "all") == 0);
@@ -1048,15 +1053,7 @@ static void calc_markov_covar_info(
 
     for (TimeInt week = 0; week < MAX_WEEKS; week++) {
 
-        // Indices of the covariance matrix are as follows
-        // [0, 0] --> Variance of daily maximum temperatures for the week
-        // [0, 1] --> Covariance between maximum and minimum
-        //            daily temperatures for the week
-        // [1, 0] --> Covariance between minimum and maximum daily
-        //            temperatures (same as [0, 1])
-        // [1, 1] --> Variance of daily minimum temperatures for the week
-        v_cov[week][0][0] = v_cov[week][0][1] = v_cov[week][1][0] =
-            v_cov[week][1][1] = SW_MISSING;
+        tMaxVar[week] = tMaxMinCovar[week] = tMinVar[week] = SW_MISSING;
 
         // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
         if (((!coeffInfo->wTMaxMissing[week] && !coeffInfo->wTMinMissing[week]
@@ -1064,23 +1061,21 @@ static void calc_markov_covar_info(
              removeMissing) &&
             coeffInfo->nValidDailyPairs[week] > 1) {
 
-            // v_cov[week][0][0] and v_cov[week][1][1] (variances)
-            // don't use final_running_sd() since we would square
-            // the resulting value anyway, so we simply divide
-            // the running square by the following denominator
+            // Don't use final_running_sd() since we would square the resulting
+            // value anyway, so we simply divide the running square by the
+            // following denominator.
             denominator = coeffInfo->nValidDailyPairs[week] - 1;
-            v_cov[week][0][0] = coeffInfo->tMaxVar[week] / denominator;
-            v_cov[week][0][1] = coeffInfo->tMaxMinCovar[week] / denominator;
-            v_cov[week][1][0] = v_cov[week][0][1];
-            v_cov[week][1][1] = coeffInfo->tMinVar[week] / denominator;
+            tMaxVar[week] = coeffInfo->tMaxVar[week] / denominator;
+            tMaxMinCovar[week] = coeffInfo->tMaxMinCovar[week] / denominator;
+            tMinVar[week] = coeffInfo->tMinVar[week] / denominator;
         }
 
-        u_cov[0][week] = u_cov[1][week] = SW_MISSING;
+        wTempMax[week] = wTempMin[week] = SW_MISSING;
         if (!coeffInfo->wTMaxMissing[week] || removeMissing) {
-            u_cov[0][week] = coeffInfo->wTmax_C[week];
+            wTempMax[week] = coeffInfo->wTmax_C[week];
         }
         if (!coeffInfo->wTMinMissing[week] || removeMissing) {
-            u_cov[1][week] = coeffInfo->wTmin_C[week];
+            wTempMin[week] = coeffInfo->wTmin_C[week];
         }
 
         cfxw[week] = cfxd[week] = cfnw[week] = cfnd[week] = 0.;
@@ -1245,8 +1240,6 @@ static void check_valid_markov_impute(
 ) {
     const Bool imputeTypeMean =
         (Bool) (Str_CompareI((char *) imputeType, (char *) "mean") == 0);
-    const IntU nCovVarsSide = 2;
-
     const SW_MARKOV_IMPUTE_SERIES series[] = {
         {SW_MarkovIn->wetprob, MAX_DAYS, swTRUE},
         {SW_MarkovIn->dryprob, MAX_DAYS, swTRUE},
@@ -1279,22 +1272,30 @@ static void check_valid_markov_impute(
         }
     }
 
-    for (IntU row = 0; row < nCovVarsSide; row++) {
-        for (IntU col = 0; col < nCovVarsSide; col++) {
-            nWeeksMissing += count_and_impute_values_mean(
-                MAX_WEEKS,
-                imputeSpan,
-                SW_MarkovIn->v_cov[row][col],
-                imputeTypeMean
-            );
-            nWeeklyVars++;
-        }
+    nWeeksMissing += count_and_impute_values_mean(
+        MAX_WEEKS, imputeSpan, SW_MarkovIn->tMaxVar, imputeTypeMean
+    );
+    nWeeklyVars++;
 
-        nWeeksMissing += count_and_impute_values_mean(
-            MAX_WEEKS, imputeSpan, SW_MarkovIn->u_cov[row], imputeTypeMean
-        );
-        nWeeklyVars++;
-    }
+    nWeeksMissing += count_and_impute_values_mean(
+        MAX_WEEKS, imputeSpan, SW_MarkovIn->tMaxMinCovar, imputeTypeMean
+    );
+    nWeeklyVars++;
+
+    nWeeksMissing += count_and_impute_values_mean(
+        MAX_WEEKS, imputeSpan, SW_MarkovIn->tMinVar, imputeTypeMean
+    );
+    nWeeklyVars++;
+
+    nWeeksMissing += count_and_impute_values_mean(
+        MAX_WEEKS, imputeSpan, SW_MarkovIn->wTempMax, imputeTypeMean
+    );
+    nWeeklyVars++;
+
+    nWeeksMissing += count_and_impute_values_mean(
+        MAX_WEEKS, imputeSpan, SW_MarkovIn->wTempMin, imputeTypeMean
+    );
+    nWeeklyVars++;
 
     if (!imputeTypeMean && (nDaysMissing > 0 || nWeeksMissing > 0)) {
         LogError(
@@ -1528,15 +1529,15 @@ void SW_MKV_today(
         tmax,
         tmin,
         // mean weekly maximum daily temp
-        SW_MarkovIn->u_cov[week][0],
+        SW_MarkovIn->wTempMax[week],
         // mean weekly minimum daily temp
-        SW_MarkovIn->u_cov[week][1],
+        SW_MarkovIn->wTempMin[week],
         // mean weekly variance of maximum daily temp
-        SW_MarkovIn->v_cov[week][0][0],
+        SW_MarkovIn->tMaxVar[week],
         // mean weekly variance of minimum daily temp
-        SW_MarkovIn->v_cov[week][1][1],
+        SW_MarkovIn->tMinVar[week],
         // mean weekly covariance of min/max daily temp
-        SW_MarkovIn->v_cov[week][1][0],
+        SW_MarkovIn->tMaxMinCovar[week],
         &SW_MarkovIn->markov_rng,
         LogInfo
     );
@@ -1969,17 +1970,15 @@ Bool SW_MKV_read_cov(
         week--; // base1 -> base0
 
         // mean weekly maximum daily temp
-        SW_MarkovIn->u_cov[week][0] = t1;
+        SW_MarkovIn->wTempMax[week] = t1;
         // mean weekly minimum daily temp
-        SW_MarkovIn->u_cov[week][1] = t2;
+        SW_MarkovIn->wTempMin[week] = t2;
         // mean weekly variance of maximum daily temp
-        SW_MarkovIn->v_cov[week][0][0] = t3;
+        SW_MarkovIn->tMaxVar[week] = t3;
         // mean weekly covariance of min/max daily temp
-        SW_MarkovIn->v_cov[week][0][1] = t4;
-        // mean weekly covariance of min/max daily temp
-        SW_MarkovIn->v_cov[week][1][0] = t5;
+        SW_MarkovIn->tMaxMinCovar[week] = t4;
         // mean weekly variance of minimum daily temp
-        SW_MarkovIn->v_cov[week][1][1] = t6;
+        SW_MarkovIn->tMinVar[week] = t6;
         // correction factor for tmax for wet days
         SW_MarkovIn->cfxw[week] = cfxw;
         // correction factor for tmax for dry days
@@ -2309,8 +2308,11 @@ void SW_MKV_est_weath_gen_coeff(
             SW_Runs[site].MarkovIn.cfxd,
             SW_Runs[site].MarkovIn.cfnw,
             SW_Runs[site].MarkovIn.cfnd,
-            SW_Runs[site].MarkovIn.u_cov,
-            SW_Runs[site].MarkovIn.v_cov
+            SW_Runs[site].MarkovIn.wTempMax,
+            SW_Runs[site].MarkovIn.wTempMin,
+            SW_Runs[site].MarkovIn.tMaxVar,
+            SW_Runs[site].MarkovIn.tMaxMinCovar,
+            SW_Runs[site].MarkovIn.tMinVar
         );
 
         check_valid_markov_prob_info(&SW_Runs[site].MarkovIn, &siteLogs[site]);

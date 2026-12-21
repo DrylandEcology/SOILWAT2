@@ -130,67 +130,61 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromHistoricalWeather) {
     EXPECT_NEAR(SW_Run.MarkovIn.std_ppt[lastDoy], 0.06557439, tol);
 
 #if defined(SW_WEEKDAYS) && SW_WEEKDAYS == PENTAD
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.106, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -16.2137419, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 22.2261293, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 24.9986851, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 24.9986851, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 38.8892547, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[0], -3.106, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[0], -16.2137419, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[0], 22.2261293, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[0], 24.9986851, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[0], 38.8892547, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.7630329, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -1.0849375, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 2.1757199, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -3.0936018, tol);
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[midYearWeek][0], 27.43387097, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[midYearWeek][1], 6.94716129, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[midYearWeek][0][0], 10.91282388, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[midYearWeek][0][1], 2.57863314, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[midYearWeek][1][0], 2.57863314, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[midYearWeek][1][1], 7.81209319, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[midYearWeek], 27.43387097, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[midYearWeek], 6.94716129, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[midYearWeek], 10.91282388, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[midYearWeek], 2.57863314, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[midYearWeek], 7.81209319, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[midYearWeek], -1.18498208, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[midYearWeek], 0.81145512, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[midYearWeek], 1.40887046, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[midYearWeek], -0.96476999, tol);
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[lastWeek][0], 0.23125, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[lastWeek][1], -13.56125, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[lastWeek][0][0], 25.00892679, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[lastWeek][0][1], 18.99623036, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[lastWeek][1][0], 18.99623036, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[lastWeek][1][1], 32.76504107, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[lastWeek], 0.23125, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[lastWeek], -13.56125, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[lastWeek], 25.00892679, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[lastWeek], 18.99623036, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[lastWeek], 32.76504107, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[lastWeek], -3.14791667, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[lastWeek], 1.88875, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[lastWeek], -1.08541667, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[lastWeek], 0.65125, tol);
 #else
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.2409216, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][1], -16.1029032, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 20.1975093, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][1], 22.7318584, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 22.7318584, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][1], 37.1879632, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[0], -3.2409216, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[0], -16.1029032, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[0], 20.1975093, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[0], 22.7318584, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[0], 37.1879632, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.6449526, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -0.9454419, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 2.0704226, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -3.0350513, tol);
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][midYearWeek], 27.27834101, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[1][midYearWeek], 6.50110599, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][midYearWeek], 11.40399446, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][midYearWeek], 3.33052036, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][0][midYearWeek], 3.33052036, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][1][midYearWeek], 7.69734785, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[midYearWeek], 27.27834101, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[midYearWeek], 6.50110599, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[midYearWeek], 11.40399446, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[midYearWeek], 3.33052036, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[midYearWeek], 7.69734785, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[midYearWeek], -1.50245866, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[midYearWeek], 0.96749232, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[midYearWeek], 1.07301166, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[midYearWeek], -0.69095448, tol);
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][lastWeek], -2.24307692, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[1][lastWeek], -14.61974359, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][lastWeek], 23.53115870, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][lastWeek], 20.07799028, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][0][lastWeek], 20.07799028, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][1][lastWeek], 29.92246046, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[lastWeek], -2.24307692, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[lastWeek], -14.61974359, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[lastWeek], 23.53115870, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[lastWeek], 20.07799028, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[lastWeek], 29.92246046, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[lastWeek], -1.00344482, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[lastWeek], 1.44245192, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[lastWeek], 0.12583055, tol);
@@ -231,23 +225,21 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
     EXPECT_NEAR(SW_Run.MarkovIn.std_ppt[0], 0.33047585, tol);
 
 #if defined(SW_WEEKDAYS) && SW_WEEKDAYS == PENTAD
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.46054545, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[1][0], -17.60490909, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 29.25631266, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 27.96547505, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][0][0], 27.96547505, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][1][0], 37.86269582, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[0], -3.46054545, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[0], -17.60490909, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[0], 29.25631266, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[0], 27.96547505, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[0], 37.86269582, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.37687879, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -0.45225455, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 1.78990909, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -2.14789091, tol);
 #else
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.36818182, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[1][0], -17.07298701, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 26.38264402, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 26.13120945, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][0][0], 26.13120945, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][1][0], 38.46745280, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[0], -3.36818182, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[0], -17.07298701, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[0], 26.38264402, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[0], 26.13120945, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[0], 38.46745280, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.32655391, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -0.41299465, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 1.88298701, tol);
@@ -283,67 +275,61 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
     EXPECT_NEAR(SW_Run.MarkovIn.std_ppt[lastDoy], 0., tol);
 
 #if defined(SW_WEEKDAYS) && SW_WEEKDAYS == PENTAD
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -2.7905, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[1][0], -15.04475, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 18.83977949, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 23.65568873, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][0][0], 23.65568873, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][1][0], 38.73723538, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[0], -2.7905, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[0], -15.04475, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[0], 18.83977949, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[0], 23.65568873, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[0], 38.73723538, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.62030769, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -1.152, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 1.93417308, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -3.59203571, tol);
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[midYearWeek][0], 27.781875, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[midYearWeek][1], 7.206625, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[midYearWeek][0][0], 7.64315214, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[midYearWeek][0][1], 2.21538362, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[midYearWeek][1][0], 2.21538362, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[midYearWeek][1][1], 7.52351884, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[midYearWeek], 27.781875, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[midYearWeek], 7.206625, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[midYearWeek], 7.64315214, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[midYearWeek], 2.21538362, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[midYearWeek], 7.52351884, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[midYearWeek], -0.86473214, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[midYearWeek], 0.465625, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[midYearWeek], 1.41373214, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[midYearWeek], -0.76124038, tol);
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[lastWeek][0], 0.715, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[lastWeek][1], -11.325, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[lastWeek][0][0], 9.0465, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[lastWeek][0][1], 13.29216667, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[lastWeek][1][0], 13.29216667, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[lastWeek][1][1], 24.3227, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[lastWeek], 0.715, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[lastWeek], -11.325, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[lastWeek], 9.0465, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[lastWeek], 13.29216667, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[lastWeek], 24.3227, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[lastWeek], -2.415, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[lastWeek], 0.805, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[lastWeek], -0.805, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[lastWeek], 0.26833333, tol);
 #else
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][0], -3.04366071, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[1][0], -15.32017857, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][0], 17.72359819, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][0], 22.06304529, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][0][0], 22.06304529, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][1][0], 37.57409186, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[0], -3.04366071, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[0], -15.32017857, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[0], 17.72359819, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[0], 22.06304529, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[0], 37.57409186, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[0], 0.59957621, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[0], -1.03829051, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[0], 1.96736167, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[0], -3.40689460, tol);
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][midYearWeek], 27.59258929, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[1][midYearWeek], 6.94160714, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][midYearWeek], 10.28785540, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][midYearWeek], 3.18138229, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][0][midYearWeek], 3.18138229, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][1][midYearWeek], 7.31541361, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[midYearWeek], 27.59258929, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[midYearWeek], 6.94160714, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[midYearWeek], 10.28785540, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[midYearWeek], 3.18138229, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[midYearWeek], 7.31541361, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[midYearWeek], -1.36081151, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[midYearWeek], 0.91397788, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[midYearWeek], 0.82639286, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[midYearWeek], -0.55503998, tol);
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][lastWeek], -2.132, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[1][lastWeek], -13.2805, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][0][lastWeek], 21.48170105, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[0][1][lastWeek], 21.40309895, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][0][lastWeek], 21.40309895, tol);
-    EXPECT_NEAR(SW_Run.MarkovIn.v_cov[1][1][lastWeek], 31.29605763, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[lastWeek], -2.132, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMin[lastWeek], -13.2805, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxVar[lastWeek], 21.48170105, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMaxMinCovar[lastWeek], 21.40309895, tol);
+    EXPECT_NEAR(SW_Run.MarkovIn.tMinVar[lastWeek], 31.29605763, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxw[lastWeek], -1.59, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfxd[lastWeek], 1.59, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[lastWeek], -0.6405, tol);
@@ -439,14 +425,14 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     estimate_weather_coefficients(
         &SW_Domain, &SW_Run_Template, &SW_Run, allType, noImputation, 0, swTRUE
     );
-    EXPECT_TRUE(missing(SW_Run.MarkovIn.u_cov[0][week]));
+    EXPECT_TRUE(missing(SW_Run.MarkovIn.wTempMax[week]));
 
-    expectedTmaxMean = (SW_Run.MarkovIn.u_cov[0][week - 1] +
-                        SW_Run.MarkovIn.u_cov[0][week + 1]) /
+    expectedTmaxMean = (SW_Run.MarkovIn.wTempMax[week - 1] +
+                        SW_Run.MarkovIn.wTempMax[week + 1]) /
                        2.;
     for (TimeInt span = 1; span <= 5; span++) {
-        expectedTmaxMeanSpan5 += SW_Run.MarkovIn.u_cov[0][week - span] +
-                                 SW_Run.MarkovIn.u_cov[0][week + span];
+        expectedTmaxMeanSpan5 += SW_Run.MarkovIn.wTempMax[week - span] +
+                                 SW_Run.MarkovIn.wTempMax[week + span];
     }
     expectedTmaxMeanSpan5 /= 10.;
 
@@ -460,7 +446,7 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
         swTRUE
     );
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][week], expectedTmaxMean, 1e-6);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[week], expectedTmaxMean, 1e-6);
 
     estimate_weather_coefficients(
         &SW_Domain,
@@ -472,7 +458,7 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
         swTRUE
     );
 
-    EXPECT_NEAR(SW_Run.MarkovIn.u_cov[0][week], expectedTmaxMeanSpan5, 1e-6);
+    EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[week], expectedTmaxMeanSpan5, 1e-6);
 
     for (TimeInt year = 0; year < nYears; year++) {
         weather[year].temp_max[missingTmaxDoy] = originalTmax[year];
