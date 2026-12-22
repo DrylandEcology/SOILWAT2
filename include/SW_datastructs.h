@@ -1040,6 +1040,20 @@ typedef struct {
         totInputTime,   /**< Sum of the runtime for input operations */
         totOutputTime;  /**< Sum of the runtime for output operations */
 #endif
+
+#if defined(SWMPI)
+    /** Sum of the time [seconds] in the daily synchronizations, i.e., mostly
+        waiting for slower processes */
+    double totWaitTime;
+
+    /** Maximum `totCompTime` [seconds] of all processes
+        (set on the root process by SW_MPI_get_end_info()) */
+    double maxCompTime;
+
+    /** Number of processes without active sites
+        (set on the root process by SW_MPI_get_end_info()) */
+    int nIdleProcs;
+#endif
 } SW_WALLTIME;
 
 /* =================================================== */

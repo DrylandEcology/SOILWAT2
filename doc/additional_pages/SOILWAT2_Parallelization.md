@@ -58,6 +58,22 @@ to further improve output performance.
   demands of the simulation project, e.g., too many processes for too few
   sites/gridcells can detoriate performance.
 - Increasing number of OSTs can speed up output on parallel file systems.
+- Check the time report at the end of a run. Its "Workload Partitioning" gives
+  the average time per process and 365 days of simulation for input, compute,
+  output, and wait.
+    - "wait" is the time in the daily synchronizations of all processes, i.e.,
+      mostly the time that faster processes wait for the slowest one.
+      Waiting within collective reads and writes is part of input and output.
+    - "Load balance" is the ratio of the maximum to the mean compute time of the
+      processes. A large ratio indicates that the active sites are unevenly
+      distributed. A long wait with a ratio near 1 indicates that the slowest
+      process changes from day to day or that processes wait for reasons other
+      than the simulation of sites.
+    - Processes without active sites are not part of the averages; the report
+      gives their number, if there are any.
+    - By default, times are measured in whole seconds, i.e., the timings of
+      short runs are imprecise. Compile with C11 for a higher resolution, e.g.,
+      `make CPPFLAGS=-DSWMPI CC=mpicc set_std=-std=c11`.
 
 ### Current Known Limitations/Problems
 - Insufficient file descriptors can lead to segmentation faults:
@@ -93,6 +109,8 @@ to further improve output performance.
         - Efficiency
         - Partition timings (input, compute and output) measured as
           average time over 365 days of simulation for the entire domain
+          (compute includes the time that processes wait for each other,
+          which the time report now shows separately)
 - Comparison of speedup against v8.4.0 for 16, 32 and 64 processes
   (v8.4.0 stalled with more processes)
 - Hardware: Dual 64-core AMD 7662 (2.0/3.3 GHz) "Rome" CPUs with 512 GB memory
