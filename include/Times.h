@@ -79,11 +79,12 @@ extern "C" {
 
 extern const TimeInt monthdays[];
 
-/* Constants for timing specific sections (compute or I/O) of the
-   program run */
+/* Constants for timing specific sections (compute, I/O, or waiting for other
+   processes) of the program run */
 #define TIME_COMPUTE 0
 #define TIME_IO_IN 1
 #define TIME_IO_OUT 2
+#define TIME_WAIT 3 // SWMPI only
 
 /* =================================================== */
 /*             Global Function Declarations            */

@@ -335,6 +335,12 @@ void SW_WT_StartTime(SW_WALLTIME *wt) {
     wt->totInputTime = 0.;
     wt->totOutputTime = 0.;
 #endif
+
+#if defined(SWMPI)
+    wt->totWaitTime = 0.;
+    wt->maxCompTime = 0.;
+    wt->nIdleProcs = 0;
+#endif
 }
 
 /* Assumes that all values have been initialized */
@@ -354,6 +360,11 @@ void SW_WT_TimeRun(WallTimeSpec ts, Bool ok_ts, int timeSec, SW_WALLTIME *wt) {
         case TIME_IO_IN:
             wt->totInputTime += ut;
             break;
+#if defined(SWMPI)
+        case TIME_WAIT:
+            wt->totWaitTime += ut;
+            break;
+#endif
         default: // TIME_IO_OUT
             wt->totOutputTime += ut;
             break;
@@ -378,6 +389,12 @@ average time for a simulation run and variation among simulation runs
 as well as the proportion of wall time spent during the loop over the
 simulation set relative to the total wall time.
 
+With SWMPI, the report includes the time that processes wait for each other at
+the end of the daily preparation and simulation steps, the ratio of the maximum
+to the mean compute time among processes with active sites, and the number of
+processes without active sites (if any; these are not part of the averages).
+Waiting inside of collective reads and writes is part of input and output.
+
 Time report is written to
     + `logfile`, if quiet mode is active (`-q` flag) and `logfile` is not `NULL`
     + `stdout`, if not quiet mode
@@ -396,6 +413,11 @@ void SW_WT_ReportTime(SW_WALLTIME wt, LOG_INFO *LogInfo) {
 
 #if defined(SWNETCDF)
     double totIOCompTime = 0.;
+#endif
+#if defined(SWMPI)
+    // Before `totCompTime` is adjusted
+    const double maxToMeanCompTime =
+        GT(wt.totCompTime, 0.) ? wt.maxCompTime / wt.totCompTime : 0.;
 #endif
 
     if (isnull(logfp)) {
@@ -456,6 +478,11 @@ void SW_WT_ReportTime(SW_WALLTIME wt, LOG_INFO *LogInfo) {
             wt.totOutputTime *= (MAX_DAYS - 1);
 
             totIOCompTime = wt.totCompTime + wt.totInputTime + wt.totOutputTime;
+#if defined(SWMPI)
+            wt.totWaitTime *= (MAX_DAYS - 1);
+            totIOCompTime += wt.totWaitTime;
+            wt.totWaitTime /= (double) wt.nTimedRuns;
+#endif
 
             totIOCompTime /= (double) wt.nTimedRuns;
             wt.totInputTime /= (double) wt.nTimedRuns;
@@ -466,7 +493,7 @@ void SW_WT_ReportTime(SW_WALLTIME wt, LOG_INFO *LogInfo) {
                 logfp,
                 "    * Workload Partitioning (%d days): %.3f = %.3f (input, "
                 "%.2f%%) + "
-                "%.3f (compute, %.2f%%) + %.3f (output, %.2f%%) [seconds]\n",
+                "%.3f (compute, %.2f%%) + %.3f (output, %.2f%%)",
                 MAX_DAYS - 1,
                 totIOCompTime,
                 wt.totInputTime,
@@ -479,6 +506,51 @@ void SW_WT_ReportTime(SW_WALLTIME wt, LOG_INFO *LogInfo) {
             if (fprintRes < 0) {
                 goto wrapUpErrMsg;
             }
+
+#if defined(SWMPI)
+            fprintRes = fprintf(
+                logfp,
+                " + %.3f (wait, %.2f%%)",
+                wt.totWaitTime,
+                (wt.totWaitTime / totIOCompTime) * 100
+            );
+            if (fprintRes < 0) {
+                goto wrapUpErrMsg;
+            }
+#endif
+
+            fprintRes = fprintf(logfp, " [seconds]\n");
+            if (fprintRes < 0) {
+                goto wrapUpErrMsg;
+            }
+
+#if defined(SWMPI)
+            fprintRes = fprintf(
+                logfp,
+                "    * Load balance: ratio of max / mean compute time "
+                "of processes = %.2f",
+                maxToMeanCompTime
+            );
+            if (fprintRes < 0) {
+                goto wrapUpErrMsg;
+            }
+
+            if (wt.nIdleProcs > 0) {
+                fprintRes = fprintf(
+                    logfp,
+                    " (excluding %d processes without active sites)",
+                    wt.nIdleProcs
+                );
+                if (fprintRes < 0) {
+                    goto wrapUpErrMsg;
+                }
+            }
+
+            fprintRes = fprintf(logfp, "\n");
+            if (fprintRes < 0) {
+                goto wrapUpErrMsg;
+            }
+#endif
         }
 #endif
     }

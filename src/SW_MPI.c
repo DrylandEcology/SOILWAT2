@@ -98,7 +98,7 @@ void SW_MPI_Fail(int rank, int failType, char *mpiErrStr) {
         failStr = (char *) compFail;
         break;
     default: // SW_MPI_FAIL_MPI
-        snprintf(
+        (void) snprintf(
             mpiFail,
             sizeof(mpiFail),
             "%s \"%s\".",
@@ -259,9 +259,9 @@ void SW_MPI_get_end_info(
     LOG_INFO *LogInfo
 ) {
     SW_WALLTIME overallTiming;
-    const size_t numReduceVals = 5;
+    const size_t numReduceVals = 6;
     const size_t numWarnErr = 2;
-    const size_t maxDoubleIndex = 2;
+    const size_t maxDoubleIndex = 3;
     size_t redVal;
     size_t warnErr;
     int zeroSitesTotal = 0;
@@ -280,6 +280,7 @@ void SW_MPI_get_end_info(
         (void *) &SW_WallTime->totCompTime,
         (void *) &SW_WallTime->totInputTime,
         (void *) &SW_WallTime->totOutputTime,
+        (void *) &SW_WallTime->totWaitTime,
         (void *) &SW_WallTime->nTimedRuns,
         (void *) &SW_WallTime->nUntimedRuns
     };
@@ -288,6 +289,7 @@ void SW_MPI_get_end_info(
         (void *) &overallTiming.totCompTime,
         (void *) &overallTiming.totInputTime,
         (void *) &overallTiming.totOutputTime,
+        (void *) &overallTiming.totWaitTime,
         (void *) &overallTiming.nTimedRuns,
         (void *) &overallTiming.nUntimedRuns
     };
@@ -298,6 +300,7 @@ void SW_MPI_get_end_info(
         SW_WallTime->totCompTime = 0.;
         SW_WallTime->totInputTime = 0.;
         SW_WallTime->totOutputTime = 0.;
+        SW_WallTime->totWaitTime = 0.;
         SW_WallTime->nTimedRuns = 0;
         SW_WallTime->nUntimedRuns = 0;
     }
@@ -315,6 +318,19 @@ void SW_MPI_get_end_info(
         1,
         MPI_INT,
         MPI_SUM,
+        ROOT_PROC,
+        MPI_COMM_WORLD
+    );
+
+    overallTiming.nIdleProcs = zeroSitesTotal;
+
+    /* Maximum compute time: load imbalance if compared with the average */
+    SW_MPI_Reduce(
+        &SW_WallTime->totCompTime,
+        &overallTiming.maxCompTime,
+        1,
+        MPI_DOUBLE,
+        MPI_MAX,
         ROOT_PROC,
         MPI_COMM_WORLD
     );

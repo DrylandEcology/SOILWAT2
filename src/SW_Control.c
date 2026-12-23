@@ -428,7 +428,7 @@ static void report_sim_start(SW_DOMAIN *SW_Domain, int worldSize) {
     char reportStr[MAX_FILENAMESIZE] = "\0";
 
     if (SW_Domain->rank == ROOT_PROC) {
-        snprintf(
+        (void) snprintf(
             reportStr,
             MAX_FILENAMESIZE,
             "is running simulations across the domain (%zu active sites) with "
@@ -444,6 +444,38 @@ static void report_sim_start(SW_DOMAIN *SW_Domain, int worldSize) {
 }
 
 #if defined(SOILWAT) && defined(SWNETCDF)
+/**
+@brief Report that this program run continues from a cache file
+
+@param[in] SW_Domain Struct of type SW_DOMAIN holding constant
+    temporal/spatial information for a set of simulation runs
+@param[in] cacheFileName Name of the program's generated cache file
+@param[in] year Calendar year of the first day to be simulated
+@param[in] doy Day of year [1-366] of the first day to be simulated
+*/
+static void report_cache_restart(
+    const SW_DOMAIN *SW_Domain,
+    const char *cacheFileName,
+    TimeInt year,
+    TimeInt doy
+) {
+    char reportStr[MAX_FILENAMESIZE] = "\0";
+
+    if (SW_Domain->rank == ROOT_PROC) {
+        (void) snprintf(
+            reportStr,
+            MAX_FILENAMESIZE,
+            "continues on day %u (%04u-%03u) from cache file '%s' ...",
+            SW_Domain->startSimDay,
+            year,
+            doy,
+            cacheFileName
+        );
+
+        SW_MSG_ROOT(reportStr, SW_Domain->rank);
+    }
+}
+
 /**
 @brief Display the number of years that have been simulated by using
 a displace of consecutive periods
@@ -1822,7 +1854,18 @@ static void prepare_next_day(
 handleLogs:
 #endif
 
+#if defined(SWMPI)
+    // Collective: processes wait here for the slowest one
+    if (doIOPlusTiming) {
+        set_walltime(&tsr, &ok_tsr);
+    }
+#endif
     SW_F_check_site_logs(fatalError, SW_Domain, siteLogs, main_LogInfo);
+#if defined(SWMPI)
+    if (doIOPlusTiming) {
+        SW_WT_TimeRun(tsr, ok_tsr, TIME_WAIT, SW_WallTime);
+    }
+#endif
 
 #if !defined(SWNETCDF)
     (void) doIOPlusTiming;
@@ -2000,6 +2043,10 @@ Bool SW_CTL_stop_requested(void) {
 @brief Calls 'SW_CTL_run_current_day' for each day in
 the simulation start/end dates
 
+The caller must check afterwards if too many sites failed, see
+SW_F_check_fatal_log(). That check is not part of this function because it is
+collective (with SWMPI), i.e., it includes the time to wait for other processes.
+
 @param[in] sw_template Template SW_RUN for the function to use as a
 reference for local versions of SW_RUN
 @param[in] SW_Domain Struct of type SW_DOMAIN holding constant
@@ -2081,8 +2128,6 @@ void SW_CTL_sim_sites(
         }
 #endif
     }
-
-    SW_F_check_fatal_log(SW_Domain, main_LogInfo);
 }
 
 /**
@@ -2186,6 +2231,20 @@ void SW_CTL_run_daily_timesteps(
         }
 #endif
 
+#if defined(SWMPI)
+        // Collective: processes wait here for the slowest one
+        if (doIOPlusTiming) {
+            set_walltime(&tsr, &ok_tsr);
+        }
+#endif
+        SW_F_check_fatal_log(SW_Domain, main_LogInfo);
+        stop = SW_CTL_stop_requested();
+#if defined(SWMPI)
+        if (doIOPlusTiming) {
+            SW_WT_TimeRun(tsr, ok_tsr, TIME_WAIT, SW_WallTime);
+        }
+#endif
+
 #ifdef SWDEBUG
         if (debug) {
             sw_printf(
@@ -2196,7 +2255,6 @@ void SW_CTL_run_daily_timesteps(
         }
 #endif
 
-        stop = SW_CTL_stop_requested();
         finalize_sites_day(
             (Bool) (day == endDay || stop),
             tempShortVals,
@@ -2360,6 +2418,10 @@ void SW_CTL_RunSimSet(
     }
 
 #if defined(SWNETCDF)
+    if (progRestart && main_LogInfo->printProgressMsg) {
+        report_cache_restart(SW_Domain, cacheFileName, *year, *doy);
+    }
+
     nYears = *year - SW_Domain->startyr;
     display_yearly_progress(
         SW_Domain->rank,
