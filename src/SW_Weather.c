@@ -3078,6 +3078,19 @@ void SW_WTH_setup(
 
         case 5:
             SW_WeatherIn->estWeathGenCoeff = itob(inBufintRes);
+
+            if (SW_WeatherIn->estWeathGenCoeff &&
+                SW_WeatherIn->generateWeatherMethod != wgMKV) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Weather generator method aside from using Markov "
+                    "(option 1 or 2) is not supported with estimating "
+                    "weather generator coefficients."
+                );
+
+                goto closeFile;
+            }
             break;
 
         case 6:

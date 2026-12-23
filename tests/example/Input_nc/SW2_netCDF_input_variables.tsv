@@ -114,3 +114,18 @@ inVeg	grassC4.litter	g m-2	0	Input_nc/inVeg/veg2.nc	litter_grassC4	g m-2	s	site	
 inVeg	grassC4.biomass	g m-2	0	Input_nc/inVeg/veg2.nc	biomass_grassC4	g m-2	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
 inVeg	grassC4.pct_live	1	0	Input_nc/inVeg/veg2.nc	live_grassC4	1	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
 inVeg	grassC4.lai_conv	g m-2	0	Input_nc/inVeg/veg2.nc	convLAI_grassC4	g m-2	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+																							
+inMarkov	indexSpatial	1	1	Input_nc/inVeg/index_markov.nc	index	1	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA
+inMarkov	probWetFollowWet	1	1	Input_nc/inMarkov/markov_prob.nc	probWetFollowWet	1	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	probWetFollowDry	1	1	Input_nc/inMarkov/markov_prob.nc	probWetFollowDry	1	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	pptAvg	cm	1	Input_nc/inMarkov/markov_prob.nc	pptAvg	mm	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	pptSD	cm	1	Input_nc/inMarkov/markov_prob.nc	pptSD	mm	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	tmaxAvg	degC	1	Input_nc/inMarkov/markov_covar.nc	tmaxAvg	degC	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	tminAvg	degC	1	Input_nc/inMarkov/markov_covar.nc	tminAvg	degC	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	tmaxVar	degC^2	1	Input_nc/inMarkov/markov_covar.nc	tmaxVar	degC^2	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	tmaxTminCov	degC^2	1	Input_nc/inMarkov/markov_covar.nc	tmaxTminCov	degC^2	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	tminVar	degC^2	1	Input_nc/inMarkov/markov_covar.nc	tminVar	degC^2	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	CFTMaxWet	degC	1	Input_nc/inMarkov/markov_covar.nc	CFTMaxWet	degC	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	CFTMaxDry	degC	1	Input_nc/inMarkov/markov_covar.nc	CFTMaxDry	degC	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	CFTMinWet	degC	1	Input_nc/inMarkov/markov_covar.nc	CFTMinWet	degC	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA
+inMarkov	CFTMinDry	degC	1	Input_nc/inMarkov/markov_covar.nc	CFTMinDry	degC	s	site	crs_geogsc	latitude_longitude	lon	NA	lat	NA	NA	time	NA	NA	NA	NA	NA	NA	NA

@@ -281,23 +281,21 @@ static void init_all_runs(
         }
     }
 
-    if (SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff) {
-        SW_MKV_est_weath_gen_coeff(
-            SW_Domain,
-            sw_template,
-            SW_Runs,
-            tempVals,
-            nActiveSites,
-            SW2_WET_LIMIT_CM,
-            typeCFTemp,
-            SW_Domain->SW_ConstInfo.WeatherIn.imputeType,
-            imputeSpan,
-            propMissing,
-            siteLogs,
-            main_LogInfo
-        );
-        checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
-    }
+    SW_MKV_handle_wgen_coeffs(
+        SW_Domain,
+        sw_template,
+        SW_Runs,
+        tempVals,
+        nActiveSites,
+        SW2_WET_LIMIT_CM,
+        typeCFTemp,
+        SW_Domain->SW_ConstInfo.WeatherIn.imputeType,
+        imputeSpan,
+        propMissing,
+        siteLogs,
+        main_LogInfo
+    );
+    checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
 
     if (SW_Domain->rank == ROOT_PROC && EchoInits) {
         // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
@@ -3177,6 +3175,7 @@ void SW_CTL_read_inputs_from_disk(
             &sw->MarkovIn,
             sw->WeatherIn->rng_seed,
             sw->WeatherIn->generateWeatherMethod,
+            sw->WeatherIn->estWeathGenCoeff,
             SW_PathInputs->txtInFiles,
             LogInfo
         );

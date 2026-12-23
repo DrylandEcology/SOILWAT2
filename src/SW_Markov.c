@@ -1312,6 +1312,228 @@ static void check_valid_markov_impute(
     }
 }
 
+#if !defined(SWNETCDF)
+/**
+@brief Write one estimated weather-generator coefficient text file.
+
+@param[in] filePtr Open text file to write to
+@param[in] fileName Name of `filePtr`, used in error messages
+@param[in] header Header line to write
+@param[in] valueFormat printf-style format for coefficient values
+@param[in] nRows Number of time units to write
+@param[in] nValues Number of coefficient series in `values`
+@param[in] values Coefficient series ordered as columns in each output row
+@param[in,out] LogInfo Logging state updated on write errors
+*/
+static void write_mkv_text_file(
+    FILE *filePtr,
+    const char *fileName,
+    const char *header,
+    const char *valueFormat,
+    size_t nRows,
+    size_t nValues,
+    const double *const values[],
+    LOG_INFO *LogInfo
+) {
+    int res = fprintf(filePtr, "%s", header);
+    if (res < 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Error occurred when writing header to %s.",
+            fileName
+        );
+
+        return;
+    }
+
+    for (size_t row = 0; row < nRows; row++) {
+        res = fprintf(filePtr, "%zu", row + 1);
+        if (res < 0) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Error occurred when writing line to %s.",
+                fileName
+            );
+
+            return;
+        }
+
+        for (size_t value = 0; value < nValues; value++) {
+            res = fprintf(filePtr, "\t");
+            if (res < 0) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Error occurred when writing line to %s.",
+                    fileName
+                );
+
+                return;
+            }
+
+            res = fprintf(filePtr, valueFormat, values[value][row]);
+            if (res < 0) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Error occurred when writing line to %s.",
+                    fileName
+                );
+
+                return;
+            }
+        }
+
+        res = fprintf(filePtr, "\n");
+        if (res < 0) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Error occurred when writing line to %s.",
+                fileName
+            );
+
+            return;
+        }
+    }
+
+    res = fflush(filePtr);
+    if (res < 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Error occurred when writing to file %s.",
+            fileName
+        );
+
+        return;
+    }
+}
+
+/**
+@brief Write estimated weather-generator coefficients to text files.
+
+Writes daily wet/dry transition probabilities and precipitation statistics,
+followed by weekly temperature means, covariance, and wet/dry correction
+factors
+
+@param[in] SW_MarkovIn Estimated weather-generator coefficients to write
+@param[in] filePtrs Two open file pointers ordered as probability and covariance
+@param[in] fileNames Two file names ordered as probability and covariance
+@param[in,out] LogInfo Logging state updated on write errors
+*/
+static void write_mkv_text_files(
+    SW_MARKOV_INPUTS *SW_MarkovIn,
+    FILE *filePtrs[],
+    char *fileNames[],
+    LOG_INFO *LogInfo
+) {
+    const char *probHeader = "# DOY\tp_W_W\tp_W_D\tPPT_avg\tPPT_sd\n";
+    const char *covarHeader =
+        "#\tWEEK\twTmax_C\twTmin_C\tvar_MAX\tcov_MAXMIN\tcov_MINMAX\tvar_"
+        "MIN\tCF_Tmax_wet\tCF_Tmax_dry\tCF_Tmin_wet\tCF_Tmin_dry\n";
+    const double *const probVals[] = {
+        SW_MarkovIn->wetprob,
+        SW_MarkovIn->dryprob,
+        SW_MarkovIn->avg_ppt,
+        SW_MarkovIn->std_ppt
+    };
+    const double *const covarVals[] = {
+        SW_MarkovIn->wTempMax,
+        SW_MarkovIn->wTempMin,
+        SW_MarkovIn->tMaxVar,
+        SW_MarkovIn->tMaxMinCovar,
+        SW_MarkovIn->tMaxMinCovar,
+        SW_MarkovIn->tMinVar,
+        SW_MarkovIn->cfxw,
+        SW_MarkovIn->cfxd,
+        SW_MarkovIn->cfnw,
+        SW_MarkovIn->cfnd
+    };
+    const size_t nProbVals = sizeof probVals / sizeof probVals[0];
+    const size_t nCovarVals = sizeof covarVals / sizeof covarVals[0];
+
+    write_mkv_text_file(
+        filePtrs[0],
+        fileNames[0],
+        probHeader,
+        "%2.6f",
+        MAX_DAYS,
+        nProbVals,
+        probVals,
+        LogInfo
+    );
+    if (LogInfo->stopRun) {
+        return;
+    }
+
+    write_mkv_text_file(
+        filePtrs[1],
+        fileNames[1],
+        covarHeader,
+        "% 3.6f",
+        MAX_WEEKS,
+        nCovarVals,
+        covarVals,
+        LogInfo
+    );
+}
+
+/**
+@brief Create text files and store estimated weather-generator coefficients.
+
+Creates the destination directories when needed, opens one probability file
+and one covariance file for writing, and writes the estimated coefficients to
+them
+
+@param[in] SW_MarkovIn Estimated weather-generator coefficients to write
+@param[in] fileNames Two output file paths ordered as probability and covariance
+@param[in,out] LogInfo Logging state updated on file or write errors
+*/
+static void create_mkv_text_files(
+    SW_MARKOV_INPUTS *SW_MarkovIn, char *fileNames[], LOG_INFO *LogInfo
+) {
+    char dirName[MAX_FILENAMESIZE] = "\0";
+
+    FILE *filePtrs[] = {NULL, NULL};
+    const size_t nFiles = sizeof filePtrs / sizeof filePtrs[0];
+
+    for (size_t file = 0; file < nFiles; file++) {
+        // Create files
+        DirName(fileNames[file], dirName, LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
+
+        if (!DirExists(dirName)) {
+            MkDir(dirName, LogInfo);
+            if (LogInfo->stopRun) {
+                goto closeFile;
+            }
+        }
+
+        filePtrs[file] = OpenFile(fileNames[file], "w", LogInfo);
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
+    }
+
+    write_mkv_text_files(SW_MarkovIn, filePtrs, fileNames, LogInfo);
+
+closeFile:
+    for (size_t file = 0; file < nFiles; file++) {
+        if (!isnull(filePtrs[file])) {
+            CloseFile(&filePtrs[file], LogInfo);
+            if (LogInfo->stopRun) {
+                return;
+            }
+        }
+    }
+}
+#endif
+
 /* =================================================== */
 /*             Global Function Definitions             */
 /* --------------------------------------------------- */
@@ -2016,12 +2238,16 @@ void SW_MKV_setup(
     SW_MARKOV_INPUTS *SW_MarkovIn,
     size_t Weather_rng_seed,
     unsigned int Weather_genWeathMethod,
+    Bool estWeathGenCoeff,
     char *txtInFiles[],
     LOG_INFO *LogInfo
 ) {
 
-    Bool read_prob;
-    Bool read_cov;
+    Bool read_prob = swFALSE;
+    Bool read_cov = swFALSE;
+
+    Bool probFileExists = FileExists(txtInFiles[eMarkovProb]);
+    Bool covarFileExists = FileExists(txtInFiles[eMarkovCov]);
 
     SW_MKV_construct(Weather_rng_seed, SW_MarkovIn);
     allocateMKV(SW_MarkovIn, LogInfo);
@@ -2029,32 +2255,204 @@ void SW_MKV_setup(
         return; // Exit function prematurely due to error
     }
 
-    read_prob = SW_MKV_read_prob(txtInFiles, SW_MarkovIn, LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
+    if (probFileExists) {
+        read_prob = SW_MKV_read_prob(txtInFiles, SW_MarkovIn, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
     }
 
-    if (!read_prob && Weather_genWeathMethod == wgMKV) {
+#if !defined(SWNETCDF)
+    if (((probFileExists && !read_prob) ||
+         (!probFileExists && !estWeathGenCoeff)) &&
+        Weather_genWeathMethod == wgMKV) {
+
         LogError(
             LogInfo,
             LOGERROR,
-            "Weather generator requested but could not open file '%s'.",
+            "A problem occurred when attempting to read %s.",
             txtInFiles[eMarkovProb]
         );
-        return; // Exit function prematurely due to error
+    }
+#else
+    (void) Weather_genWeathMethod;
+    (void) estWeathGenCoeff;
+    (void) read_prob;
+#endif
+
+    if (covarFileExists) {
+        read_cov = SW_MKV_read_cov(txtInFiles, SW_MarkovIn, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
     }
 
-    read_cov = SW_MKV_read_cov(txtInFiles, SW_MarkovIn, LogInfo);
-    if (LogInfo->stopRun) {
-        return; // Exit function prematurely due to error
-    }
+#if !defined(SWNETCDF)
+    if (((covarFileExists && !read_cov) ||
+         (!covarFileExists && !estWeathGenCoeff)) &&
+        Weather_genWeathMethod == wgMKV) {
 
-    if (!read_cov && Weather_genWeathMethod == wgMKV) {
         LogError(
             LogInfo,
             LOGERROR,
-            "Weather generator requested but could not open file '%s'.",
+            "A problem occurred when attempting to read %s.",
             txtInFiles[eMarkovCov]
+        );
+    }
+#else
+    (void) read_cov;
+#endif
+}
+
+/**
+@brief Read stored coefficients on disk or estimate weather-generator
+coefficients from observed weather.
+
+Wrapper function for `SW_MKV_est_weath_gen_coeff()` to create files for
+storing the estimated weather generator coeffients
+
+@param[in,out] SW_Domain Domain and simulation state used to access weather
+    inputs; netCDF weather-input state may be updated during reading.
+@param[in] sw_template Template SW_RUN for the function to use as a
+reference for local versions of SW_RUN.
+@param[in,out] SW_Runs Per-site weather histories read by the estimator and
+    Markov coefficients populated with the estimates.
+@param[in] tempVals Temporary buffer passed to the netCDF weather reader;
+    unused in text-input mode.
+@param[in] nActiveSites Number of active sites to process.
+@param[in] wetLimitCM Precipitation threshold (cm) for classifying a day as wet.
+    (default to 0.0, see SW2_WET_LIMIT_CM in SOILWAT2, rSOILWAT2 will have
+     it's own user-provided value)
+@param[in] typeCFTemp Temperature correction selection: `none`, `all`, `wet`,
+    or `dry`. (default to "all" in SOILWAT2, rSOILWAT2 will have it's own
+    user-provided value)
+@param[in] imputeType Imputation method; `"mean"` enables neighboring-mean
+    imputation, while other values disable imputation.
+@param[in] imputeSpan Number of neighboring values on each side used for mean
+    imputation. No values are imputed when the span is zero or at least the
+    series length.
+@param[in] propMissing Whether missing weather observations propagate to the
+    estimated coefficients; if false, missing observations are excluded.
+    (swFALSE for SOILWAT2, rSOILWAT2 will have it's own user-provided value)
+@param[in,out] siteLogs Per-site log states used to skip sites with errors and
+    record site-specific read errors.
+@param[in,out] mainLogInfo Main log state used to record allocation and input
+    errors.
+*/
+void SW_MKV_handle_wgen_coeffs(
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *sw_template,
+    SW_RUN *SW_Runs,
+    // NOLINTNEXTLINE(readability-non-const-parameter)
+    double *tempVals,
+    size_t nActiveSites,
+    double wetLimitCM,
+    char *typeCFTemp,
+    char *imputeType,
+    IntU imputeSpan,
+    Bool propMissing,
+    LOG_INFO *siteLogs,
+    LOG_INFO *mainLogInfo
+) {
+#if !defined(SWNETCDF)
+    char *probFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovProb];
+    char *covFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovCov];
+
+    char *fileNames[] = {probFile, covFile};
+#endif
+
+    SW_MKV_est_weath_gen_coeff(
+        SW_Domain,
+        sw_template,
+        SW_Runs,
+        tempVals,
+        nActiveSites,
+        wetLimitCM,
+        typeCFTemp,
+        imputeType,
+        imputeSpan,
+        propMissing,
+        siteLogs,
+        mainLogInfo
+    );
+    checkReturn(mainLogInfo->stopRun);
+
+#if defined(SWNETCDF)
+    if (SW_Domain->rank == ROOT_PROC) {
+        SW_NCIN_create_mkv_wgen_coeff_files(SW_Domain, mainLogInfo);
+    }
+    checkReturn(mainLogInfo->stopRun);
+
+    SW_NCIN_store_est_wgen_coeffs(SW_Domain, SW_Runs, mainLogInfo);
+#else
+    create_mkv_text_files(&SW_Runs[0].MarkovIn, fileNames, mainLogInfo);
+#endif
+}
+
+/**
+@brief Check the user-provided setup to make sure it is valid, error
+if not
+
+@param[in] SW_Domain SW_Domain Domain and simulation state used to access
+weather inputs; netCDF weather-input state may be updated during reading.
+@param[out] mainLogInfo Main log state used to record allocation and input
+    errors.
+*/
+void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *mainLogInfo) {
+    Bool estWeathGenCoeff = SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff;
+
+    if (SW_Domain->SW_ConstInfo.WeatherIn.generateWeatherMethod != wgMKV) {
+        return;
+    }
+
+#if defined(SWNETCDF)
+    Bool readMkvInputs = SW_Domain->netCDFInput.readInVars[eSW_InMarkov][0];
+    Bool anyFileExists = swFALSE;
+    Bool allFilesExist = swTRUE;
+    char *mode = (char *) "netCDF";
+
+    char *mkvFile;
+#else
+    char *probFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovProb];
+    char *covFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovCov];
+    char *mode = (char *) "text";
+
+    Bool anyFileExists = (Bool) (FileExists(probFile) || FileExists(covFile));
+    Bool allFilesExist = (Bool) (FileExists(probFile) && FileExists(covFile));
+#endif
+
+#if defined(SWNETCDF)
+    for (IntU var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
+        mkvFile = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov][var];
+        anyFileExists = (Bool) (anyFileExists || FileExists(mkvFile));
+        allFilesExist = (Bool) (allFilesExist && FileExists(mkvFile));
+    }
+
+    if (!readMkvInputs && estWeathGenCoeff) {
+        LogError(
+            mainLogInfo,
+            LOGERROR,
+            "Cannot estimate/write weather generator coefficients because "
+            "all `inMarkov` inputs are disabled."
+        );
+    }
+    checkReturn(mainLogInfo->stopRun);
+#endif
+
+    if (estWeathGenCoeff && anyFileExists) {
+        LogError(
+            mainLogInfo,
+            LOGERROR,
+            "At least one Markov input file exists but estimation was "
+            "requested."
+        );
+    } else if (!estWeathGenCoeff && !allFilesExist) {
+        LogError(
+            mainLogInfo,
+            LOGERROR,
+            "Weather generator coefficient estimation is turned off "
+            "but not all %s input files were provided.",
+            mode
         );
     }
 }
@@ -2134,7 +2532,7 @@ void SW_MKV_est_weath_gen_coeff(
                           SW_Domain->SW_ConstInfo.ModelIn.startyr;
 
 #if defined(SWNETCDF)
-    Bool readText = SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
+    Bool readText = (Bool) !SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
 #else
     Bool readText = swTRUE;
 #endif

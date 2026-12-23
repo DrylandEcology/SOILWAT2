@@ -52,9 +52,27 @@ void SW_MKV_setup(
     SW_MARKOV_INPUTS *SW_MarkovIn,
     size_t Weather_rng_seed,
     unsigned int Weather_genWeathMethod,
+    Bool estWeathGenCoeff,
     char *txtInFiles[],
     LOG_INFO *LogInfo
 );
+
+void SW_MKV_handle_wgen_coeffs(
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *sw_template,
+    SW_RUN *SW_Runs,
+    double *tempVals,
+    size_t nActiveSites,
+    double wetLimitCM,
+    char *typeCFTemp,
+    char *imputeType,
+    IntU imputeSpan,
+    Bool propMissing,
+    LOG_INFO *siteLogs,
+    LOG_INFO *mainLogInfo
+);
+
+void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
 
 void SW_MKV_est_weath_gen_coeff(
     SW_DOMAIN *SW_Domain,

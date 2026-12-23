@@ -34,7 +34,8 @@ static const int numVarsInKey[SW_NINKEYSNC] = {
     5,                                /* inSite */
     2 + 5 * NVEGTYPES,                /* inVeg */
     15,                               /* inWeather */
-    7                                 /* inClimate */
+    7,                                /* inClimate */
+    14                                /* inMarkov */
 };
 
 #define ForEachNCInKey(k) for ((k) = 0; (k) < eSW_LastInKey; (k)++)
@@ -313,6 +314,14 @@ size_t SW_NCIN_calc_dyn_mem(
     size_t nSites,
     TimeInt n_years,
     TimeInt startDoy
+);
+
+void SW_NCIN_create_mkv_wgen_coeff_files(
+    SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo
+);
+
+void SW_NCIN_store_est_wgen_coeffs(
+    SW_DOMAIN *SW_Domain, SW_RUN *SW_Runs, LOG_INFO *LogInfo
 );
 
 #ifdef SWDEBUG

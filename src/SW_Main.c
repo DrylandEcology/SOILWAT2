@@ -33,6 +33,7 @@
 #include "include/SW_Domain.h"      // for SW_DOM_deconstruct, SW_DOM_ini...
 #include "include/SW_Files.h"       // for eFirst
 #include "include/SW_Main_lib.h"    // for sw_fail_on_error, sw_init_args
+#include "include/SW_Markov.h"      // for SW_MKV_check_wgen_setup
 #include "include/SW_Model.h"       // for SW_MDL_get_ModelRun
 #include "include/SW_Output.h"      // for SW_OUT_close_files, SW_OUT_cre...
 #include "include/Times.h"          // for SW_WT_ReportTime, SW_WT_StartTime
@@ -194,6 +195,9 @@ int main(int argc, char **argv) {
         &SW_Domain.hasConsistentSoilLayerDepths,
         &LogInfo
     );
+    checkJumpToLabel(LogInfo.stopRun, finishProgram);
+
+    SW_MKV_check_wgen_setup(&SW_Domain, &LogInfo);
     checkJumpToLabel(LogInfo.stopRun, finishProgram);
 
 #if defined(SWNETCDF)

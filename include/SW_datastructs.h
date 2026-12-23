@@ -2211,6 +2211,7 @@ typedef enum {
     eSW_InVeg,
     eSW_InWeather,
     eSW_InClimate,
+    eSW_InMarkov,
     eSW_LastInKey
 } InKeys;
 
