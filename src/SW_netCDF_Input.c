@@ -6428,9 +6428,10 @@ static void calc_temporal_weather_indices(
            at the end of the calculation */
         valDoy1Add = (fmod(timeVals[timeSize - 1], 1.0) == 0.0) ? 0.0 : 0.5;
         valDoy1 = conv_times(system, calTypeUnit, newCalUnit) + valDoy1Add;
-        SW_PathInputs->numDaysInYear[year] = num_nc_days_in_year(
-            year, lastDoy, lastYear, calIsAllLeap, calIsNoLeap
-        );
+        SW_PathInputs->numDaysInYear[year - startWeathYear] =
+            num_nc_days_in_year(
+                year, lastDoy, lastYear, calIsAllLeap, calIsNoLeap
+            );
 
         /* Read the full last year if the files of all weather variables
            provide it (days after EndDoy are needed by annual predictors,
@@ -6454,13 +6455,14 @@ static void calc_temporal_weather_indices(
             }
 
             if (hasFullYear) {
-                SW_PathInputs->numDaysInYear[year - startYr] = fullYearDays;
+                SW_PathInputs->numDaysInYear[year - startWeathYear] =
+                    fullYearDays;
             }
         }
         get_startend_indices(
             SW_PathInputs->ncWeatherStartEndIndices[fileIndex],
             timeVals,
-            SW_PathInputs->numDaysInYear[year - startYr] - 1, /* base0 */
+            SW_PathInputs->numDaysInYear[year - startWeathYear] - 1, /* base0 */
             timeSize,
             valDoy1,
             fileName,
@@ -10875,8 +10877,10 @@ have been created for the input key 'inWeather'
 to convert input data to units the program can understand within the
 "inWeather" input key
 @param[in] yearIndex Index of the currently simulated year (base0) relative
-to the start year of the simulation period
+to the first weather year
 @param[in] year Year of weather to read-in
+@param[in] firstUsedYear First year of the active simulation or estimation
+range
 @param[in] readTempPPTOnly Specifies if, when reading the weather,
     we only read max/min temperature and ppt (used for estimating
     weather generator coefficients)
@@ -10895,6 +10899,7 @@ static void read_weather_input(
     sw_converter_t **weathConv,
     TimeInt yearIndex,
     TimeInt year,
+    TimeInt firstUsedYear,
     Bool readTempPPTOnly,
     double *tempVals,
     LOG_INFO *siteLogs,
@@ -10941,6 +10946,7 @@ static void read_weather_input(
     size_t writeIndex = 0;
     size_t inIdx;
     TimeInt startYr;
+    TimeInt startWeathYear;
     TimeInt firstUsedYrIdx;
     TimeInt yearIdx;
     Bool spinup = SW_Domain->SW_SpinUp.spinup;
@@ -10999,10 +11005,11 @@ static void read_weather_input(
 
         /* `weatherIndices[file][0]` is the position of the first day of the
            first used year of the file; `numDaysInYears[]` is indexed by
-           simulation year (base0, relative to `SW_Domain->startyr`) */
+           weather year (base0, relative to the first weather year) */
         startYr = weathStartEndYrs[weathFileIndex][0];
-        firstUsedYrIdx =
-            (startYr > SW_Domain->startyr) ? startYr - SW_Domain->startyr : 0;
+        startWeathYear = weathStartEndYrs[0][0];
+        firstUsedYrIdx = ((startYr > firstUsedYear) ? startYr : firstUsedYear) -
+                         startWeathYear;
         start[timeIndex] = weatherIndices[weathFileIndex][0];
         for (yearIdx = firstUsedYrIdx; yearIdx < yearIndex; yearIdx++) {
             start[timeIndex] += numDaysInYears[yearIdx];
@@ -11347,6 +11354,9 @@ void SW_NCIN_read_inputs(
                 convs[eSW_InWeather],
                 yearIdx,
                 year,
+                callForEstWeathCoeff ?
+                    SW_Domain->SW_ConstInfo.WeatherIn.estYrStart :
+                    SW_Domain->startyr,
                 readTempPPTOnly,
                 tempVals,
                 siteLogs,
