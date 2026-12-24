@@ -20,6 +20,7 @@
 #include "include/SW_Defines.h"      // for missing, swPI, SW_MISSING, swPI2
 #include "include/SW_SoilWater.h"    // for snow_cover_fraction
 #include "include/SW_Times.h"        // for Today, Yesterday
+#include "include/Times.h"           // for doy2month, Dec
 #include <math.h>                    // for tan, pow, sin, cos, exp, fabs
 
 
@@ -141,7 +142,36 @@ double sunset_hourangle(double lat, double declin) {
 
 This function calculates all possible sunrise and sunset hour angles
 for a horizontal and a tilted surface for all latitudes, slopes, and aspects
+and integrates over the resulting periods of sunshine
 based on equations developed by Allen et al. 2006 @cite allen2006AaFM.
+
+Sunrise and sunset hour angles on the tilted surface are based on
+\f$\cos \theta = -a + b \cos \omega + c \sin \omega
+= -a + R \cos(\omega - \psi)\f$
+(Allen et al. 2006: eq. 5 with eqs. 11a-c) where
+\f$R = \sqrt{b^2 + c^2}\f$ and \f$\psi = \mathrm{atan2}(c, b)\f$
+but exact roots are calculated replacing Steps B-D of
+Allen et al. 2006 (Appendix A). The resulting integrals are unchanged
+(Allen et al. 2006: eqs. 5, 22, 26, 35, and 51).
+
+The tilted surface (\f$\cos \theta > 0\f$)
+    - never receives sunlight (polar night) if \f$a \ge R\f$,
+    - always receives light (polar day) if \f$a \le -R\f$,
+    - and otherwise on the arc \f$\psi \mp \arccos(a / R)\f$.
+
+The periods of sunshine on the tilted surface are the intersection of the
+lit arc with the horizontal day \f$[-\omega_s, \omega_s]\f$.
+Calculating exact roots replaces Steps B-D of Allen et al. 2006 (Appendix A),
+which reconstructed the roots from their sines (eqs. 12-13) and selected among
+possible candidates. However, steps B-D missed periods of sunshine, e.g.,
+if the slope is lit at horizontal sunrise and at horizontal sunset but
+shaded in between (frequent during polar day),
+if \f$b = 0\f$ (e.g., vertical slopes facing east or west),
+and the equations divided by zero if \f$b = c = 0\f$
+(pole-facing slope with slope = pi / 2 - |latitude|).
+Additionally, the printed eq. 7 by Allen et al. contained a typo
+(`sin(slope) > sin(lat + declin)` that should be correctly
+`sin(slope) > cos(lat - declin)`).
 
 Note that Duffie & Beckman 2013 @cite duffie2013 present an alternative
 set of equations to calculate sunrise and sunset hour angles. While these
@@ -149,11 +179,21 @@ provide comparable outcomes to the Allen et al. equations
 for sun-facing conditions, they produce, as implemented here, much more
 self-shading and no two-period daylight outcomes. They are activated
 if `sun_hourangles_Duffie2013_2205` is defined, e.g.,
-`CPPFLAGS=-Dsun_hourangles_Duffie2013_2205 make bin`
+`CPPFLAGS=-Dsun_hourangles_Duffie2013_2205 make bin`;
+this variant uses Step D (Appendix A) and eq. 7 of Allen et al. 2006
+(as implemented before the exact roots) to identify two periods of
+sunshine.
+
+The earlier implementation of Steps B-D of Allen et al. 2006 (Appendix A),
+including its shortcomings described above, is activated
+if `sun_hourangles_Allen2006` is defined, e.g.,
+`CPPFLAGS=-Dsun_hourangles_Allen2006 make bin`.
+At most one of `sun_hourangles_Allen2006` and
+`sun_hourangles_Duffie2013_2205` may be defined.
 
 @note The function is memoized on `doy`.
 The other arguments latitude, slope, and aspect are fixed
-for any given SOILWAT2.
+for any given location (site or grid cell).
 Call \ref SW_PET_init_run to initialize the memoization.
 
 @note The 2nd elements of the return arrays
@@ -162,7 +202,7 @@ if the input surface, defined by `slope` and `aspect`, is horizontal.
 
 
 @param[in,out] SW_AtmDem Memoized variables pertaining to atmospheric demand.
-@param[in] doy Day of year [1-365].
+@param[in] doy Day of year [1-366].
 @param[in] lat Latitude of the site [radians].
 @param[in] slope Slope of the site
     between 0 (horizontal) and pi / 2 (vertical) [radians].
@@ -175,16 +215,20 @@ if the input surface, defined by `slope` and `aspect`, is horizontal.
       1. indicator:
          - sun never rises above horizontal surface = -2
          - sun never rises above tilted surface = -1
-         - sun never sets = 0
+         - sun never sets (on tilted surface) = 0
          - sun rises and sets once for tilted surface = 1
          - sun rises and sets twice for tilted surface = 2
       2. sunrise hour angle on horizontal surface -omega_s
          (equal to the negative of the sunset hour angle on horizontal surface)
-      3. first sunrise hour angle on tilted surface
+      3. first sunrise hour angle on tilted surface; this is below -pi,
+         i.e., on the previous day, if the period of sunshine spans
+         midnight during polar day and is centered before noon
       4. first sunset hour angle on tilted surface (if two periods of sunshine)
       5. second sunrise hour angle on tilted surface
          (if two periods of sunshine)
-      6. final sunset hour angle on tilted surface
+      6. final sunset hour angle on tilted surface; this is above pi,
+         i.e., on the next day, if the period of sunshine spans
+         midnight during polar day and is centered after noon
       7. sunset hour angle on horizontal surface omega_s
 
 @param[out] int_cos_theta Array of length 2 with
@@ -209,13 +253,8 @@ void sun_hourangles(
 ) {
     unsigned int i;
     unsigned int doy0 = doy - 1; // doy is base1
-    Bool isTrue = swFALSE;
 
     if (missing(SW_AtmDem->msun_angles[doy0][0])) {
-
-        // (drs) set tolerance to 1e-9 instead of 1e-3 to minimize "edge"
-        // effects
-        static const double tol = 1e-9;
 
         double declin;
         double a;
@@ -228,9 +267,30 @@ void sun_hourangles(
         double f3;
         double f4;
         double f5;
-        double tmp;
         double tmp1;
         double tmp2;
+
+#if defined(sun_hourangles_Duffie2013_2205) && defined(sun_hourangles_Allen2006)
+#error "Define at most one of the sun_hourangles variants."
+#endif
+
+#if !defined(sun_hourangles_Duffie2013_2205) && \
+    !defined(sun_hourangles_Allen2006)
+        int k;
+        unsigned int n;
+        double R;
+        double psi = 0.;
+        double half_arc = 0.;
+        double omega_lo;
+        double omega_hi;
+        double lims[2][2]; // [period][sunrise, sunset]
+#else
+        // (drs) set tolerance to 1e-9 instead of 1e-3 to minimize "edge"
+        // effects
+        static const double tol = 1e-9;
+
+        Bool isTrue = swFALSE;
+        double tmp;
         double tmp3;
         double X;
         double omega1;
@@ -241,8 +301,7 @@ void sun_hourangles(
         double trig_omega2;
         double omega2b;
         double cos_theta2b;
-        double cos_theta_sunrise;
-        double cos_theta_sunset;
+#endif
 
 
         // Calculate solar declination
@@ -317,15 +376,97 @@ void sun_hourangles(
                 c = cos(declin) * sin(slope) * sin(aspect);
 
 
-                // Calculate angle of indicence on tilted surface at
-                // horizontal sunrise and sunrise hour angles
-                cos_theta_sunrise = -a +
-                                    b * cos(SW_AtmDem->msun_angles[doy0][1]) +
-                                    c * sin(SW_AtmDem->msun_angles[doy0][1]);
-                cos_theta_sunset = -a +
-                                   b * cos(SW_AtmDem->msun_angles[doy0][6]) +
-                                   c * sin(SW_AtmDem->msun_angles[doy0][6]);
+#if !defined(sun_hourangles_Duffie2013_2205) && \
+    !defined(sun_hourangles_Allen2006)
+                // Sunlit periods on tilted surface from the exact roots of
+                // cos(theta) instead of Steps B-D of Allen et al. 2006
+                // (Appendix A; see function documentation):
+                //   cos(theta) = -a + b cos(omega) + c sin(omega)
+                //              = -a + R cos(omega - psi)
+                // with R = sqrt(b^2 + c^2) and psi = atan2(c, b);
+                // tilted surface is lit (cos(theta) > 0)
+                //   - never if a >= R (includes R = 0 and a >= 0),
+                //   - always if a <= -R (includes R = 0 and a < 0, i.e.,
+                //     slope normal parallel to Earth's axis), and
+                //   - otherwise on the arc psi -/+ acos(a / R).
+                // Sunlit periods are the intersection of the lit arc with the
+                // horizontal day [-omega_s, omega_s]: zero, one, or two periods
+                R = sqrt(squared(b) + squared(c));
+                n = 0;
 
+                // never lit if a >= R (n = 0)
+                if (LT(a, R)) {
+                    if (LE(a, -R)) {
+                        // always lit
+                        lims[0][0] = SW_AtmDem->msun_angles[doy0][1];
+                        lims[0][1] = SW_AtmDem->msun_angles[doy0][6];
+                        n = 1;
+
+                    } else {
+                        psi = atan2(c, b);      // [-pi, pi]
+                        half_arc = acos(a / R); // (0, pi) because |a| < R
+
+                        // The lit arc repeats every 2 pi; with psi in
+                        // [-pi, pi] and half_arc in (0, pi), shifts k of -1,
+                        // 0, and 1 cover the horizontal day (within
+                        // [-pi, pi]); the arc is shorter than 2 pi, thus at
+                        // most two periods
+                        for (k = -1; k <= 1 && n < 2; k++) {
+                            omega_lo = fmax(
+                                psi - half_arc + k * swPI2,
+                                SW_AtmDem->msun_angles[doy0][1]
+                            );
+                            omega_hi = fmin(
+                                psi + half_arc + k * swPI2,
+                                SW_AtmDem->msun_angles[doy0][6]
+                            );
+
+                            if (GT(omega_hi, omega_lo)) {
+                                lims[n][0] = omega_lo;
+                                lims[n][1] = omega_hi;
+                                n++;
+                            }
+                        }
+                    }
+                }
+
+                if (n == 0) {
+                    // slope is always shaded
+                    SW_AtmDem->msun_angles[doy0][0] = -1;
+                    SW_AtmDem->msun_angles[doy0][2] = 0.;
+                    SW_AtmDem->msun_angles[doy0][5] = 0.;
+
+                } else if (n == 1) {
+                    // one period of sunshine (indicator remains 0 if
+                    // tilted surface is lit all day during polar day)
+                    if (!EQ(lims[0][0], -swPI) || !EQ(lims[0][1], swPI)) {
+                        SW_AtmDem->msun_angles[doy0][0] = 1;
+                    }
+                    SW_AtmDem->msun_angles[doy0][2] = lims[0][0];
+                    SW_AtmDem->msun_angles[doy0][5] = lims[0][1];
+
+                } else if (EQ(lims[0][0], -swPI) && EQ(lims[1][1], swPI)) {
+                    // polar day: one period of sunshine across midnight,
+                    // i.e., the lit arc centered on psi (within [-pi, pi])
+                    // with sunrise on the previous day (below -pi) or
+                    // sunset on the next day (above pi); integrals are
+                    // unchanged because integrands are periodic in 2 pi
+                    SW_AtmDem->msun_angles[doy0][0] = 1;
+                    SW_AtmDem->msun_angles[doy0][2] = psi - half_arc;
+                    SW_AtmDem->msun_angles[doy0][5] = psi + half_arc;
+
+                } else {
+                    // two periods of sunshine
+                    SW_AtmDem->msun_angles[doy0][0] = 2;
+                    SW_AtmDem->msun_angles[doy0][2] = lims[0][0];
+                    SW_AtmDem->msun_angles[doy0][3] = lims[0][1];
+                    SW_AtmDem->msun_angles[doy0][4] = lims[1][0];
+                    SW_AtmDem->msun_angles[doy0][5] = lims[1][1];
+                }
+
+#else
+                // Variants sun_hourangles_Allen2006 and
+                // sun_hourangles_Duffie2013_2205
 
                 // Calculate candidate sunrise and sunset hour angles
                 // on tilted surface (Eq. 11-13)
@@ -347,16 +488,27 @@ void sun_hourangles(
                 trig_omega2 = fmax(-1. + tol, fmin(1. - tol, trig_omega2));
                 omega2 = asin(trig_omega2);
 
+#if defined(sun_hourangles_Allen2006)
+                // Use Allen et al. 2006 (Appendix A: Steps B-C)
+                // to calculate tilted sunrise/sunset
 
-#ifndef sun_hourangles_Duffie2013_2205
-                // Use Allen et al. 2006 to calculate tilted sunrise/sunset
-
+                double cos_theta_sunrise;
+                double cos_theta_sunset;
                 double omega1x;
                 double cos_theta1;
                 double cos_theta1x;
                 double omega2x;
                 double cos_theta2;
                 double cos_theta2x;
+
+                // Calculate angle of indicence on tilted surface at
+                // horizontal sunrise and sunrise hour angles
+                cos_theta_sunrise = -a +
+                                    b * cos(SW_AtmDem->msun_angles[doy0][1]) +
+                                    c * sin(SW_AtmDem->msun_angles[doy0][1]);
+                cos_theta_sunset = -a +
+                                   b * cos(SW_AtmDem->msun_angles[doy0][6]) +
+                                   c * sin(SW_AtmDem->msun_angles[doy0][6]);
 
                 // Candidate sunrise and sunset hour angles on tilted surface
                 cos_theta1 = -a + b * cos(omega1) + c * sin(omega1);
@@ -454,15 +606,18 @@ void sun_hourangles(
                         SW_AtmDem->msun_angles[doy0][6];
                 }
 
-
 #else
                 // instead of Allen et al. 2006 use
                 // Duffie et al. 2013: eq. 2.20.5e-2.20.5i
 
-                double A, B, C, abs_omega_sr, abs_omega_ss;
+                double A;
+                double B;
+                double C;
+                double abs_omega_sr;
+                double abs_omega_ss;
 
                 A = cos(slope) + tan(lat) * cos(aspect) * sin(slope);
-                B = cos(msun_angles[doy0][6]) * cos(slope) +
+                B = cos(SW_AtmDem->msun_angles[doy0][6]) * cos(slope) +
                     tan(declin) * sin(slope) * cos(aspect);
 
                 if (ZRO(cos(lat))) {
@@ -480,22 +635,23 @@ void sun_hourangles(
 
                 trig_omega1 = (tmp1 + tmp2) / tmp3;
                 trig_omega1 = fmax(-1. + tol, fmin(1. - tol, trig_omega1));
-                abs_omega_sr = fmin(msun_angles[doy0][6], acos(trig_omega1));
+                abs_omega_sr =
+                    fmin(SW_AtmDem->msun_angles[doy0][6], acos(trig_omega1));
 
                 trig_omega2 = (tmp1 - tmp2) / tmp3;
                 trig_omega2 = fmax(-1. + tol, fmin(1. - tol, trig_omega2));
-                abs_omega_ss = fmin(msun_angles[doy0][6], acos(trig_omega2));
+                abs_omega_ss =
+                    fmin(SW_AtmDem->msun_angles[doy0][6], acos(trig_omega2));
 
                 if ((A > 0. && B > 0.) || (A > B) || EQ_w_tol(A, B, tol)) {
-                    msun_angles[doy0][2] = -abs_omega_sr;
-                    msun_angles[doy0][5] = abs_omega_ss;
+                    SW_AtmDem->msun_angles[doy0][2] = -abs_omega_sr;
+                    SW_AtmDem->msun_angles[doy0][5] = abs_omega_ss;
 
                 } else {
-                    msun_angles[doy0][2] = abs_omega_sr;
-                    msun_angles[doy0][5] = -abs_omega_ss;
+                    SW_AtmDem->msun_angles[doy0][2] = abs_omega_sr;
+                    SW_AtmDem->msun_angles[doy0][5] = -abs_omega_ss;
                 }
-
-#endif
+#endif // sun_hourangles_Allen2006 vs. sun_hourangles_Duffie2013_2205
 
 
                 // Step D. Additional limits for numerical stability and
@@ -566,7 +722,12 @@ void sun_hourangles(
                             }
                         }
                     }
+                }
+#endif // exact roots vs. Allen et al. 2006 or Duffie et al. 2013
 
+
+                // Check that we have daylight
+                if (GE(SW_AtmDem->msun_angles[doy0][0], 0.)) {
 
                     // Integrate from (first) sunrise to (last) sunset
                     if (EQ(SW_AtmDem->msun_angles[doy0][0], 2.)) {
@@ -857,6 +1018,338 @@ double clearnessindex_diffuse(double K_b) {
 }
 
 /**
+@brief Conversion factor from observed shortwave radiation to
+daily global horizontal irradiation
+
+@param[in] desc_rsds Description of the exact type and units of `rsds` with
+    - 0: `rsds` represents daily global horizontal irradiation [MJ / m2]
+    - 1: `rsds` represents flux density [W / m2] for a
+      (hypothetical) flat horizon averaged over an entire day (24 hour period)
+    - 2: `rsds` represents flux density [W / m2] for a
+      (hypothetical) flat horizon averaged over the daylight period of the day
+    - #DESC_RSDS_CLEARNESSINDEX (internal use only, not a user option):
+      `rsds` represents the clearness index, i.e., the ratio of
+      daily global horizontal irradiation to
+      daily extraterrestrial horizontal irradiation [-]
+@param[in] dl Day length when the sun is above a (hypothetical) flat horizon
+    [radians], i.e., sunset minus sunrise hour angle (used if `desc_rsds` = 2)
+@param[in] H_oh Daily extraterrestrial horizontal irradiation [MJ / m2]
+    (used if `desc_rsds` = #DESC_RSDS_CLEARNESSINDEX)
+@param[out] LogInfo Holds information on warnings and errors
+
+@return Factor that converts `rsds` to daily global horizontal irradiation
+    [MJ / m2], i.e., `H_gh = factor * rsds`;
+    \ref SW_MISSING (with an error) if `desc_rsds` is not recognized.
+*/
+double rsds_to_H_gh_factor(
+    unsigned int desc_rsds, double dl, double H_oh, LOG_INFO *LogInfo
+) {
+    double factor = SW_MISSING;
+
+    switch (desc_rsds) {
+    // 0: `rsds` represents daily global horizontal irradiation [MJ / m2]
+    case 0:
+        factor = 1.;
+        break;
+
+    // 1: `rsds` represents flux density [W / m2] for a (hypothetical)
+    // flat horizon averaged over an entire day (24 hour period)
+    case 1:
+        // Daily global horizontal irradiation [MJ/m2] from observed rsds
+        // [W/m2] 1e-6 [M] * (24 * 60 * 60) [s/day] * rsds [W/m2]
+        factor = 0.0864;
+        break;
+
+    // 2: `rsds` represents flux density [W / m2] for a (hypothetical)
+    //    flat horizon averaged over the daylight period of the day
+    case 2:
+        // Daily global horizontal irradiation [MJ/m2] from observed rsds
+        // [W/m2] 1e-6 [M] * dl [radian] * (12 * 60 * 60 / pi) [s/radian] *
+        // rsds [W/m2]
+        factor = 1e-6 * 43200. / swPI * dl;
+        break;
+
+    // `rsds` represents the clearness index [-] (internal use only)
+    case DESC_RSDS_CLEARNESSINDEX:
+        factor = H_oh;
+        break;
+
+    default:
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "`desc_rsds` has an unrecognized value: %u",
+            desc_rsds
+        );
+        break;
+    }
+
+    return factor;
+}
+
+/**
+@brief Mean monthly clearness index from mean monthly shortwave radiation
+
+The mean monthly clearness index of month \f$m\f$ [-] is the ratio of
+the sums over the days \f$d\f$ of month \f$m\f$ of global horizontal and
+of extraterrestrial horizontal irradiation [MJ / m2]
+\f[K_{t,m} = \frac{\sum_{d \in m} c_d R_m}{\sum_{d \in m} H_{oh,d}}\f]
+where \f$R_m\f$ is the mean monthly downward surface shortwave radiation
+input and \f$c_d\f$ is the daily factor that converts it to
+global horizontal irradiation, see rsds_to_H_gh_factor().
+Thus, for flux density averaged over the daylight period (`desc_rsds` = 2),
+\f$R_m\f$ is interpreted as the monthly sum of irradiation divided by the
+total daylight duration of the month (i.e., the mean of daily flux densities
+weighted by day length).
+
+The ratio of sums (and not the mean of daily ratios) is used so that
+a clearness index that is constant within a month,
+i.e., \f$\sum_{d \in m} K_{t,m} H_{oh,d}\f$, reproduces the monthly sum of
+global horizontal irradiation, i.e., the mean monthly input.
+Daily global horizontal irradiation is later estimated as the product
+of a daily clearness index (linearly interpolated from the monthly values)
+and daily extraterrestrial horizontal irradiation \f$H_{oh,d}\f$,
+see SW_SKY_new_year() and solar_radiation().
+This approach retains the daily astronomical variation of radiation
+within a month. The linear interpolation, however, does not conserve
+monthly means exactly (deviations of up to about 3% for the example
+inputs, but up to tens of percent in months near polar night where
+extraterrestrial irradiation changes steeply within a month).
+
+Months with little extraterrestrial irradiation
+(mean daily \f$H_{oh} <\f$ #MIN_HOH_CLEARNESSINDEX, i.e., at high latitudes
+during and near polar night, when the sun is at most a few degrees above
+the horizon): the ratio is undefined (\f$H_{oh} = 0\f$) or ill-conditioned
+because extraterrestrial irradiation is calculated geometrically
+(without refraction, solar disk, and twilight) whereas radiation inputs
+include these contributions. The clearness index of such a month
+is set to the value of the nearest month with sufficient extraterrestrial
+irradiation (mean of both if equally near); the input of such a month
+does not affect results (but must be valid, see checkSky()).
+
+Upper limit: a clearness index larger than 1 (monthly global irradiation
+larger than extraterrestrial irradiation) is an error unless the fix
+`fixMAXRSDS` is requested, which resets it to 1 with a warning
+(as for daily inputs, see solar_radiation()).
+
+Plausibility: a warning is issued (and the value is kept) if the
+clearness index of a month is larger than the modeled clear-sky
+clearness index \f$K_{cs,m}\f$ of the month, i.e.,
+the ratio of the monthly sums of clear-sky global horizontal irradiation
+(direct beam and diffuse, Allen et al. 2006 @cite allen2006AaFM, eqs. 17-19,
+for clean air and dry air, i.e., actual vapor pressure of zero, which
+maximizes clear-sky transmissivity) and of extraterrestrial horizontal
+irradiation. \f$K_{cs,m}\f$ is not a physical upper limit:
+eqs. 17-19 are empirical and underestimate transmissivity at low sun
+angles, and multiple reflections over snow can further increase
+observed global irradiation. Daily observed radiation is likewise not
+limited to clear-sky values, see solar_radiation().
+
+@note The function utilizes memoized values for the site-specific
+latitude, slope, and aspect, see sun_hourangles().
+
+@param[in,out] SW_AtmDem Memoized variables pertaining to atmospheric demand.
+@param[in] lat Latitude of the site [radians].
+@param[in] elev Elevation of the site [m a.s.l.].
+@param[in] slope Slope of the site
+    between 0 (horizontal) and pi / 2 (vertical) [radians].
+@param[in] aspect Surface aspect of the site [radians], see sun_hourangles().
+@param[in] shortWaveRad Array of size #MAX_MONTHS with
+    mean monthly downward surface shortwave radiation
+    (type and units described by `desc_rsds`)
+@param[in] desc_rsds Description of the exact type and units of
+    `shortWaveRad`, see rsds_to_H_gh_factor()
+    (#DESC_RSDS_CLEARNESSINDEX is not permitted)
+@param[in] fixMAXRSDS Request to reset the clearness index
+    if larger than 1 (otherwise, an error is reported).
+@param[in] reportWarnings Report warnings (errors are always reported);
+    used to avoid repeating the same warnings each time the values are
+    re-calculated (e.g., at changes between leap and non-leap years).
+@param[in] cum_monthdays Monthly cumulative number of days for "current"
+    year
+@param[out] clearnessIndex Array of size #MAX_MONTHS with mean monthly
+    clearness index [0-1]
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void clearnessindex_monthly(
+    SW_ATMD_SIM *SW_AtmDem,
+    double lat,
+    double elev,
+    double slope,
+    double aspect,
+    const double shortWaveRad[],
+    unsigned int desc_rsds,
+    Bool fixMAXRSDS,
+    Bool reportWarnings,
+    const TimeInt cum_monthdays[],
+    double clearnessIndex[],
+    LOG_INFO *LogInfo
+) {
+    unsigned int doy;
+    unsigned int month;
+    unsigned int ndays;
+    unsigned int k;
+    unsigned int mBefore;
+    unsigned int mAfter;
+    double sun_angles[7];
+    double int_cos_theta[2];
+    double int_sin_beta[2];
+    double H_o[2];
+    double factor;
+    double K_b;
+    double P;
+    double K_cs;
+    double sumH_gh[MAX_MONTHS] = {0.};
+    double sumH_oh[MAX_MONTHS] = {0.};
+    double sumH_cs[MAX_MONTHS] = {0.};
+    Bool isDefined[MAX_MONTHS];
+    Bool anyDefined = swFALSE;
+
+    if (desc_rsds >= N_DESC_RSDS) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "`desc_rsds` (%u) is not a valid description of "
+            "mean monthly shortwave radiation inputs.",
+            desc_rsds
+        );
+        return; // Exit function prematurely due to error
+    }
+
+    P = atmospheric_pressure(elev);
+
+    //--- Monthly sums of extraterrestrial, clear-sky, and global
+    //    horizontal irradiation
+    for (doy = 1; doy <= cum_monthdays[Dec]; doy++) {
+        month = doy2month(doy, cum_monthdays);
+
+        sun_hourangles(
+            SW_AtmDem,
+            doy,
+            lat,
+            slope,
+            aspect,
+            sun_angles,
+            int_cos_theta,
+            int_sin_beta
+        );
+
+        solar_radiation_extraterrestrial(
+            SW_AtmDem->memoized_G_o, doy, int_cos_theta, H_o
+        );
+
+        factor = rsds_to_H_gh_factor(
+            desc_rsds, sun_angles[6] - sun_angles[1], H_o[0], LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        // Clear-sky (clean and dry air) transmissivity: eqs. 17 and 19
+        K_b = clearsky_directbeam(P, 0., int_sin_beta[0]);
+
+        sumH_oh[month] += H_o[0];
+        sumH_cs[month] += (K_b + clearnessindex_diffuse(K_b)) * H_o[0];
+        sumH_gh[month] += factor * shortWaveRad[month];
+    }
+
+    //--- Mean monthly clearness index of months with sufficient sun
+    for (month = 0; month < MAX_MONTHS; month++) {
+        ndays = (month == Jan) ?
+                    cum_monthdays[Jan] :
+                    cum_monthdays[month] - cum_monthdays[month - 1];
+
+        isDefined[month] =
+            (Bool) GE(sumH_oh[month] / ndays, MIN_HOH_CLEARNESSINDEX);
+
+        if (!isDefined[month]) {
+            continue;
+        }
+
+        anyDefined = swTRUE;
+        clearnessIndex[month] = sumH_gh[month] / sumH_oh[month];
+        K_cs = sumH_cs[month] / sumH_oh[month];
+
+        if (GT(clearnessIndex[month], 1.)) {
+            if (!fixMAXRSDS) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "Mean monthly shortwave radiation of month %u "
+                    "(including any scaling) is larger "
+                    "than extraterrestrial irradiation "
+                    "(monthly sums: Hgh = %f > Hoh = %f [MJ m-2]).",
+                    month + 1,
+                    sumH_gh[month],
+                    sumH_oh[month]
+                );
+                return; // Exit function prematurely due to error
+            }
+
+            if (reportWarnings) {
+                LogError(
+                    LogInfo,
+                    LOGWARN,
+                    "Mean monthly clearness index of month %u (%f) "
+                    "(including any scaling) is larger than 1 "
+                    "and is reset to 1.",
+                    month + 1,
+                    clearnessIndex[month]
+                );
+            }
+
+            clearnessIndex[month] = 1.;
+
+        } else if (reportWarnings && GT(clearnessIndex[month], K_cs)) {
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Mean monthly clearness index of month %u (%f) "
+                "(including any scaling) is larger than the modeled "
+                "clear-sky clearness index (%f); the value is used as is.",
+                month + 1,
+                clearnessIndex[month],
+                K_cs
+            );
+        }
+    }
+
+    if (!anyDefined) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Mean monthly clearness index cannot be calculated because "
+            "extraterrestrial irradiation is too small in every month."
+        );
+        return; // Exit function prematurely due to error
+    }
+
+    //--- Months with insufficient sun: value of nearest month(s) with sun
+    for (month = 0; month < MAX_MONTHS; month++) {
+        if (isDefined[month]) {
+            continue;
+        }
+
+        for (k = 1; k <= MAX_MONTHS / 2; k++) {
+            mBefore = (month + MAX_MONTHS - k) % MAX_MONTHS;
+            mAfter = (month + k) % MAX_MONTHS;
+
+            if (isDefined[mBefore] && isDefined[mAfter]) {
+                clearnessIndex[month] =
+                    (clearnessIndex[mBefore] + clearnessIndex[mAfter]) / 2.;
+                break;
+            }
+            if (isDefined[mBefore] || isDefined[mAfter]) {
+                clearnessIndex[month] = isDefined[mBefore] ?
+                                            clearnessIndex[mBefore] :
+                                            clearnessIndex[mAfter];
+                break;
+            }
+        }
+    }
+}
+
+/**
 @brief Daily global irradiation on (tilted) surface
 
 We use the clear-sky and separation model
@@ -870,6 +1363,42 @@ We use the anisotropic HDKR transposition model
 (Reindl et al. 1990 @cite reindl1990SE) to
 transpose direct and diffuse radiation to a tilted surface.
 
+The transposition equations of Allen et al. 2006 @cite allen2006AaFM
+are rearranged to avoid their ratio of expected direct beam radiation
+on the tilted vs. the horizontal surface (eq. 34)
+\f[f_B = \frac{K_{bt}}{K_{bh}} \frac{H_{ot}}{H_{oh}}\f]
+which divides by the clear-sky direct beam transmissivity index
+of the horizontal surface \f$K_{bh}\f$ (eq. 17) and by \f$H_{oh}\f$;
+\f$K_{bh}\f$ becomes exponentially small at low sun and is zero
+if the sun does not rise. Allen et al. 2006 use \f$f_B\f$ only as product
+with a horizontal direct beam transmissivity index \f$K_b\f$
+(\f$K_{bh}\f$ or \f$K_{bh,obs}\f$) and with \f$H_{oh}\f$, i.e.,
+\f[f_B K_b H_{oh} = r K_{bt} H_{ot}\f]
+with \f$r = K_b / K_{bh}\f$ [-], i.e., the ratio of actual to clear-sky
+direct beam transmissivity index of the horizontal surface, which is 1
+if \f$K_b = K_{bh}\f$ (and is limited if \f$K_b = K_{bh,obs}\f$,
+see notes). The isotropic and horizon-brightening part of the HDKR
+diffuse factor \f$f_{ia}\f$ (eq. 33) is
+\f[f_{ihz} = f_i (1 - K_b) \left(1 + \sqrt{\frac{K_b}{K_b + K_d}}
+    \sin^3\left(\frac{s}{2}\right)\right)\f]
+where \f$f_i\f$ is the isotropic factor (eq. 32), \f$K_d\f$ is the
+diffuse transmissivity index of the horizontal surface [-], and \f$s\f$ is
+the slope angle [radians] (symbol as in Allen et al. 2006);
+thus, \f$f_{ia} = f_{ihz} + f_B K_b\f$.
+The tilted direct beam \f$H_{bt}\f$ and diffuse \f$H_{dt}\f$
+irradiation are then
+    - without observed radiation (eqs. 30, 31, 33 with additional cloud
+      effects \f$k_c\f$; \f$K_b = K_{bh}\f$, \f$K_d = K_{dh}\f$):
+      \f[H_{bt} = k_c K_{bt} H_{ot}\f]
+      \f[H_{dt} = k_c \left(f_{ihz} H_{dh} + K_{bt} K_{dh} H_{ot}\right)\f]
+    - with observed radiation (eqs. 38, 40;
+      \f$K_b = K_{bh,obs}\f$, \f$K_d = K_{dh,obs}\f$):
+      \f[H_{bt} = r K_{bt} H_{ot}\f]
+      \f[H_{dt} = f_{ihz} K_{dh,obs} H_{oh} + r K_{bt} K_{dh,obs} H_{ot}\f]
+
+These rearrangements are mathematically identical to the original equations
+but avoid large or undefined intermediate values.
+
 @note
     - Surface irradiation is estimated from extraterrestrial radiation
       if observed downward surface shortwave radiation `rsds` is not available,
@@ -877,14 +1406,54 @@ transpose direct and diffuse radiation to a tilted surface.
         - If observed `cloud_cover` is available, then additional cloud effects
           are estimated as part of atmospheric attenuation; otherwise, they are
           ignored.
+        - relative sunshine duration is approximated by the cloud-free fraction
+          of the sky which is known to be problematic,
+          e.g., @cite essa2004MAP, @cite matuszko2012IJC
     - Surface irradiation is derived from observed downward surface shortwave
       radiation `rsds`, if available.
         - If observed `cloud_cover` is not available,
           i.e., equal to \ref SW_MISSING, then `cloud_cover` is estimated
           from both observed radiation and expected cloud-less radiation.
+        - The direct beam transmissivity index derived from observed
+          radiation (Allen et al. 2006: eq. 41) does not depend on sun
+          angle whereas the clear-sky direct beam transmissivity index
+          \f$K_{bh}\f$ (eq. 17) decreases exponentially at low sun.
+          Without limit, the tilted direct beam irradiation \f$H_{bt}\f$
+          can exceed the tilted extraterrestrial irradiation \f$H_{ot}\f$,
+          e.g., on steep, equator-facing slopes at high latitudes.
+          Thus, the ratio \f$r\f$ is limited to
+          \f[r \le \min\left(\max\left(1,
+              \frac{\tau_{obs}}{K_{bh} + K_{dh}}\right),
+              \frac{1}{K_{bt}}\right)\f]
+          where \f$\tau_{obs} = H_{gh} / H_{oh}\f$ (eq. 39).
+          The first term allows the observed direct beam to exceed the
+          clear-sky direct beam only if the observed sky is clearer than the
+          modeled clear sky; then, the clear-sky direct beam fraction is
+          maintained. The second term guarantees \f$H_{bt} \le H_{ot}\f$;
+          it is applied only if \f$H_{ot} > 0\f$ (otherwise,
+          \f$H_{bt} = 0\f$) and is a safeguard (it was not active in tests
+          with \f$H_{ot} > 0\f$ because the first term is sufficient).
+          \f$K_{bh,obs} = r K_{bh}\f$ is reduced accordingly and
+          the excess is attributed to diffuse radiation (eq. 42)
+          so that \f$K_{bh,obs} + K_{dh,obs} = \tau_{obs}\f$.
+          The limit is active whenever eq. 41 attributes a larger direct beam
+          fraction than the clear-sky model, i.e., results deviate from
+          Allen et al. 2006 in these cases. Eq. 41a is eq. 19a expressed with
+          \f$\tau = K_b + K_d = 0.35 + 0.64 K_b\f$. Thus, if
+          \f$K_{bh} \ge 0.15\f$ (eq. 19a), eq. 41 does not exceed
+          \f$K_{bh}\f$ for \f$\tau_{obs} \le K_{bh} + K_{dh}\f$; however,
+          if the observed sky is clearer than the modeled clear sky, then
+          eq. 41a increases direct beam by \f$1 / 0.64 \approx 1.56\f$ times
+          the excess \f$\tau_{obs} - (K_{bh} + K_{dh})\f$ and reduces
+          diffuse accordingly, and the first term is always active. If
+          \f$K_{bh} < 0.15\f$ (low sun; eqs. 19b, 19c), the limit can also be
+          active for \f$\tau_{obs} \le K_{bh} + K_{dh}\f$.
+        - \f$\tau_{obs}\f$ is set to zero if there is no extraterrestrial
+          horizontal irradiation, i.e., \f$H_{oh} = 0\f$ (polar night;
+          then, observed \f$H_{gh}\f$ must be zero as well).
 
 @param[in,out] SW_AtmDem Memoized variables pertaining to atmospheric demand.
-@param[in] doy Day of year [1-365].
+@param[in] doy Day of year [1-366].
 @param[in] lat Latitude of the site [radians].
 @param[in] elev Elevation of the site [m a.s.l.].
 @param[in] slope Slope of the site
@@ -900,12 +1469,8 @@ transpose direct and diffuse radiation to a tilted surface.
 
 @param[in] rsds Observed downward surface shortwave radiation;
     optional, see notes and `type_rsds` for units and definitions
-@param[in] desc_rsds Description of the exact type and units of `rsds` with
-    - 0: `rsds` represents daily global horizontal irradiation [MJ / m2]
-    - 1: `rsds` represents flux density [W / m2] for a
-      (hypothetical) flat horizon averaged over an entire day (24 hour period)
-    - 2: `rsds` represents flux density [W / m2] for a
-      (hypothetical) flat horizon averaged over the daylight period of the day
+@param[in] desc_rsds Description of the exact type and units of `rsds`,
+    see rsds_to_H_gh_factor()
 @param[in] fixMAXRSDS Request to reset \p rsds if larger than \p H_oh.
 
 @param[out] H_oh Daily extraterrestrial horizontal irradiation [MJ / m2]
@@ -940,7 +1505,7 @@ double solar_radiation(
     double H_o[2];
     double k_c = SW_MISSING;
     double dl;
-    double convert_rsds_to_H_gh = 1.;
+    double convert_rsds_to_H_gh;
     double tau_h_obs;
     double H_bh_calc;
     double H_dh_calc;
@@ -952,9 +1517,11 @@ double solar_radiation(
     double H_dt;
     double H_rt;
     double K_bt_calc;
-    double f_ia;
+    double tau_h_calc;
+    double r_b;
+    double r_b_max;
+    double f_ihz;
     double f_i;
-    double f_B;
     double H_g;
 
 
@@ -1025,52 +1592,26 @@ double solar_radiation(
         // Use observed radiation for H_gh
 
         //--- Deal with specific type and units of observed `rsds`
-        switch (desc_rsds) {
-        // 0: `rsds` represents daily global horizontal irradiation [MJ / m2]
-        case 0:
-            convert_rsds_to_H_gh = 1.;
-            break;
+        // Day length [radian] when sun is above a hypothetical flat horizon
+        dl = sun_angles[6] - sun_angles[1];
 
-        // 1: `rsds` represents flux density [W / m2] for a (hypothetical)
-        // flat horizon averaged over an entire day (24 hour period)
-        case 1:
-            // Daily global horizontal irradiation [MJ/m2] from observed rsds
-            // [W/m2] 1e-6 [M] * (24 * 60 * 60) [s/day] * rsds [W/m2]
-            convert_rsds_to_H_gh = 0.0864;
-            break;
-
-        // 2: `rsds` represents flux density [W / m2] for a (hypothetical)
-        //    flat horizon averaged over the daylight period of the day
-        case 2:
-            // Day length [radian] when sun is above a hypothetical flat horizon
-            dl = sun_angles[6] - sun_angles[1];
-
-            // Daily global horizontal irradiation [MJ/m2] from observed rsds
-            // [W/m2] 1e-6 [M] * dl [radian] * (12 * 60 * 60 / pi) [s/radian] *
-            // rsds [W/m2]
-            convert_rsds_to_H_gh = 0.01375099 * dl;
-            break;
-
-        default:
-            LogError(
-                LogInfo,
-                LOGERROR,
-                "`desc_rsds` has an unrecognized value: %u",
-                desc_rsds
-            );
-
+        convert_rsds_to_H_gh =
+            rsds_to_H_gh_factor(desc_rsds, dl, *H_oh, LogInfo);
+        if (LogInfo->stopRun) {
             return SW_MISSING; // Exit function prematurely due to error
         }
 
         *H_gh = convert_rsds_to_H_gh * rsds;
 
 
-        if (!(*H_gh >= 0. && *H_gh <= *H_oh)) {
+        if (GT(*H_gh, *H_oh)) {
+            /* Negative observed rsds errors out in checkYearlyWeather() */
             if (fixMAXRSDS) {
                 LogError(
                     LogInfo,
                     LOGWARN,
-                    "Reset observed rsds (%f) to Hoh (%f [MJ m-2]).",
+                    "Observed rsds (Hgh = %f [MJ m-2]) is reset to "
+                    "Hoh (%f [MJ m-2]).",
                     *H_gh,
                     *H_oh
                 );
@@ -1081,7 +1622,8 @@ double solar_radiation(
                 LogError(
                     LogInfo,
                     LOGERROR,
-                    "Observed rsds (%f) outside range [0, Hoh = %f [MJ m-2]].",
+                    "Observed rsds (Hgh = %f [MJ m-2]) is larger than "
+                    "Hoh (%f [MJ m-2]).",
                     *H_gh,
                     *H_oh
                 );
@@ -1093,7 +1635,10 @@ double solar_radiation(
         if (missing(*cloud_cover)) {
             // Estimate cloud cover from calculated cloud-less H_gh and observed
             // H_gh
-            k_c = fmax(0., fmin(1., *H_gh / (H_bh_calc + H_dh_calc)));
+            k_c = 1.;
+            if (!EQ(H_bh_calc + H_dh_calc, 0.)) {
+                k_c = fmax(0., fmin(1., *H_gh / (H_bh_calc + H_dh_calc)));
+            }
 
             // Inverse of `overcast_attenuation_Angstrom1924(1. - cloud_cover /
             // 100.)`
@@ -1111,10 +1656,13 @@ double solar_radiation(
         // Tilted direct beam transmissivity index
         K_bt_calc = clearsky_directbeam(P, e_a, int_sin_beta[1]);
 
-        // Ratio of expected direct beam radiation on slope vs horizontal
-        // surface
-        // Allen et al. 2006: eq. 34
-        f_B = K_bt_calc / K_bh_calc * (*H_ot) / (*H_oh);
+        // Note: the ratio of expected direct beam radiation on slope vs
+        // horizontal surface f_B = K_bt_calc / K_bh_calc * H_ot / H_oh
+        // (Allen et al. 2006: eq. 34) is not calculated explicitly;
+        // it appears only in products f_B * K_b * H_oh (with K_b equal to
+        // K_bh_calc or K_bh_obs) which are rearranged to
+        // r_b * K_bt_calc * H_ot with r_b = K_b / K_bh_calc
+        // (see function documentation)
 
         // Factor for diffuse irradiation (isotropic)
         // Allen et al. 2006: eq. 32
@@ -1131,50 +1679,101 @@ double solar_radiation(
 
             // Diffuse irradiation (anisotropic):
             // HDKR model (Reindl et al. 1990)
-            // Allen et al. 2006: eq. 33
+            // Allen et al. 2006: eqs. 31 and 33 rearranged:
+            //   H_dt = f_ia * k_c * H_dh_calc
+            //   with f_ia = f_ihz + f_B * K_bh_calc and
+            //   f_B * K_bh_calc * H_dh_calc = K_bt_calc * K_dh_calc * H_ot
+            //   (because H_dh_calc = K_dh_calc * H_oh)
             if (GT(K_bh_calc + K_dh_calc, 0.)) {
-                f_ia = f_i * (1. - K_bh_calc) *
-                           (1. + sqrt(K_bh_calc / (K_bh_calc + K_dh_calc)) *
-                                     pow(sin(slope / 2.), 3.)) +
-                       f_B * K_bh_calc;
-            } else {
-                f_ia = 0.;
-            }
+                // isotropic and horizon-brightening part of f_ia
+                f_ihz = f_i * (1. - K_bh_calc) *
+                        (1. + sqrt(K_bh_calc / (K_bh_calc + K_dh_calc)) *
+                                  pow(sin(slope / 2.), 3.));
 
-            // Allen et al. 2006: eq. 31
-            H_dt = f_ia * k_c * H_dh_calc;
+                H_dt =
+                    k_c * (f_ihz * H_dh_calc + K_bt_calc * K_dh_calc * (*H_ot));
+            } else {
+                H_dt = 0.;
+            }
 
         } else {
             //--- Estimate H_gt components from observed radiation
 
             // Observed atmospheric transmissivity for the horizontal surface
 
-            // direct + diffuse transmissivity
-            tau_h_obs = (*H_gh) / (*H_oh); // Allen et al. 2006: eq. 39
+            // direct + diffuse transmissivity [-]
+            // Allen et al. 2006: eq. 39; explicitly zero if there is no
+            // extraterrestrial irradiation (polar night; then H_gh is zero)
+            tau_h_obs = GT(*H_oh, 0.) ? (*H_gh) / (*H_oh) : 0.;
 
-            // direct beam transmissivity index: Allen et al. 2006: eq. 41
+            // direct beam transmissivity index [-]: Allen et al. 2006: eq. 41
             K_bh_obs = actual_horizontal_transmissivityindex(tau_h_obs);
 
-            // diffuse transmissivity index
-            K_dh_obs = tau_h_obs - K_bh_obs; // Allen et al. 2006: eq. 42
+            // Ratio r_b of observed to clear-sky direct beam transmissivity
+            // of the horizontal surface [-] with upper limit r_b_max:
+            // eq. 41 does not depend on sun angle whereas the clear-sky
+            // K_bh_calc (eq. 17) decreases exponentially at low sun;
+            // without limit, H_bt can exceed H_ot (see function documentation)
+            if (GT(K_bh_calc, 0.)) {
+                // (i) observed direct beam may exceed clear-sky direct beam
+                // only if observed sky is clearer than modeled clear sky;
+                // then, direct beam is scaled by the same factor as total
+                // transmissivity, i.e., clear-sky direct beam fraction is kept
+                tau_h_calc = K_bh_calc + K_dh_calc; // > 0 (eq. 19)
+                r_b_max = fmax(1., tau_h_obs / tau_h_calc);
+
+                // (ii) tilted direct beam cannot exceed H_ot:
+                // r_b * K_bt_calc <= 1 (safeguard; not needed if H_ot is zero
+                // because then H_bt is zero; the check of H_ot is kept as a
+                // safeguard against a positive K_bt_calc while H_ot is zero,
+                // which occurred with the earlier sun_hourangles(), e.g.,
+                // lat -80, slope 30, aspect 0, doy 281)
+                if (GT(*H_ot, 0.) && GT(r_b_max * K_bt_calc, 1.)) {
+                    r_b_max = 1. / K_bt_calc;
+                }
+
+                if (K_bh_obs > r_b_max * K_bh_calc) {
+                    r_b = r_b_max;
+                    K_bh_obs = r_b * K_bh_calc;
+                } else {
+                    r_b = K_bh_obs / K_bh_calc;
+                }
+
+            } else {
+                // No clear-sky direct beam on the horizontal surface
+                r_b = 0.;
+                K_bh_obs = 0.;
+            }
+
+            // diffuse transmissivity index [-]: Allen et al. 2006: eq. 42
+            // limited direct beam excess is attributed to diffuse
+            // so that direct + diffuse continue to sum to observed tau_h_obs
+            K_dh_obs = tau_h_obs - K_bh_obs;
 
 
             // Direct beam irradiation
-            H_bt = f_B * K_bh_obs * (*H_oh); // Allen et al. 2006: eq. 38 part 1
+            // Allen et al. 2006: eq. 38 part 1 rearranged:
+            //   H_bt = f_B * K_bh_obs * H_oh = r_b * K_bt_calc * H_ot
+            H_bt = r_b * K_bt_calc * (*H_ot);
 
             // Diffuse irradiation
-            // Allen et al. 2006: eq. 40 (see eq. 33)
+            // Allen et al. 2006: eq. 38 part 2 and eq. 40 (see eq. 33)
+            // rearranged:
+            //   H_dt = f_ia * K_dh_obs * H_oh
+            //   with f_ia = f_ihz + f_B * K_bh_obs and
+            //   f_B * K_bh_obs * K_dh_obs * H_oh =
+            //     r_b * K_bt_calc * K_dh_obs * H_ot
             if (GT(K_bh_obs + K_dh_obs, 0.)) {
-                f_ia = f_i * (1. - K_bh_obs) *
-                           (1. + sqrt(K_bh_obs / (K_bh_obs + K_dh_obs)) *
-                                     pow(sin(slope / 2.), 3.)) +
-                       f_B * K_bh_obs;
-            } else {
-                f_ia = 0.;
-            }
+                // isotropic and horizon-brightening part of f_ia
+                f_ihz = f_i * (1. - K_bh_obs) *
+                        (1. + sqrt(K_bh_obs / (K_bh_obs + K_dh_obs)) *
+                                  pow(sin(slope / 2.), 3.));
 
-            // Allen et al. 2006: eq. 38 part 2
-            H_dt = f_ia * K_dh_obs * (*H_oh);
+                H_dt = f_ihz * K_dh_obs * (*H_oh) +
+                       r_b * K_bt_calc * K_dh_obs * (*H_ot);
+            } else {
+                H_dt = 0.;
+            }
         }
 
 
@@ -1263,12 +1862,28 @@ by Huang 2018 @cite huang2018JAMC.
 
 The slope of the svp-T curve is obtained by derivation for temperature.
 
+Saturation vapor pressure is over liquid water (Huang 2018: eq. 17) for
+temperatures above 0 C and, if `overIce` is false, also for temperatures at
+or below 0 C (supercooled water); the equation for water deviates from
+the formulation for supercooled water by Murphy & Koop 2005
+@cite murphy2005QJRMS by less than 0.15% down to -20 C and
+by less than 1.5% down to -40 C.
+Saturation vapor pressure is over ice (Huang 2018: eq. 18) for temperatures
+at or below 0 C if `overIce` is true.
+
+Humidity conversions use saturation over liquid water
+(`overIce` is false), except for relative humidity inputs that are
+relative to ice (see #SW_WEATHER_INPUTS.isRelHumidInputOverIce);
+petfunc() uses saturation over ice below 0 C.
+
 @param[in] T Temperature [C]
+@param[in] overIce If true, then saturation vapor pressure is over ice at
+    or below 0 C; if false, then over liquid water at all temperatures.
 @param[out] slope_svp_to_t Slope of es:T [kPa / K]
 
 @return Saturation vapor pressure [kPa]
 */
-double svp(double T, double *slope_svp_to_t) {
+double svp(double T, Bool overIce, double *slope_svp_to_t) {
     double tmp;
     double tmp0;
     double tmp1;
@@ -1277,7 +1892,7 @@ double svp(double T, double *slope_svp_to_t) {
     double dp;
     double svp;
 
-    if (T > 0) {
+    if (T > 0 || !overIce) {
         // Derivation for Huang 2018: eq. 17
         tmp0 = T + 105.;
         tmp1 = pow(tmp0, 1.57);
@@ -1304,22 +1919,10 @@ double svp(double T, double *slope_svp_to_t) {
 }
 
 /**
-@brief Saturation vapor pressure for calculation of actual vapor pressure
-
-Implements equation 7 by Allen et al. (2005) @cite ASCE2005
-
-@param[in] temp Daily mean, minimum, or maximum temperature or dewpoint
-temperature [C]
-
-@return Saturation vapor pressure [kPa]
-*/
-double svp2(double temp) {
-    // Allen et al. 2005 eq 7
-    return .6108 * exp((17.27 * temp) / (temp + 237.3));
-}
-
-/**
 @brief Calculate relative humidity from vapor pressure and temperature
+
+Relative humidity is relative to saturation over liquid water at all
+temperatures (convention used internally by SOILWAT2), see svp().
 
 @param vp Daily mean vapor pressure [kPa]
 @param meanTemp Daily mean air temperature [C]
@@ -1328,95 +1931,76 @@ double svp2(double temp) {
 */
 double relativeHumidity1(double vp, double meanTemp) {
     double tempSlope;
-    double svpVal = svp(meanTemp, &tempSlope);
+    double svpVal = svp(meanTemp, swFALSE, &tempSlope);
     return 100. * vp / svpVal;
-}
-
-/**
-@brief Calculate relative humidity from specific humidity and mean temperature
-
-@param huss Daily mean specific humidity [g kg-1]
-@param meanTemp Daily mean air temperature [C]
-@param elevation Site elevation [m above mean sea level]
-
-@return Calculated relative humidity [0-100 %]
-*/
-double relativeHumidity2(double huss, double meanTemp, double elevation) {
-    double vpVal = actualVaporPressure4(huss, elevation);
-
-    return relativeHumidity1(vpVal, meanTemp);
-}
-
-/**
-@brief Calculate relative humidity from specific humidity and min/max
-temperature
-
-@param huss Daily mean specific humidity [g kg-1]
-@param maxTemp Daily maximum air temperature [C]
-@param minTemp Daily minimum air temperature [C]
-@param elevation Site elevation [m above mean sea level]
-
-@return Calculated relative humidity [0-100 %]
-*/
-double relativeHumidity3(
-    double huss, double maxTemp, double minTemp, double elevation
-) {
-    double vpVal = actualVaporPressure4(huss, elevation);
-    double hursmin = relativeHumidity1(vpVal, maxTemp);
-    double hursmax = relativeHumidity1(vpVal, minTemp);
-    return (hursmin + hursmax) / 2.;
 }
 
 /**
 @brief Calculate actual vapor pressure based on relative humidity and mean
 temperature
 
-Implements equation 7 and 14 by Allen et al. (2005) @cite ASCE2005
+Implements equation 14 by Allen et al. (2005) @cite ASCE2005
+with saturation vapor pressure by svp() (Huang 2018 @cite huang2018JAMC).
 
 @param hurs Daily mean relative humidity [%]
 @param meanTemp Daily mean air temperature [C]
+@param overIce If true, then relative humidity is relative to saturation
+    over ice at or below 0 C; if false, then relative to saturation over
+    liquid water at all temperatures (convention used internally by
+    SOILWAT2 and by the inverse relativeHumidity1()), see svp().
 
 @return Calculated actual vapor pressure [kPa]
 */
-double actualVaporPressure1(double hurs, double meanTemp) {
-    // Allen et al. 2005 eqs 7 and 14
-    return (hurs / 100.) * svp2(meanTemp);
+double actualVaporPressure1(double hurs, double meanTemp, Bool overIce) {
+    double tempSlope;
+
+    // Allen et al. 2005 eq 14 with saturation vapor pressure from svp()
+    return (hurs / 100.) * svp(meanTemp, overIce, &tempSlope);
 }
 
 /**
 @brief Calculate actual vapor pressure from daily minimum and maximum of
 air temperature and relative humidity
 
-Implements equation 7 and 11 by Allen et al. (2005) @cite ASCE2005
+Implements equation 11 by Allen et al. (2005) @cite ASCE2005
+with saturation vapor pressure by svp() (via actualVaporPressure1()).
 
 @param maxHurs Daily maximum relative humidity [%]
 @param minHurs Daily minimum relative humidity [%]
-@param maxTemp Daily minimum air temperature [C]
-@param minTemp Daily maximum air temperature [C]
+@param maxTemp Daily maximum air temperature [C]
+@param minTemp Daily minimum air temperature [C]
+@param overIce If true, then relative humidity is relative to saturation
+    over ice at or below 0 C; if false, then relative to saturation over
+    liquid water at all temperatures, see actualVaporPressure1().
 
 @return Calculated actual vapor pressure [kPa]
 */
 double actualVaporPressure2(
-    double maxHurs, double minHurs, double maxTemp, double minTemp
+    double maxHurs, double minHurs, double maxTemp, double minTemp, Bool overIce
 ) {
-    // Allen et al. 2005 eqs 7 and 11
-    return (actualVaporPressure1(minHurs, maxTemp) +
-            actualVaporPressure1(maxHurs, minTemp)) /
+    // Allen et al. 2005 eq 11
+    return (actualVaporPressure1(minHurs, maxTemp, overIce) +
+            actualVaporPressure1(maxHurs, minTemp, overIce)) /
            2;
 }
 
 /**
 @brief Calculate actual vapor pressure based on dew point temperature
 
-Implements equation 7 and 8 by Allen et al. (2005) @cite ASCE2005
+Implements equation 8 by Allen et al. (2005) @cite ASCE2005
+with saturation vapor pressure over liquid water by svp()
+(dew point temperature is, by definition, relative to liquid water;
+the equivalent relative to ice is the frost point temperature).
 
 @param dewpointTemp 2m dew point temperature [C]
 
 @return Calculated actual vapor pressure [kPa]
 */
 double actualVaporPressure3(double dewpointTemp) {
-    // Allen et al. 2005 eqs 7 and 8
-    return svp2(dewpointTemp);
+    double tempSlope;
+
+    // Allen et al. 2005 eq 8
+    return svp(dewpointTemp, swFALSE, &tempSlope);
 }
 
 /**
@@ -1455,23 +2039,32 @@ Equations based on Penman 1948 @cite Penman1948.
 Note: Penman 1948 @cite Penman1948 assumes that net heat and vapor exchange
 with ground and surrounding areas is negligible over a daily time step.
 
+Humidity enters as actual vapor pressure (and not as relative humidity),
+i.e., the same humidity variable that is used by solar_radiation().
+Actual vapor pressure is limited to saturation vapor pressure at
+average air temperature (calculated with svp()), i.e., the vapor pressure
+deficit is not negative.
+
 @param H_g Global horizontal/tilted irradiation [MJ / m2]
 @param avgtemp Average air temperature [C]
 @param elev Elevation of site [m asl]
 @param reflec  Albedo [-]
-@param humid Average relative humidity [%]
+@param actualVaporPressure Average actual vapor pressure [kPa]
 @param windsp Average wind speed at 2-m above ground [m / s]
 @param cloudcov Average cloud cover [%]
 @param[out] LogInfo Holds information on warnings and errors
 
-@return Potential evapotranspiration [cm / day]
+@return Potential evapotranspiration [cm / day], not negative; zero if
+    the Penman (1948) estimate is negative (no minimum value);
+    \ref SW_MISSING (with an error) if cloud cover or actual vapor pressure
+    are missing or if the inputs result in a non-finite value
 */
 double petfunc(
     double H_g,
     double avgtemp,
     double elev,
     double reflec,
-    double humid,
+    double actualVaporPressure,
     double windsp,
     double cloudcov,
     LOG_INFO *LogInfo
@@ -1484,6 +2077,7 @@ double petfunc(
     double delta;
     double clrsky;
     double ea;
+    double ed;
     double P_kPa;
     double gamma;
     double pet;
@@ -1542,6 +2136,12 @@ double petfunc(
         return SW_MISSING; // Exit function prematurely due to error
     }
 
+    if (missing(actualVaporPressure)) {
+        LogError(LogInfo, LOGERROR, "Actual vapor pressure is missing.");
+
+        return SW_MISSING; // Exit function prematurely due to error
+    }
+
     clrsky = 1. - cloudcov / 100.;
 
     // Wind speed (2 meters above ground)
@@ -1568,10 +2168,14 @@ double petfunc(
 
     // Saturation vapor pressure [mmHg]
     // and delta = slope of the svp-temperature curve [kPa / K]
-    ea = svp(avgtemp, &delta); //   at air-Tave = ea
+    // (over ice below 0 C, i.e., evaporating surfaces are frozen)
+    ea = svp(avgtemp, swTRUE, &delta); //   at air-Tave = ea
     ea *= convert_kPa__to__mmHg;
 
-    humid *= ea / 100.; //   at dewpoint = ed = relative humidity * ea
+    // Actual vapor pressure [mmHg] (= saturation vapor pressure at dewpoint)
+    // limited to saturation vapor pressure at average air temperature
+    // (i.e., vapor pressure deficit is not negative)
+    ed = fmin(ea, actualVaporPressure * convert_kPa__to__mmHg);
 
 
     //------ Calculate PET using Penman (1948):
@@ -1579,14 +2183,14 @@ double petfunc(
     // Evaporation rate from open water:
     // Penman (1948), eqn. 19: par1 = Ea [mm / day] = evaporation rate from
     //  open water with ea instead of es as required in eqn. 16
-    Ea = .35 * (ea - humid) * (1. + .0098 * windsp);
+    Ea = .35 * (ea - ed) * (1. + .0098 * windsp);
 
     // Net radiant energy available at surface = net irradiance:
     // Penman (1948), eqn. 13 [mm / day]: Rn = H [mm / day]
     // This assumes that net heat and vapor exchange with ground and surrounding
     // areas is negligible over time step (Penman 1948 eqn. 9)
     Rn = (1. - reflec) * Rc -
-         Rbb * (.56 - .092 * sqrt(humid)) * (.10 + .90 * clrsky);
+         Rbb * (.56 - .092 * sqrt(ed)) * (.10 + .90 * clrsky);
 
     // Penman's evaporation from open water = potential evapotranspiration
     // Penman (1948), eqn. 16: E [mm / day]
@@ -1594,7 +2198,29 @@ double petfunc(
     //       these units cancel each other out. Thus, we use here [kPa / K]
     pet = (delta * Rn + gamma * Ea) / (delta + gamma);
 
-    return fmax(0.1 * pet, 0.01); // PET [cm / day]
+    if (!isfinite(pet)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Potential evapotranspiration is not finite (%g) with "
+            "H_g = %g, Tavg = %g, elev = %g, albedo = %g, e_a = %g, "
+            "wind = %g, cloud cover = %g.",
+            pet,
+            H_g,
+            avgtemp,
+            elev,
+            reflec,
+            actualVaporPressure,
+            windsp,
+            cloudcov
+        );
+
+        return SW_MISSING; // Exit function prematurely due to error
+    }
+
+    // No evaporative demand if negative (i.e., condensation or deposition,
+    // which are not simulated); no minimum value
+    return fmax(0.1 * pet, 0.); // PET [cm / day]
 }
 
 /**
@@ -1758,14 +2384,14 @@ double roughness_length_vegetation(SW_RUN *sw, TimeInt doy) {
     ForEachVegType(k) {
         log_z0v +=
             roughness_length_pft(
-                sw->VegProdSim.veg[k].veg_height_daily[doy] / 100., /* m */
-                sw->VegProdSim.veg[k].bLAI_total_daily[doy], /* compound LAI */
-                sw->SiteIn.z_0g
+                sw->VegProdSim.veg.veg_height_daily[k][doy] / 100., /* m */
+                sw->VegProdSim.veg.bLAI_total_daily[k][doy], /* compound LAI */
+                sw->SiteIn->z_0g
             ) *
-            sw->RunIn.VegProdRunIn.veg[k].cov.fCover;
+            sw->RunIn.VegProdRunIn.veg.cov[k].fCover;
     }
 
-    log_z0v += log(sw->SiteIn.z_0g) * sw->RunIn.VegProdRunIn.bare_cov.fCover;
+    log_z0v += log(sw->SiteIn->z_0g) * sw->RunIn.VegProdRunIn.bare_cov.fCover;
 
     return exp(log_z0v);
 }
@@ -1783,12 +2409,12 @@ double surface_albedo_fixed(SW_RUN *sw) {
     double alpha_veg = 0.;
 
     ForEachVegType(k) {
-        alpha_veg += sw->VegProdIn.veg[k].cov.albedo *
-                     sw->RunIn.VegProdRunIn.veg[k].cov.fCover;
+        alpha_veg += sw->VegProdIn->veg.cov[k].albedo *
+                     sw->RunIn.VegProdRunIn.veg.cov[k].fCover;
     }
 
     double f_bare = sw->RunIn.VegProdRunIn.bare_cov.fCover;
-    double alpha_soil = sw->VegProdIn.bare_cov.albedo;
+    double alpha_soil = sw->VegProdIn->bare_cov.albedo;
     double alpha_land = alpha_veg + f_bare * alpha_soil;
     return fmax(0., fmin(1., alpha_land));
 }
@@ -1851,25 +2477,25 @@ double surface_albedo_dynamic(SW_RUN *sw, TimeInt doy) {
     if (GT(sw->SoilWatSim.snowpack[Yesterday], 0.)) {
         ForEachVegType(k) {
             z0v = roughness_length_pft(
-                sw->VegProdSim.veg[k].veg_height_daily[doy] / 100., /* m */
-                sw->VegProdSim.veg[k].bLAI_total_daily[doy],
-                sw->SiteIn.z_0g
+                sw->VegProdSim.veg.veg_height_daily[k][doy] / 100., /* m */
+                sw->VegProdSim.veg.bLAI_total_daily[k][doy],
+                sw->SiteIn->z_0g
             );
             z0v = exp(z0v);
             f_snow[k] = snow_cover_fraction(
                 sw->SoilWatSim.snowpack[Yesterday],
                 sw->RunIn.SkyRunIn.snow_density_daily[doy],
                 z0v,
-                sw->SiteIn.snowFractionalCoverMeltingFactor
+                sw->SiteIn->snowFractionalCoverMeltingFactor
             );
-            f_snowTotal += f_snow[k] * sw->RunIn.VegProdRunIn.veg[k].cov.fCover;
+            f_snowTotal += f_snow[k] * sw->RunIn.VegProdRunIn.veg.cov[k].fCover;
         }
 
         f_snow[NVEGTYPES] = snow_cover_fraction(
             sw->SoilWatSim.snowpack[Yesterday],
             sw->RunIn.SkyRunIn.snow_density_daily[doy],
-            sw->SiteIn.z_0g,
-            sw->SiteIn.snowFractionalCoverMeltingFactor
+            sw->SiteIn->z_0g,
+            sw->SiteIn->snowFractionalCoverMeltingFactor
         );
         f_snowTotal +=
             f_snow[NVEGTYPES] * sw->RunIn.VegProdRunIn.bare_cov.fCover;
@@ -1878,7 +2504,7 @@ double surface_albedo_dynamic(SW_RUN *sw, TimeInt doy) {
     /* Snow-free cover of land cover types */
     ForEachVegType(k) {
         f_landSnowFree[k] =
-            (1. - f_snow[k]) * sw->RunIn.VegProdRunIn.veg[k].cov.fCover;
+            (1. - f_snow[k]) * sw->RunIn.VegProdRunIn.veg.cov[k].fCover;
     }
     f_landSnowFree[NVEGTYPES] =
         (1. - f_snow[NVEGTYPES]) * sw->RunIn.VegProdRunIn.bare_cov.fCover;
@@ -1896,10 +2522,10 @@ double surface_albedo_dynamic(SW_RUN *sw, TimeInt doy) {
     /* Vegetated surface albedo with LAI dependence for snow-free areas */
     ForEachVegType(k) {
         alpha_land[k] = vegetated_albedo(
-            sw->VegProdIn.veg[k].cov.albedo,
+            sw->VegProdIn->veg.cov[k].albedo,
             alpha_land[NVEGTYPES],
-            sw->VegProdIn.veg[k].kExtVegAlbedo,
-            sw->VegProdSim.veg[k].bLAI_total_daily[doy]
+            sw->VegProdIn->veg.kExtVegAlbedo[k],
+            sw->VegProdSim.veg.bLAI_total_daily[k][doy]
         );
     }
 
@@ -1907,7 +2533,7 @@ double surface_albedo_dynamic(SW_RUN *sw, TimeInt doy) {
     double alpha_snow = snow_albedo(
         sw->WeatherSim.snow_age,
         sw->WeatherSim.temp_snow,
-        sw->SiteIn.alpha_snow_max
+        sw->SiteIn->alpha_snow_max
     );
 
     /* Composite: blend snow and snow-free albedo over land surface types */

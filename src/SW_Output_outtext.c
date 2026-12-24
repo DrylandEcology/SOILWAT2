@@ -255,31 +255,11 @@ static void create_csv_files(
 
 
 static void get_outstrheader(OutPeriod pd, char *str, size_t sizeof_str) {
-    switch (pd) {
-    case eSW_Day:
-        (void) snprintf(
-            str, sizeof_str, "%s%c%s", "Year", OUTSEP, pd2longstr[eSW_Day]
-        );
-        break;
-
-    case eSW_Week:
-        (void) snprintf(
-            str, sizeof_str, "%s%c%s", "Year", OUTSEP, pd2longstr[eSW_Week]
-        );
-        break;
-
-    case eSW_Month:
-        (void) snprintf(
-            str, sizeof_str, "%s%c%s", "Year", OUTSEP, pd2longstr[eSW_Month]
-        );
-        break;
-
-    case eSW_Year:
+    if (pd != eSW_Year) {
+        (void
+        ) snprintf(str, sizeof_str, "%s%c%s", "Year", OUTSEP, pd2longstr[pd]);
+    } else {
         (void) sw_memccpy(str, "Year", '\0', sizeof_str);
-        break;
-
-    default:
-        break;
     }
 }
 
@@ -299,20 +279,62 @@ static void create_filename_ST(
     size_t sizeof_filename,
     LOG_INFO *LogInfo
 ) {
-    size_t startIndex = 0;
-    size_t strLen = 0; // For `sw_strtok()`
-    int resSNP;
+    int resSNP = 0;
 
     char *basename;
     char *ext;
+    char *lastDim;
+    char *lastDirSep = NULL;
+    char *p;
     char *fileDup = Str_Dup(str, LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
     }
 
+    // Get last position of a directory separator (slash or backslash)
+    for (p = fileDup; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') {
+            lastDirSep = p;
+        }
+    }
+
     // Determine basename and file extension
-    basename = sw_strtok(fileDup, &startIndex, &strLen, ".");
-    ext = sw_strtok(fileDup, &startIndex, &strLen, ".");
+    lastDim = strrchr(fileDup, '.');
+    if (!isnull(lastDim)) {
+        *lastDim = '\0';
+    } else {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not find delimiter '.' in file name '%s'.",
+            str
+        );
+        goto freeMem;
+    }
+
+    if (!isnull(lastDirSep) && lastDirSep > lastDim) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not find file extension for file in path %s.",
+            str
+        );
+
+        goto freeMem;
+    }
+
+    basename = fileDup;
+    ext = lastDim + 1;
+    if (lastDim == basename ||
+        (!isnull(lastDirSep) && lastDim == lastDirSep + 1)) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Could not find file name before the extension in '%s'.",
+            str
+        );
+        goto freeMem;
+    }
 
     // Put new file together
     if (iteration > 0) {
@@ -331,6 +353,7 @@ static void create_filename_ST(
         );
     }
 
+freeMem:
     free(fileDup);
 
     if (resSNP < 0 || (unsigned) resSNP >= sizeof_filename) {
@@ -365,18 +388,35 @@ static void create_csv_file_ST(
     LOG_INFO *LogInfo
 ) {
     char filename[FILENAME_MAX];
-    char regDirName[FILENAME_MAX];
-    char soilDirName[FILENAME_MAX];
+    char dirName[FILENAME_MAX];
 
-    DirName(txtInFiles[eOutputDaily + pd], regDirName);
-    DirName(txtInFiles[eOutputDaily_soil + pd], soilDirName);
+    // Create output directories if needed
+    if (SW_PathOutputs->make_regular[pd]) {
+        DirName(txtInFiles[eOutputDaily + pd], dirName, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
 
-    if (!DirExists(regDirName) && SW_PathOutputs->make_regular[pd]) {
-        MkDir(regDirName, LogInfo);
+        if (!DirExists(dirName)) {
+            MkDir(dirName, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
     }
 
-    if (!DirExists(soilDirName) && SW_PathOutputs->make_soil[pd]) {
-        MkDir(soilDirName, LogInfo);
+    if (SW_PathOutputs->make_soil[pd]) {
+        DirName(txtInFiles[eOutputDaily_soil + pd], dirName, LogInfo);
+        if (LogInfo->stopRun) {
+            return; // Exit function prematurely due to error
+        }
+
+        if (!DirExists(dirName)) {
+            MkDir(dirName, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
     }
 
     if (iteration <= 0) {
@@ -427,11 +467,15 @@ static void create_csv_file_ST(
         // STEPWAT2: storing values for every iteration
         if (iteration > 1) {
             // close files from previous iteration
-            if (SW_PathOutputs->make_regular[pd]) {
+            if (!isnull(SW_PathOutputs->fp_reg[pd]) &&
+                SW_PathOutputs->make_regular[pd]) {
                 CloseFile(&SW_PathOutputs->fp_reg[pd], LogInfo);
+                SW_PathOutputs->fp_reg[pd] = NULL;
             }
-            if (SW_PathOutputs->make_soil[pd]) {
+            if (!isnull(SW_PathOutputs->fp_soil[pd]) &&
+                SW_PathOutputs->make_soil[pd]) {
                 CloseFile(&SW_PathOutputs->fp_soil[pd], LogInfo);
+                SW_PathOutputs->fp_soil[pd] = NULL;
             }
         }
 
@@ -610,7 +654,7 @@ void SW_OUT_create_iteration_files(
     Also, see note on test value in _write_today() for
     explanation of the +1.
 
-@param[in] pd Time period in simulation output (day/week/month/year)
+@param[in] pd Time period in simulation output (day/week/month/season/year)
 @param[in] sizeof_str Size of parameter "str"
 @param[in] SW_ModelSim Struct of type SW_MODEL_SIM holding basic intermediate
 time information about the simulation run
@@ -619,46 +663,39 @@ time information about the simulation run
 void get_outstrleader(
     OutPeriod pd, size_t sizeof_str, SW_MODEL_SIM *SW_ModelSim, char *str
 ) {
+    Bool lastSeason;
+
+    TimeInt year = SW_ModelSim->year;
+    TimeInt timeVal = year;
+
     switch (pd) {
     case eSW_Day:
-        (void) snprintf(
-            str,
-            sizeof_str,
-            "%d%c%d",
-            SW_ModelSim->year,
-            OUTSEP,
-            SW_ModelSim->doy
-        );
+        timeVal = SW_ModelSim->doy;
         break;
 
     case eSW_Week:
-        (void) snprintf(
-            str,
-            sizeof_str,
-            "%d%c%d",
-            SW_ModelSim->year,
-            OUTSEP,
-            SW_ModelSim->week + 1
-        );
+        timeVal = SW_ModelSim->week + 1;
         break;
 
     case eSW_Month:
-        (void) snprintf(
-            str,
-            sizeof_str,
-            "%d%c%d",
-            SW_ModelSim->year,
-            OUTSEP,
-            SW_ModelSim->month + 1
-        );
+        timeVal = SW_ModelSim->month + 1;
         break;
 
-    case eSW_Year:
-        (void) snprintf(str, sizeof_str, "%d", SW_ModelSim->year);
+    case eSW_Season:
+        lastSeason = (Bool) (SW_ModelSim->season == eSW_Winter);
+        year = (lastSeason) ? SW_ModelSim->year - 1 : year;
+
+        timeVal = SW_ModelSim->season + 1;
         break;
 
-    default:
+    default: /* eSW_Year */
         break;
+    }
+
+    if (pd < eSW_Year) {
+        (void) snprintf(str, sizeof_str, "%d%c%d", year, OUTSEP, timeVal);
+    } else if (pd == eSW_Year) {
+        (void) snprintf(str, sizeof_str, "%d", year);
     }
 }
 
@@ -669,7 +706,7 @@ write_headers_to_csv() is called only once for each set of output files and it
 goes through all values and if the value is defined to be used it creates the
 header in the output file.
 
-@note The functions SW_OUT_set_ncol() and SW_OUT_set_colnames() must
+@note The functions SW_OUT_set_out_counts() and SW_OUT_set_colnames() must
 be called before create_csv_headers(); otherwise, `ncol_OUT` and
 `colnames_OUT` are not set.
 
@@ -706,7 +743,7 @@ void write_headers_to_csv(
 
     // 26500 characters required for 25 soil layers and does_agg = TRUE
     size_t size_hs = (size_t) (n_layers) *OUTSTRLEN;
-    char *header_soil;
+    char *header_soil = NULL;
     int fprintRes = 0;
 
     header_soil = (char *) Mem_Malloc(
@@ -723,8 +760,7 @@ void write_headers_to_csv(
         OutDom, pd, header_reg, header_soil, does_agg, n_layers, LogInfo
     );
     if (LogInfo->stopRun) {
-        free(header_soil);
-        return; // Exit function prematurely due to error
+        goto freeMem; // Exit function prematurely due to error
     }
 
     // Write headers to files
@@ -737,7 +773,7 @@ void write_headers_to_csv(
                 LOGERROR,
                 "Could not write headers to \"regular\" CSVs."
             );
-            return; /* Exit prematurely due to error */
+            goto freeMem; /* Exit prematurely due to error */
         }
 
         if (fflush(fp_reg) == EOF) {
@@ -746,7 +782,7 @@ void write_headers_to_csv(
                 LOGERROR,
                 "Could note write headers to \"regular\" CSVs."
             );
-            return; /* Exit prematurely due to error */
+            goto freeMem; /* Exit prematurely due to error */
         }
     }
 
@@ -757,17 +793,18 @@ void write_headers_to_csv(
             LogError(
                 LogInfo, LOGERROR, "Could not write headers to \"soil\" CSVs."
             );
-            return; /* Exit prematurely due to error */
+            goto freeMem; /* Exit prematurely due to error */
         }
 
         if (fflush(fp_soil) == EOF) {
             LogError(
                 LogInfo, LOGERROR, "Could note flush headers to \"soil\" CSVs."
             );
-            return; /* Exit prematurely due to error */
+            goto freeMem; /* Exit prematurely due to error */
         }
     }
 
+freeMem:
     free(header_soil);
 }
 
@@ -817,45 +854,35 @@ void SW_OUT_close_textfiles(
 
     Bool close_regular = swFALSE;
     Bool close_layers = swFALSE;
-    Bool close_aggs = swFALSE;
     OutPeriod p;
 
 
     ForEachOutPeriod(p) {
-#if defined(SOILWAT)
         close_regular = SW_PathOutputs->make_regular[p];
         close_layers = SW_PathOutputs->make_soil[p];
-        close_aggs = swFALSE;
-
-#elif defined(STEPWAT)
-        close_regular = (Bool) (SW_PathOutputs->make_regular[p] &&
-                                OutDom->storeAllIterations);
-        close_layers =
-            (Bool) (SW_PathOutputs->make_soil[p] && OutDom->storeAllIterations);
-        close_aggs = (Bool) ((SW_PathOutputs->make_regular[p] ||
-                              SW_PathOutputs->make_soil[p]) &&
-                             OutDom->prepare_IterationSummary);
-
-#endif
 
         if (OutDom->use_OutPeriod[p]) {
-            if (close_regular) {
+            if (close_regular && !isnull(SW_PathOutputs->fp_reg[p])) {
                 CloseFile(&SW_PathOutputs->fp_reg[p], LogInfo);
+                SW_PathOutputs->fp_reg[p] = NULL;
             }
 
-            if (close_layers) {
+            if (close_layers && !isnull(SW_PathOutputs->fp_soil[p])) {
                 CloseFile(&SW_PathOutputs->fp_soil[p], LogInfo);
+                SW_PathOutputs->fp_soil[p] = NULL;
             }
 
-            if (close_aggs) {
 #ifdef STEPWAT
+            if (close_regular && !isnull(SW_PathOutputs->fp_reg_agg[p])) {
                 CloseFile(&SW_PathOutputs->fp_reg_agg[p], LogInfo);
-
-                if (close_layers) {
-                    CloseFile(&SW_PathOutputs->fp_soil_agg[p], LogInfo);
-                }
-#endif
+                SW_PathOutputs->fp_reg_agg[p] = NULL;
             }
+
+            if (close_layers && !isnull(SW_PathOutputs->fp_soil_agg[p])) {
+                CloseFile(&SW_PathOutputs->fp_soil_agg[p], LogInfo);
+                SW_PathOutputs->fp_soil_agg[p] = NULL;
+            }
+#endif
         }
     }
 }

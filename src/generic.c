@@ -11,9 +11,10 @@
 /* =================================================== */
 /*                INCLUDES / DEFINES                   */
 /* --------------------------------------------------- */
-#include "include/generic.h"    // for EQ, GE, LE, sqrt, squared, Bool, GT, LT
+#include "include/generic.h"    // for isnull, squared, Bool, Str_CompareI
 #include "include/SW_Defines.h" // for missing
 #include <ctype.h>              // for isspace, tolower, toupper
+#include <math.h>               // for sqrt
 #include <string.h>             // for NULL, strchr, strlen, strstr, memcpy
 
 #if defined(SWDEBUG)
@@ -188,7 +189,7 @@ char *sw_strtok(
     // string
     if (*startIndex < *strLen) {
         // Make sure to loop past any duplicates
-        while (inputStr[index] == '\0' || isDelim(inputStr[index], delim)) {
+        while (index < *strLen - 1 && isDelim(inputStr[index], delim)) {
             index++;
         }
 
@@ -502,7 +503,7 @@ double standardDeviation(double inputArray[], unsigned int length) {
         }
     }
 
-    return sqrt(total / (finalLength - 1));
+    return (finalLength >= 2) ? sqrt(total / (finalLength - 1)) : NAN;
 }
 
 /**

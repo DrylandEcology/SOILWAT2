@@ -95,8 +95,17 @@ void check_and_update_dailyInputFlags(
     Bool use_cloudCoverMonthly,
     Bool use_humidityMonthly,
     Bool use_windSpeedMonthly,
+    Bool use_shortWaveRadMonthly,
     Bool *dailyInputFlags,
     LOG_INFO *LogInfo
+);
+
+void SW_WTH_check_cloudCover_shortWaveRad(
+    const SW_WEATHER_INPUTS *SW_WeatherIn, LOG_INFO *LogInfo
+);
+
+double SW_WTH_cloudCover_with_dailyRSDS(
+    double cloudCover, double rsds, Bool use_cloudCoverMonthly
 );
 
 void averageClimateAcrossYears(
@@ -133,6 +142,7 @@ void findDriestQtr(
 );
 
 void driestQtrSouthAdjMonYears(
+    unsigned int yearIndex,
     unsigned int month,
     unsigned int *adjustedYearZero,
     unsigned int *adjustedYearOne,
@@ -187,6 +197,7 @@ void SW_WTH_setWeatherValues(
     TimeInt nYears,
     const Bool *inputFlags,
     const Bool *fixWeatherData,
+    Bool isRelHumidInputOverIce,
     double ***tempWeather,
     double elevation,
     TimeInt doyOffset,
@@ -216,6 +227,7 @@ void readAllWeather(
     unsigned int *dailyInputIndices,
     Bool *dailyInputFlags,
     const Bool *fixWeatherData,
+    Bool isRelHumidInputOverIce,
     double *cloudcov,
     double *windspeed,
     double *r_humidity,
@@ -225,22 +237,13 @@ void readAllWeather(
     LOG_INFO *LogInfo
 );
 
-void finalizeAllWeather(
-    SW_MARKOV_INPUTS *SW_MarkovIn,
-    SW_WEATHER_INPUTS *w,
-    SW_WEATHER_HIST *allHist,
-    TimeInt cum_monthdays[],
-    TimeInt days_in_month[],
-    LOG_INFO *LogInfo
-);
-
-void scaleAllWeather(
+void scaleYearlyWeather(
     SW_WEATHER_HIST *allHist,
     unsigned int startYear,
     unsigned int n_years,
-    double *scale_temp_max,
-    double *scale_temp_min,
-    double *scale_precip,
+    const double *scale_temp_max,
+    const double *scale_temp_min,
+    const double *scale_precip,
     double *scale_skyCover,
     const double *scale_wind,
     double *scale_rH,
@@ -253,15 +256,64 @@ void scaleAllWeather(
 void generateMissingWeather(
     SW_MARKOV_INPUTS *SW_MarkovIn,
     SW_WEATHER_HIST *allHist,
+    SW_WEATHER_SIM *SW_WeathSim,
     unsigned int startYear,
     unsigned int n_years,
+    Bool use_humidityMonthly,
+    Bool isRelHumidInputOverIce,
     unsigned int method,
     unsigned int optLOCF_nMax,
+    TimeInt simStartYr,
+    TimeInt simEndYr,
+    TimeInt firstOutDoy,
+    TimeInt lastOutDoy,
     LOG_INFO *LogInfo
 );
 
-void checkAllWeather(
-    SW_WEATHER_INPUTS *weather, SW_WEATHER_HIST *weathHist, LOG_INFO *LogInfo
+Bool SW_WTH_is_day_missing(
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt doy0,
+    Bool use_shortWaveRadMonthly
+);
+
+Bool SW_WTH_any_day_missing(
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt firstDoy,
+    TimeInt lastDoy,
+    Bool use_shortWaveRadMonthly
+);
+
+void SW_WTH_copy_days_by_date(
+    SW_WEATHER_HIST *target,
+    TimeInt targetYr,
+    const SW_WEATHER_HIST *source,
+    TimeInt sourceYr,
+    TimeInt firstDoy,
+    TimeInt lastDoy
+);
+
+void SW_WTH_finalize_weather_out_of_order(
+    SW_MARKOV_INPUTS *SW_MarkovIn,
+    SW_WEATHER_INPUTS *SW_WeatherIn,
+    SW_WEATHER_HIST *yearWeather,
+    SW_WEATHER_SIM *SW_WeatherSim,
+    TimeInt year,
+    TimeInt startDoyFirstYear,
+    TimeInt endDoyLastYr,
+    TimeInt startYr,
+    TimeInt endYr,
+    LOG_INFO *LogInfo
+);
+
+void checkYearlyWeather(
+    SW_WEATHER_HIST *weathHist,
+    TimeInt startDoyFirstYear,
+    TimeInt endDoyLastYr,
+    TimeInt startYr,
+    TimeInt endYr,
+    TimeInt currStartYear,
+    TimeInt n_years,
+    LOG_INFO *LogInfo
 );
 
 void SW_WTH_allocateAllWeather(
@@ -276,16 +328,26 @@ void clear_hist_weather(
     size_t extraStorMult, SW_WEATHER_HIST *yearWeather, double **fullWeathHist
 );
 
-void SW_WTH_finalize_all_weather(
+void SW_WTH_finalize_yearly_weather(
     SW_MARKOV_INPUTS *SW_MarkovIn,
     SW_WEATHER_INPUTS *SW_WeatherIn,
     SW_WEATHER_HIST *allHist,
+    SW_WEATHER_SIM *SW_WeatherSim,
     TimeInt cum_monthdays[],
     TimeInt days_in_month[],
+    TimeInt currYear,
+    TimeInt n_years,
+    TimeInt startDoyFirstYear,
+    TimeInt endDoyLastYr,
+    TimeInt startYr,
+    TimeInt endYr,
+    Bool trivialScaling,
     LOG_INFO *LogInfo
 );
 
-void SW_WTH_init_run(SW_WEATHER_SIM *SW_WeatherSim);
+void SW_WTH_init_run(
+    SW_WEATHER_INPUTS *SW_WeatherIn, SW_WEATHER_SIM *SW_WeatherSim
+);
 
 void SW_WTH_construct(
     SW_WEATHER_INPUTS *SW_WeatherIn,
@@ -298,14 +360,22 @@ void SW_WTH_init_ptrs(SW_WEATHER_HIST **allHist);
 
 void SW_WTH_deconstruct(SW_WEATHER_HIST **allHist);
 
+void SW_WTH_set_eoy_weather(
+    SW_WEATHER_SIM *SW_WeatherSim,
+    const SW_WEATHER_HIST *yearWeather,
+    TimeInt doy0
+);
+
 void SW_WTH_new_day(
     SW_WEATHER_INPUTS *SW_WeatherIn,
     SW_WEATHER_SIM *SW_WeatherSim,
     SW_WEATHER_HIST *allHist,
     SW_SITE_INPUTS *SW_SiteIn,
     double snowpack[],
+    Bool isnorth,
     TimeInt doy,
-    TimeInt year,
+    TimeInt inYrIndex,
+    TimeInt endDoy,
     LOG_INFO *LogInfo
 );
 

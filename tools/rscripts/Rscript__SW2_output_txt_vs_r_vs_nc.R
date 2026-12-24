@@ -26,7 +26,7 @@
 #------ . ------
 stopifnot(
   requireNamespace("rSOILWAT2", quietly = TRUE),
-  requireNamespace("RNetCDF", quietly = TRUE),
+  requireNamespace("ncdf4", quietly = TRUE),
   requireNamespace("units", quietly = TRUE)
 )
 
@@ -44,9 +44,9 @@ dir_mpi <- file.path(dir_example, "Output_comps-mpi")
 #--- SOILWAT2 metadata ------
 outModes <- c("txt", "nc", "mpi", "r")
 
-pds2 <- c("Day", "Week", "Month", "Year")
+pds2 <- c("Day", "Week", "Month", "Season", "Year")
 pds1 <- tolower(pds2)
-pds3 <- c("daily", "weekly", "monthly", "yearly")
+pds3 <- c("daily", "weekly", "monthly", "seasonal", "yearly")
 
 vegtypes <- c("treeNL", "treeBL", "shrub", "forbs", "grassC3", "grassC4")
 
@@ -61,11 +61,15 @@ outkeys <- c(
 ) |>
   unique()
 
+# Output keys that are expected to produce no output
+outkeysWithoutOutput <- c("WTHR", "ALLH2O", "ET", "ALLVEG")
+
 
 #--- . ------
 #--- Run rSOILWAT2 ------
 cat(
-  "Run rSOILWAT2 v", getNamespaceVersion("rSOILWAT2"),
+  "Run rSOILWAT2 v",
+  getNamespaceVersion("rSOILWAT2"),
   " on example simulation ...\n",
   sep = ""
 )
@@ -94,18 +98,35 @@ if (sum(availModes) < 2L || !availModes[["txt"]]) {
 
 
 #--- . ------
-#--- Function to read all output data ------
-read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
-
-  #--- Load txt-based output (txt-based is required) ------
+#--- Function to read txt-based output (all output keys, one time step) ------
+read_swtxt <- function(pd, dir_txt) {
   ftxts <- list.files(dir_txt, pattern = ".csv") |>
     grep(pattern = pds3[[pd]], x = _, value = TRUE)
 
   stopifnot(length(ftxts) == 2L)
 
-  swtxt <- lapply(file.path(dir_txt, ftxts), utils::read.csv) |>
+  lapply(file.path(dir_txt, ftxts), utils::read.csv) |>
     do.call(cbind, args = _)
+}
 
+
+#--- Function to convert units ------
+# `units::set_units()` converts each value separately which is slow for large
+# arrays; here, derive offset and slope of the (linear) unit conversion
+convert_units <- function(x, from, to) {
+  y <- units::set_units(c(0, 1), from, mode = "standard") |>
+    units::set_units(to, mode = "standard") |>
+    units::drop_units()
+
+  y[[1L]] + x * (y[[2L]] - y[[1L]])
+}
+
+
+#--- Function to read all output data for one output key and time step ------
+# `swtxt` is the return value of `read_swtxt()` for time step `pd`
+read_swdata <- function(outkey, pd, swr, swtxt, dir_nc, dir_mpi) {
+  ncs <- list() # open netCDFs
+  on.exit(lapply(ncs, ncdf4::nc_close))
 
   #--- Subset txt and r data to output period and to outkey
   keyTag <- paste0("^", outkey, "_")
@@ -118,7 +139,7 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
 
   has_rSW2 <- !inherits(swr, "try-error") && outkey %in% slotNames(swr)
 
-  x[["r"]] = if (has_rSW2) {
+  x[["r"]] <- if (has_rSW2) {
     tmp <- slot(slot(swr, outkey), pds2[[pd]])[, -idh, drop = FALSE]
     if (identical(dim(x[["txt"]]), dim(tmp))) {
       colnames(tmp) <- paste0(outkey, "_", colnames(tmp))
@@ -166,12 +187,10 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
     nslyrs <- max(1L, grepl("Lyr_[[:digit:]]+", ucns1) |> sum())
 
     nvars <- nmam * length(ucns2) + ntv
-
   } else {
     nslyrs <- 1L
     nvars <- dx[[2L]]
   }
-
 
   #--- Load nc-based and mpi-based output ------
   for (mt in c("nc", "mpi")) {
@@ -208,12 +227,13 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
 
     stopifnot(nvars == length(ivars))
 
-
     if (any(dx == 0L, length(fnc) == 0L, ivars == 0L)) {
       x[[mt]] <- array(dim = c(0L, 0L))
-
     } else {
-      ncc <- lapply(fnc, RNetCDF::open.nc)
+      # Use `ncdf4` because `RNetCDF::open.nc()` runs a garbage collection for
+      # each opened file which dominates run time if many files are read
+      ncc <- lapply(fnc, ncdf4::nc_open)
+      ncs <- c(ncs, ncc)
 
       x[[mt]] <- lapply(
         ivars,
@@ -221,10 +241,13 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
           tmp <- lapply(
             ncc,
             function(nc) {
-              tmp <- RNetCDF::var.get.nc(
+              tmp <- ncdf4::ncvar_get(
                 nc,
-                variable = keydesc[kv, "netCDF.variable.name"]
+                varid = keydesc[kv, "netCDF.variable.name"]
               )
+              if (length(dim(tmp)) == 1L) {
+                tmp <- as.vector(tmp) # ncdf4 returns 1-dimensional arrays
+              }
               nd <- length(dim(tmp))
               thisHas_slyrs <- grepl("Z", keydesc[kv, "XY.Dim"], fixed = TRUE)
               thisHas_veg <- grepl("V", keydesc[kv, "XY.Dim"], fixed = TRUE)
@@ -235,9 +258,9 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
               )
               res <- if (thisHas_slyrs && thisHas_veg && !thisHas_totalVeg) {
                 tmp2 <- if (nd == 5L) {
-                  tmp[, , , 1L, 1L, drop = TRUE] # grab first gridcell
+                  tmp[,,, 1L, 1L, drop = TRUE] # grab first gridcell
                 } else if (nd == 4L) {
-                  tmp[, , , 1L, drop = TRUE] # grab first site
+                  tmp[,,, 1L, drop = TRUE] # grab first site
                 } else {
                   tmp # just one site/gridcell
                 }
@@ -246,17 +269,15 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
                   data = aperm(tmp2, perm = c(3L, 2L, 1L)),
                   dim = c(ndt[[3L]], prod(ndt[1:2]))
                 )
-
               } else if (xor(thisHas_slyrs, thisHas_veg)) {
-                if (nd == 4L) {
-                  tmp[, , 1L, 1L, drop = TRUE] # grab first gridcell
+                tmp2 <- if (nd == 4L) {
+                  tmp[,, 1L, 1L, drop = TRUE] # grab first gridcell
                 } else if (nd == 3L) {
-                  tmp[, , 1L, drop = TRUE] # grab first site
+                  tmp[,, 1L, drop = TRUE] # grab first site
                 } else {
                   tmp # just one site/gridcell
-                } |>
-                  t()
-
+                }
+                t(tmp2)
               } else {
                 if (nd == 3L) {
                   tmp[, 1L, 1L, drop = TRUE] # grab first gridcell
@@ -268,17 +289,20 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
               }
 
               # Read units from nc
-              units_has <- RNetCDF::att.get.nc(
+              units_has <- ncdf4::ncatt_get(
                 nc,
-                variable = keydesc[kv, "netCDF.variable.name"],
-                attribute = "units"
-              )
+                varid = keydesc[kv, "netCDF.variable.name"],
+                attname = "units"
+              )[["value"]]
 
               if (!identical(units_has, keydesc[kv, "netCDF.units"])) {
                 stop(
-                  "Found unit ", shQuote(units_has),
-                  " but expected ", shQuote(keydesc[kv, "netCDF.units"]),
-                  " for variable ", shQuote(keydesc[kv, "netCDF.variable.name"]),
+                  "Found unit ",
+                  shQuote(units_has),
+                  " but expected ",
+                  shQuote(keydesc[kv, "netCDF.units"]),
+                  " for variable ",
+                  shQuote(keydesc[kv, "netCDF.variable.name"]),
                   " in nc-output."
                 )
               }
@@ -287,9 +311,11 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
               if (identical(units_has, keydesc[kv, "SW2.units"])) {
                 res
               } else {
-                units::set_units(res, units_has, mode = "standard") |>
-                  units::set_units(keydesc[kv, "SW2.units"], mode = "standard") |>
-                  units::drop_units()
+                convert_units(
+                  res,
+                  from = units_has,
+                  to = keydesc[kv, "SW2.units"]
+                )
               }
             }
           )
@@ -309,7 +335,8 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
         do.call(cbind, args = _)
 
       tmpv <- paste0(
-        keydesc[ivars, "SW2.output.group"], "_",
+        keydesc[ivars, "SW2.output.group"],
+        "_",
         {
           tmp <- keydesc[ivars, "SW2.txt.output"]
           # replace "<veg>" with vegtypes
@@ -330,7 +357,7 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
             }
           )
           unlist(tmp)
-         }
+        }
       )
 
       ndnc <- dim(x[[mt]])
@@ -342,14 +369,13 @@ read_swdata <- function(outkey, pd, swr, dir_txt, dir_nc, dir_mpi) {
       if (isTRUE(length(ndnc) >= 3L && ndnc[[3L]] == 1L)) {
         # Drop a 1-length 3rd dimension if it was created
         x[[mt]] <- array(
-          x[[mt]][, , 1L, drop = TRUE],
+          x[[mt]][,, 1L, drop = TRUE],
           dim = ndnc[1:2],
           dimnames = list(NULL, colnames(x[[mt]]))
         )
       }
     }
   }
-
 
   # columns are interleaved in txt-sw and r-sw but not nc-sw
   if (identical(outkey, "SOILTEMP")) {
@@ -381,18 +407,33 @@ hasModes <- array(
   dimnames = list(outkeys, pds1, outModes)
 )
 
+readErrors <- character(0L)
+
 for (pd in seq_along(pds1)) {
+  #--- Load txt-based output (txt-based is required) ------
+  swtxt <- read_swtxt(pd, dir_txt)
 
   #--- Loop over outkeys ------
   for (key in seq_along(outkeys)) {
-
     #--- Load output ------
     x <- try(
-      read_swdata(outkey = outkeys[[key]], pd, swr, dir_txt, dir_nc, dir_mpi),
+      read_swdata(outkey = outkeys[[key]], pd, swr, swtxt, dir_nc, dir_mpi),
       silent = TRUE
     )
 
-    if (inherits(x, "try-error")) next
+    if (inherits(x, "try-error")) {
+      readErrors <- c(
+        readErrors,
+        paste0(
+          outkeys[[key]],
+          " (",
+          pds1[[pd]],
+          "): ",
+          conditionMessage(attr(x, "condition"))
+        )
+      )
+      next
+    }
 
     #--- Identify output modes ------
     hasModes[key, pd, outModes] <- vapply(
@@ -459,15 +500,18 @@ nAvailComparisons <- if (sum(tmp_gt0) >= 2L) {
 }
 
 cat(
-  "* Modes with complete output:", toString(names(hasAllModes)[hasAllModes]),
+  "* Modes with complete output:",
+  toString(names(hasAllModes)[hasAllModes]),
   fill = TRUE
 )
 cat(
-  "* Modes with partial output:", toString(names(hasSomeModes)[hasSomeModes]),
+  "* Modes with partial output:",
+  toString(names(hasSomeModes)[hasSomeModes]),
   fill = TRUE
 )
 cat(
-  "* Modes without output:", toString(names(hasNoModes)[hasNoModes]),
+  "* Modes without output:",
+  toString(names(hasNoModes)[hasNoModes]),
   fill = TRUE
 )
 
@@ -476,13 +520,6 @@ if (is.null(nAvailComparisons)) {
 }
 
 #--- Identify available outkeys ------
-# Expect to contain no output: "WTHR", "ALLH2O", "ET", "ALLVEG"
-hasNoOut <- apply(
-  diffs,
-  MARGIN = 1L,
-  function(x) all(vapply(x, is.null, FUN.VALUE = NA))
-)
-
 # all output given available modes
 tmp <- apply(
   diffs,
@@ -506,19 +543,52 @@ hasSomeOut <- tmp2 == length(pds2)
 tmp2 <- apply(tmp, 2L, function(x) x == 0L) |> rowSums()
 hasNoOut <- tmp2 == length(pds2)
 
+# Output keys that could unexpectedly not be compared for at least one time step
+# among all available SOILWAT2 modes (missing output or different dimensions);
+# rSOILWAT2 is not required because it may not provide every output key
+tmp <- intersect(c("txt", "nc", "mpi"), names(availModes)[availModes])
+reqComparisons <- if (length(tmp) >= 2L) {
+  combn(tmp, m = 2L, FUN = paste, collapse = "-")
+}
+
+tmp <- apply(
+  diffs,
+  MARGIN = 1L:2L,
+  function(xt) {
+    is.null(xt[[1L]]) || !all(reqComparisons %in% xt[[1L]][["diff"]])
+  }
+)
+isMissingOut <- rowSums(tmp) > 0L & !(rownames(tmp) %in% outkeysWithoutOutput)
+
 
 cat(
-  "* Output keys with complete output:", toString(names(hasAllOut)[hasAllOut]),
+  "* Output keys with complete output:",
+  toString(names(hasAllOut)[hasAllOut]),
   fill = TRUE
 )
 cat(
-  "* Output keys with partial output:", toString(names(hasSomeOut)[hasSomeOut]),
+  "* Output keys with partial output:",
+  toString(names(hasSomeOut)[hasSomeOut]),
   fill = TRUE
 )
 cat(
-  "* Output keys without output:", toString(names(hasNoOut)[hasNoOut]),
+  "* Output keys without output:",
+  toString(names(hasNoOut)[hasNoOut]),
   fill = TRUE
 )
+
+if (any(isMissingOut)) {
+  cat(
+    "* Output keys with missing or incomparable output:",
+    toString(names(isMissingOut)[isMissingOut]),
+    fill = TRUE
+  )
+}
+
+if (length(readErrors) > 0L) {
+  cat("* Errors while reading output:\n")
+  cat(paste0("    * ", readErrors, "\n"), sep = "")
+}
 
 
 #--- Identify meaningful differences in output ------
@@ -544,7 +614,6 @@ if (any(hasAllOut | hasSomeOut)) {
       print(nt)
     }
 
-
     if (FALSE) {
       stopifnot(requireNamespace("ggplot2"))
 
@@ -554,7 +623,6 @@ if (any(hasAllOut | hasSomeOut)) {
       ) +
         ggplot2::geom_point() +
         ggplot2::facet_wrap(ggplot2::vars(diff))
-
 
       ggplot2::ggplot(
         data = ddiffs,
@@ -567,11 +635,12 @@ if (any(hasAllOut | hasSomeOut)) {
 
   if (ndiffs > 0L) {
     cat("* Failure: relevant differences in output.\n")
-  } else {
+  }
+  if (any(isMissingOut) || length(readErrors) > 0L) {
+    cat("* Failure: output is missing, incomparable, or could not be read.\n")
+  } else if (ndiffs == 0L) {
     cat("* Success: no differences in available output.\n")
   }
-
 } else {
   cat("* No output to compare.\n")
 }
-

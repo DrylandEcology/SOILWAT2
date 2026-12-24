@@ -104,20 +104,31 @@ extern "C" {
 /* --------------------------------------------------- */
 extern const char *const key2veg[NVEGTYPES];
 
-/* Constants for veg_method rather than having 0, 1 or 2 */
-#define VEG_METHOD_FILE 0 // Use values from file (unused constant right now)
+/* Values of SW_VEGPROD_INPUTS.veg_method */
 
-/* Estimate vegetation composition from long-term climate conditions */
+/** Vegetation from user inputs (fixed values, see
+    SW_VEGPROD_INPUTS.veg_method) */
+#define VEG_METHOD_FILE 0
+
+/** Fixed fractional cover of vegetation types estimated from climate
+    summarized across all simulation years (biomass and phenology from user
+    inputs; see SW_VEGPROD_INPUTS.veg_method) */
 #define VEG_METHOD_LONG_EST 1
 
-/* Dynamic vegetation using short- and long-term climate conditions */
+/** Dynamic vegetation estimated every year from climate summarized across
+    short- and long-term moving windows and from soil conditions (see
+    SW_VEGPROD_INPUTS.veg_method) */
 #define VEG_METHOD_DYN_EST 2
 
 /* =================================================== */
 /*             Global Function Declarations            */
 /* --------------------------------------------------- */
 
-void alloc_nyear_arrays(
+void SW_VPD_alloc_co2(
+    SW_VEGPROD_SIM *VegProdSim, size_t n_years, LOG_INFO *LogInfo
+);
+
+void SW_VPD_alloc_nyear_arrays(
     TimeInt n_years,
     Bool annTempOnly,
     SW_VEGPROD_SIM *SW_VegProdSim,
@@ -175,6 +186,7 @@ void update_veg_yearly(
 
 void SW_VPD_read(
     SW_VEGPROD_INPUTS *SW_VegProdIn,
+    SW_VEGPROD_SIM *SW_VegProdSim,
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
     char *txtInFiles[],
     LOG_INFO *LogInfo
@@ -187,14 +199,31 @@ void SW_VPD_new_year(
     SW_SOIL_SIM *SW_SoilSim,
     Bool isBiomAsIf100Cover,
     int veg_method,
-    TimeInt startYearWeather,
+    TimeInt weatherYearIndex,
     TimeInt nYearsDynamicShort,
     TimeInt nYearsDynamicLong,
     unsigned int methodMaxDepthSoilTemperature,
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
-    VegTypeSim vegSim[],
-    VegTypeIn vegIn[],
-    LOG_INFO *LogInfo
+    VegTypeSim *vegSim,
+    VegTypeIn *vegIn,
+    LOG_INFO *siteLog
+);
+
+void SW_VPD_calc_daily_veg(
+    SW_MODEL_SIM *SW_ModelSim,
+    SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
+    Bool isBiomAsIf100Cover,
+    VegTypeSim *vegSim,
+    VegTypeIn *vegIn
+);
+
+void SW_VPD_restart_within_year(
+    SW_WEATHER_HIST *SW_YearWeathHist,
+    SW_MODEL_SIM *SW_ModelSim,
+    int veg_method,
+    TimeInt weatherYearIndex,
+    unsigned int methodMaxDepthSoilTemperature,
+    SW_VEGPROD_SIM *SW_VegProdSim
 );
 
 void fixVegCoverInputs(
@@ -214,7 +243,6 @@ void estimateVegetationFromClimate(
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn,
     SW_WEATHER_HIST *Weather_hist,
     SW_MODEL_INPUTS *SW_ModelIn,
-    SW_MODEL_SIM *SW_ModelSim,
     Bool inNorthHem,
     int veg_method,
     LOG_INFO *LogInfo
@@ -254,7 +282,16 @@ void uniqueIndices(
 
 void SW_VPD_init_ptrs(SW_VEGPROD_SIM *SW_VegProdSim);
 
-void SW_VPD_init_run(SW_RUN *sw, LOG_INFO *LogInfo);
+void SW_VPD_init_run_mem(
+    int veg_method,
+    unsigned int methodMaxDepthSoilTemperature,
+    TimeInt n_years,
+    TimeInt spinupDuration,
+    SW_VEGPROD_SIM *SW_VegProdSim,
+    LOG_INFO *main_LogInfo
+);
+
+void SW_VPD_init_run_calc(SW_RUN *sw, LOG_INFO *siteLog);
 
 void checkVegetationInputs(
     SW_VEGPROD_INPUTS *SW_VegProdIn,
@@ -276,7 +313,7 @@ void echo_VegProd(
     SW_VEGPROD_RUN_INPUTS *SW_VegProdRunIn, SW_VEGPROD_INPUTS *SW_VegProdIn
 );
 
-void get_critical_rank(SW_VEGPROD_INPUTS *SW_VegProdIn);
+void get_critical_rank(SW_VEGPROD_SIM *SW_VegProdSim);
 
 #ifdef __cplusplus
 }

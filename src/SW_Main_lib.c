@@ -22,22 +22,23 @@
 #include "include/myMemory.h"       // for Str_Dup
 #include "include/SW_datastructs.h" // for LOG_INFO
 #include "include/SW_Defines.h"     // for MAX_MSGS, MAX_LOG_SIZE, BUILD_DATE
-#include "include/Times.h"          // for SW_WT_ReportTime
+#include "include/SW_Output.h"      // for SW_OUT_set_out_counts
+#include "include/Times.h"          // for SW_WT_ReportTime, WKDAYS
 
 #if defined(RSOILWAT)
 #include <R.h> // for Rf_error(), and Rf_warning() from <R_ext/Error.h>
 #else
 
-#include "include/SW_Output.h" // for SW_OUT_setup_output
-
 #if defined(SWNETCDF)
-#include "include/SW_netCDF_Output.h" // for SW_NCOUT_create_units_converters
+#include "include/SW_netCDF_General.h"  // for SW_NCOUT_create_units_converters
+#include "include/SW_netCDF_Output.h"   // for SW_NCOUT_create_units_converters
+#include "include/SW_Output_outarray.h" // for SW_OUT_calc_iOUToffset
+
+#include <math.h> // for ceil
 #endif
 
 #if defined(SWMPI)
 #include "include/SW_MPI.h"
-#include "include/SW_netCDF_Input.h" // for SW_NCOUT_create_units_converters
-#include <mpi.h>                     // for MPI_COMM_WORLD
 #endif
 
 #endif
@@ -67,16 +68,13 @@ static void sw_print_usage(void) {
         "  -q : Quiet mode (do not write messages to the console).\n"
         "  -v : Print version information and exit.\n"
         "  -h : Print this help information and exit.\n"
-        "  -s : Simulate all simulation units (if <number> = 0, default) or \n"
-        "       a specific simulation unit that is identified by its suid \n"
-        "       (suid = <number> if <number> > 0) \n"
-        "       Note: xy-domain `<number> = (y - 1) * nDimX + x`.\n"
-        "       This option is not functional in mpi-based SOILWAT2.\n"
         "  -t : Set a wall time limit where <number> is in units of seconds.\n"
         "  -r : A netCDF domain template file is automatically renamed\n"
         "       to the domain file name provided in 'Input_nc/files_nc.in'.\n"
         "  -p : Prepare domain, progress, index, and output netCDF files\n"
         "       but do not run simulations.\n"
+        "  -s : Run the next number of days for all sites then exit the "
+        "       program.\n"
     );
 }
 
@@ -93,7 +91,7 @@ void sw_print_version(void) {
 #if defined(STEPWAT)
     sw_printf("Compiled as library for STEPWAT2");
 
-#elif defined(RSOILWAT2)
+#elif defined(RSOILWAT)
     sw_printf("Compiled as library for rSOILWAT2");
 
 #else
@@ -113,9 +111,7 @@ void sw_print_version(void) {
 
     sw_printf("\n");
 
-#if defined(SWMPI)
-    sw_printf("SWMPI           : N_SUID_ASSIGN = %d\n", N_SUID_ASSIGN);
-#endif
+    sw_printf("Output week: cycle of %d days\n", WKDAYS);
 
 #ifndef RSOILWAT
     sw_printf(
@@ -137,8 +133,6 @@ void sw_print_version(void) {
     defaults to 0 (main process) if we are running sequentially
 @param[out] EchoInits Flag to control if inputs are to be output to the user
 @param[out] firstfile First file name to be filled in the program run
-@param[out] userSUID Simulation Unit Identifier requested by the user (base1);
-            0 indicates that all simulations units within domain are requested
 @param[out] wallTimeLimit Terminate simulations early when
             wall time limit is reached
             (default value is set by SW_WT_StartTime())
@@ -149,6 +143,7 @@ void sw_print_version(void) {
             flag being turned on
 @param[out] endQuietly A flag specifying if no messages should be produced,
     e.g., if SOILWAT2 was called to print help or version only.
+@param[in] runSimDayLen The number of days the simulations are to be run for
 @param[out] LogInfo Holds information on warnings and errors
 */
 void sw_init_args(
@@ -157,11 +152,11 @@ void sw_init_args(
     int rank,
     Bool *EchoInits,
     char **firstfile,
-    size_t *userSUID,
     double *wallTimeLimit,
     Bool *renameDomainTemplateNC,
     Bool *prepareFiles,
     Bool *endQuietly,
+    TimeInt *runSimDayLen,
     LOG_INFO *LogInfo
 ) {
 
@@ -183,17 +178,16 @@ void sw_init_args(
 
     /* valid options */
     char const *opts[] = {
-        "-d", "-f", "-e", "-q", "-v", "-h", "-s", "-t", "-r", "-p"
+        "-d", "-f", "-e", "-q", "-v", "-h", "-t", "-r", "-p", "-s"
     };
 
     /* indicates options with values: 0=none, 1=required, -1=optional */
-    int valopts[] = {1, 1, 0, 0, 0, 0, 1, 1, 0, 0};
+    int valopts[] = {1, 1, 0, 0, 0, 0, 1, 0, 0, 1};
 
     int i;  /* looper through all cmdline arguments */
     int a;  /* current valid argument-value position */
     int op; /* position number of found option */
     int nopts = sizeof(opts) / sizeof(char *);
-    double doubleUserSUID = 0.;
 
     /* Defaults */
     *firstfile = Str_Dup(DFLT_FIRSTFILE, LogInfo);
@@ -203,8 +197,8 @@ void sw_init_args(
 
     *EchoInits = swFALSE;
     *renameDomainTemplateNC = swFALSE;
-    *userSUID = 0; // Default (if no input) is 0 (i.e., all suids)
     *endQuietly = swFALSE;
+    *runSimDayLen = 0;
 
     a = 1;
     for (i = 1; i <= nopts; i++) {
@@ -232,15 +226,23 @@ void sw_init_args(
         *str = '\0';
         /* extract value part of option-value pair */
         if (valopts[op]) {
-            if ('\0' != argv[a][2]) {
+            if (argv[a][2] != '\0') {
                 /* no space betw opt-value */
                 (void) snprintf(str, sizeof str, "%s", (argv[a] + 2));
 
-            } else if ('-' != *argv[a + 1]) {
+            } else if (a + 1 >= argc || argv[a + 1][0] != '-') {
+                if (a + 1 >= argc) {
+                    sw_print_usage();
+                    LogError(
+                        LogInfo, LOGERROR, "Incomplete option %s", opts[op]
+                    );
+                    return; // Exit function prematurely due to error
+                }
+
                 /* space betw opt-value */
                 (void) snprintf(str, sizeof str, "%s", argv[++a]);
 
-            } else if (0 < valopts[op]) {
+            } else if (valopts[op] > 0) {
                 /* required opt-val not found */
                 sw_print_usage();
                 LogError(LogInfo, LOGERROR, "Incomplete option %s", opts[op]);
@@ -257,16 +259,12 @@ void sw_init_args(
                 LogError(
                     LogInfo, LOGERROR, "Invalid project directory (%s)", str
                 );
-                return; // Exit function prematurely due to error
             }
             break;
 
         case 1: /* -f */
             free(*firstfile);
             *firstfile = Str_Dup(str, LogInfo);
-            if (LogInfo->stopRun) {
-                return; // Exit function prematurely due to error
-            }
             break;
 
         case 2: /* -e */
@@ -280,77 +278,42 @@ void sw_init_args(
         case 4: /* -v */
             if (rank == ROOT_PROC) {
                 sw_print_version();
-                *endQuietly = swTRUE;
-                return;
             }
-            break;
+            // All processes end quietly (not only the root process)
+            *endQuietly = swTRUE;
+            return;
 
         case 5: /* -h */
             if (rank == ROOT_PROC) {
                 sw_print_usage();
-                *endQuietly = swTRUE;
-                return;
             }
-            break;
-
-        case 6: /* -s */
-#if defined(SWMPI)
-            if (rank == ROOT_PROC) {
-                LogError(
-                    LogInfo,
-                    LOGERROR,
-                    "The option '-s' is currently disabled in SWMPI mode. "
-                    "It is suggested to use SWNC mode to run a specific site."
-                );
-            }
-
+            // All processes end quietly (not only the root process)
+            *endQuietly = swTRUE;
             return;
-#endif
 
-            *userSUID = sw_strtosizet(str, errMsg, LogInfo);
-            if (LogInfo->stopRun) {
-                return; // Exit function prematurely due to error
-            }
-
-            /* Check that user input can be represented by userSUID
-             * (currently, size_t) */
-            /* Expect that conversion of string to double results in the
-             * same value as conversion of userSUID to double */
-            doubleUserSUID = sw_strtod(str, errMsg, LogInfo);
-            if (LogInfo->stopRun) {
-                return; // Exit function prematurely due to error
-            }
-
-            if (!EQ(doubleUserSUID, (double) *userSUID)) {
-                LogError(
-                    LogInfo,
-                    LOGERROR,
-                    "User input not recognized as a simulation unit "
-                    "('-s %s' vs. %zu).",
-                    str,
-                    *userSUID
-                );
-                return; // Exit function prematurely due to error
-            }
-            break;
-
-        case 7: /* -t */
+        case 6: /* -t */
             *wallTimeLimit = sw_strtod(str, errMsg, LogInfo);
-            if (LogInfo->stopRun) {
-                return; // Exit function prematurely due to error
-            }
             break;
 
-        case 8: /* -r */
+        case 7: /* -r */
             *renameDomainTemplateNC = swTRUE;
             break;
 
-        case 9: /* -p */
+        case 8: /* -p */
 #if defined(SWNETCDF)
             *prepareFiles = swTRUE;
 #else
             *prepareFiles = swFALSE;
+            LogError(
+                LogInfo,
+                LOGWARN,
+                "Option -p is ignored in txt mode; simulations will run."
+            );
 #endif
+            break;
+
+        case 9: /* -s */
+            *runSimDayLen = (TimeInt) sw_strtoi(str, errMsg, LogInfo);
             break;
 
         default:
@@ -359,7 +322,9 @@ void sw_init_args(
                 LOGERROR,
                 "Programmer: bad option in main:sw_init_args:switch"
             );
-
+            break;
+        }
+        if (LogInfo->stopRun) {
             return; // Exit function prematurely due to error
         }
 
@@ -371,24 +336,31 @@ void sw_init_args(
 @brief Deal with error that occurred during runtime
 
 On error, for SOILWAT2, then print the error message to `stderr`
-(unless `QuietMode` is TRUE) and exit with `EXIT_FAILURE`;
+(unless `QuietMode` is TRUE or SWMPI is enabled, see sw_finalize_program())
+and exit with `EXIT_FAILURE`;
 for rSOILWAT2, then issue an error with the error message.
 
+@param[in] rank Process number known to MPI for the current process (aka rank);
+    can only be different when SWMPI is enabled
 @param[in] LogInfo Holds information on warnings and errors
 */
-void sw_fail_on_error(LOG_INFO *LogInfo) {
+void sw_fail_on_error(int rank, LOG_INFO *LogInfo) {
 #ifdef RSOILWAT
     if (LogInfo->stopRun) {
         Rf_error("%s", LogInfo->errorMsg);
     }
 
+    (void) rank; // avoid unused variable warning
 #else
     if (LogInfo->stopRun) {
+#if !defined(SWMPI)
         if (!LogInfo->QuietMode) {
             (void) fprintf(stderr, "%s", LogInfo->errorMsg);
         }
+#endif
+
         if (LogInfo->printProgressMsg) {
-            SW_MSG_ROOT("ended.", 0);
+            SW_MSG_ROOT("ended.", rank);
         }
         exit(EXIT_FAILURE);
     }
@@ -410,9 +382,15 @@ void sw_init_logs(FILE *logInitPtr, LOG_INFO *LogInfo) {
     LogInfo->stopRun = swFALSE;
     LogInfo->QuietMode = swFALSE;
     LogInfo->printProgressMsg = swFALSE;
+    LogInfo->loggedError = swFALSE;
+    LogInfo->loggedWarn = swFALSE;
     LogInfo->numWarnings = 0;
     LogInfo->numDomainWarnings = 0;
     LogInfo->numDomainErrors = 0;
+    LogInfo->numSimWarnings = 0;
+    LogInfo->prevNumWarns = 0;
+    LogInfo->numProgLevelErrors = 0;
+    LogInfo->avgWarnsPerSite = 0.0;
 
     LogInfo->logStage[0] = '\0';
     LogInfo->logSUID[0] = '\0';
@@ -514,18 +492,22 @@ void sw_write_warnings(const char *header, LOG_INFO *LogInfo) {
 @brief Close logfile and notify user
 
 Close logfile and notify user that logfile has content (unless QuietMode);
-print number of simulation units with warnings and errors (if any).
+print number of simulation units with warnings and errors (if any) and
+number of program-level (fatal) errors or, if SWMPI is enabled, number of
+processes that stopped due to such an error.
 
 @param[in] rank Process number known to MPI for the current process (aka rank);
     can only be different when SWMPI is enabled
+@param[in] worldSize Total number of processes created by the MPI run (SWMPI
+    only)
 @param[in] LogInfo Holds information on warnings and errors
 */
-void sw_wrapup_logs(int rank, LOG_INFO *LogInfo) {
+void sw_wrapup_logs(int rank, int worldSize, LOG_INFO *LogInfo) {
     Bool QuietMode = (Bool) (LogInfo->QuietMode || isnull(LogInfo->logfp));
     FILE *logfp = LogInfo->logfp;
 
     // Close logfile (but not if it is stdout or stderr)
-    if (logfp != stdout || logfp != stderr) {
+    if (logfp != stdout && logfp != stderr) {
         CloseFile(&logfp, LogInfo);
     }
 
@@ -533,7 +515,8 @@ void sw_wrapup_logs(int rank, LOG_INFO *LogInfo) {
         // Notify the user that there are messages in the logfile (unless
         // QuietMode)
         if ((LogInfo->numDomainErrors > 0 || LogInfo->numDomainWarnings > 0 ||
-             LogInfo->stopRun || LogInfo->numWarnings > 0) &&
+             LogInfo->stopRun || LogInfo->numWarnings > 0 ||
+             LogInfo->numProgLevelErrors > 0) &&
             !QuietMode && logfp != stdout && logfp != stderr) {
             (void) fprintf(
                 stderr,
@@ -548,18 +531,134 @@ void sw_wrapup_logs(int rank, LOG_INFO *LogInfo) {
 
             (void) fprintf(
                 stderr,
+                "    * Average number of warnings per simulation unit: n = "
+                "%.2f\n",
+                LogInfo->avgWarnsPerSite
+            );
+
+            (void) fprintf(
+                stderr,
                 "    * Simulation units with an error: n = %zu\n",
                 LogInfo->numDomainErrors
             );
+
+#if defined(SWMPI)
+            (void) fprintf(
+                stderr,
+                "    * Processes stopped by a program-level (fatal) error: "
+                "n = %zu of %d\n",
+                LogInfo->numProgLevelErrors,
+                worldSize
+            );
+#else
+            (void) fprintf(
+                stderr,
+                "    * Total program-level (fatal) errors: n = %zu\n",
+                LogInfo->numProgLevelErrors
+            );
+#endif
         }
     }
+
+#if !defined(SWMPI)
+    (void) worldSize;
+#endif
 }
+
+/**
+@brief Wrapper function to finalize the program depending on if SWMPI
+is enabled
+
+If SWMPI is enabled and at least one process stopped due to a program-level
+(fatal) error, then the root process prints the error message of the lowest
+rank with such an error to `stderr` (unless `QuietMode` is TRUE) and all
+processes exit with `EXIT_FAILURE`.
+
+@param[in] rank Process number known to MPI for the current process (aka rank)
+@param[in] worldSize Total number of processes created by the MPI run (SWMPI
+only)
+@param[in] nActiveSites Number of active sites the process controls
+@param[in] nActiveSitesTot Total number of active sites across all processes
+@param[in] SW_WallTime Struct of type SW_WALLTIME that holds timing
+    information for the program run
+@param[in] endQuietly A flag specifying if no messages should be produced,
+    e.g., if SOILWAT2 was called to print help or version only.
+@param[in,out] LogInfo Holds information on warnings and errors
+*/
+void sw_finalize_program(
+    int rank,
+    int worldSize,
+    size_t nActiveSites,
+    size_t nActiveSitesTot,
+    SW_WALLTIME *SW_WallTime,
+    Bool endQuietly,
+    LOG_INFO *LogInfo
+) {
+#if defined(SWMPI)
+    int errorRank = worldSize;
+#endif
+
+    if (!endQuietly) {
+        sw_write_warnings("", LogInfo);
+
+#if defined(SWMPI)
+        SW_MPI_get_end_info(
+            rank,
+            worldSize,
+            nActiveSites,
+            nActiveSitesTot,
+            SW_WallTime,
+            &errorRank,
+            LogInfo
+        );
+#else
+        LogInfo->numProgLevelErrors = LogInfo->stopRun ? 1 : 0;
+        LogInfo->avgWarnsPerSite = (nActiveSitesTot > 0) ?
+                                       ((double) LogInfo->numSimWarnings) /
+                                           ((double) nActiveSitesTot) :
+                                       0.0;
+#endif
+
+        if (rank == ROOT_PROC) {
+            SW_WT_ReportTime(*SW_WallTime, LogInfo);
+        }
+
+        sw_wrapup_logs(rank, worldSize, LogInfo);
+
+#if defined(SWMPI)
+        // Print error message before any process exits because exiting with
+        // `EXIT_FAILURE` can cause the termination of the root process
+        if (rank == ROOT_PROC && errorRank < worldSize && !LogInfo->QuietMode) {
+            (void) fprintf(
+                stderr, "Process (rank %d): %s", errorRank, LogInfo->errorMsg
+            );
+        }
+#endif
+    }
+
+
+#if defined(SWMPI)
+    SW_MPI_Barrier(MPI_COMM_WORLD);
+
+    SW_MPI_finalize();
+#endif
+
+    sw_fail_on_error(rank, LogInfo);
+
+#if !defined(SWMPI)
+    (void) nActiveSites;
+    (void) nActiveSitesTot;
+    (void) SW_WallTime;
+    (void) worldSize;
+#endif
+}
+#endif // !defined(RSOILWAT)
 
 /**
 @brief Wrapper function to setup outputs and handle MPI
 
-@param[in] rank Process number known to MPI for the current process (aka rank)
 @param[in] worldSize Total number of processes that the MPI run has created
+(only relevant with SWMPI enabled)
 @param[in] prepareFiles Should we only prepare domain/progress, index,
     and output files? If so, simulations will occur without this
     flag being turned on
@@ -570,46 +669,39 @@ void sw_wrapup_logs(int rank, LOG_INFO *LogInfo) {
 @param[out] LogInfo Holds information on warnings and errors
 */
 void sw_setup_prog_data(
-    int rank,
     int worldSize,
     Bool prepareFiles,
     SW_RUN *sw_template,
     SW_DOMAIN *SW_Domain,
     LOG_INFO *LogInfo
 ) {
-#if defined(SWMPI)
-    if (SW_MPI_setup_fail(LogInfo->stopRun, MPI_COMM_WORLD)) {
-        return;
-    }
+#if defined(SWNETCDF)
+    size_t totNSites = SW_Domain->nSitesInSubDom;
+    int strideYears = SW_Domain->OutDom.netCDFOutput.strideOutYears;
+    TimeInt n_years = SW_Domain->endyr - SW_Domain->startyr + 1;
+
+    checkReturn(LogInfo->stopRun);
 
     if (!prepareFiles) {
-        SW_MPI_proc_workload(rank, worldSize, SW_Domain, LogInfo);
-
-        if (SW_MPI_setup_fail(LogInfo->stopRun, MPI_COMM_WORLD)) {
-            return;
-        }
+        SW_NC_proc_sites(SW_Domain, LogInfo);
+        checkReturn(LogInfo->stopRun);
     }
-#else
-    (void) prepareFiles;
-    (void) rank;
-    (void) worldSize;
 #endif
 
-    // initialize output
-    SW_OUT_setup_output(
+    SW_OUT_set_out_counts(
         SW_Domain->nMaxSoilLayers,
         sw_template->VegEstabIn.count,
-        sw_template->VegEstabIn.parms,
-        &SW_Domain->OutDom,
-        LogInfo
+        &SW_Domain->OutDom
     );
-    checkReturn(LogInfo->stopRun);
+    if (LogInfo->stopRun) {
+        return;
+    }
 
 #if defined(SWNETCDF)
     SW_NCOUT_read_out_vars(
         &SW_Domain->OutDom,
         SW_Domain->SW_PathInputs.txtInFiles,
-        sw_template->VegEstabIn.parms,
+        &sw_template->VegEstabIn.parms,
         LogInfo
     );
     checkReturn(LogInfo->stopRun);
@@ -617,50 +709,43 @@ void sw_setup_prog_data(
     if (!prepareFiles) {
         SW_NCOUT_create_units_converters(&SW_Domain->OutDom, LogInfo);
     }
+    checkReturn(LogInfo->stopRun);
+
+    sw_template->SW_PathOutputs->numOutFiles =
+        (strideYears == -1) ?
+            1 :
+            (unsigned int) ceil((double) n_years / strideYears);
+
+    // Attempt to calculate an optimal temporal chunk for output variables
+    SW_NC_calc_read_write_sizes(worldSize, SW_Domain, LogInfo);
+    checkReturn(LogInfo->stopRun);
+
+    SW_OUT_calc_iOUToffset(
+        SW_Domain->OutDom.nrow_OUT,
+        SW_Domain->OutDom.nvar_OUT,
+        totNSites,
+        SW_Domain->OutDom.use,
+        SW_Domain->OutDom.netCDFOutput.activeOutPeriod,
+        SW_Domain->OutDom.nsl_OUT,
+        SW_Domain->OutDom.npft_OUT,
+        SW_Domain->OutDom.netCDFOutput.reqOutputVars,
+        SW_Domain->OutDom.netCDFOutput.iOUToffset
+    );
+#endif
+
+    //--- Sum up number of output combinations across variables - soil layers -
+    // vegtypes ------
+    SW_OUT_sum_ncols(SW_Domain, LogInfo);
+
+#if !defined(SWNETCDF)
+    SW_OUT_set_colnames(
+        SW_Domain->nMaxSoilLayers,
+        &sw_template->VegEstabIn.parms,
+        SW_Domain->OutDom.ncol_OUT,
+        SW_Domain->OutDom.colnames_OUT,
+        LogInfo
+    );
+    (void) prepareFiles;
+    (void) worldSize;
 #endif // SWNETCDF
 }
-
-/**
-@brief Wrapper function to finalize the program depending on if SWMPI
-is enabled
-
-@param[in] rank Process number known to MPI for the current process (aka rank)
-@param[in] size Number of processors (world size) within the
-    communicator MPI_COMM_WORLD
-@param[in] SW_WallTime Struct of type SW_WALLTIME that holds timing
-    information for the program run
-@param[in] endQuietly A flag specifying if no messages should be produced,
-    e.g., if SOILWAT2 was called to print help or version only.
-@param[in] LogInfo Holds information on warnings and errors
-*/
-void sw_finalize_program(
-    int rank,
-    int size,
-    SW_WALLTIME *SW_WallTime,
-    Bool endQuietly,
-    LOG_INFO *LogInfo
-) {
-    if (!endQuietly) {
-        sw_write_warnings("", LogInfo);
-
-#if defined(SWMPI)
-        SW_MPI_get_end_info(rank, size, SW_WallTime, LogInfo);
-#endif
-
-        if (rank == ROOT_PROC) {
-            SW_WT_ReportTime(*SW_WallTime, LogInfo);
-        }
-
-        sw_wrapup_logs(rank, LogInfo);
-    }
-
-#if defined(SWMPI)
-    SW_MPI_finalize();
-#else
-    sw_fail_on_error(LogInfo);
-
-    (void) size;
-    (void) SW_WallTime;
-#endif
-}
-#endif // !defined(RSOILWAT)

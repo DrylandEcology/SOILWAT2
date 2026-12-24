@@ -214,7 +214,7 @@ calls to surface_temperature_under_snow to account for the new parameters
 #include "include/SW_datastructs.h" // for LOG_INFO, SW_SITE_*, SW_ST_SIM
 #include "include/SW_Defines.h"     // for MAX_LAYERS, MAX_ST_RGR, TimeInt
 #include "include/SW_SoilWater.h"   // for SW_SWRC_SWCtoSWP
-#include <math.h>                   // for fabs, exp, log10, copysign
+#include <math.h>                   // for fabs, exp, log, log10, isfinite, ...
 
 /* =================================================== */
 /*                  Local Variables                    */
@@ -312,7 +312,58 @@ void veg_intercepted_water(
 }
 
 /**
+@brief Calculate the capacity and cover of the litter pool
+
+Litter is one water pool across vegetation types. Only vegetation types with
+both cover and litter contribute to the pool.
+
+The storage capacity of litter of a vegetation type
+(cm per unit area of litter) is `m * kSmax * log10(1 + litter) / 10`.
+
+@param[out] capacity Storage capacity of the litter pool
+    (cm per unit area of the simulation unit); the cover-weighted sum of the
+    storage capacities across vegetation types.
+@param[out] cover Fraction of the simulation unit that is covered by
+    litter (0-1).
+@param[in] m Number of rain events per day.
+@param[in] vegRunIn Cover of vegetation types.
+@param[in] vegIn Litter interception parameter of vegetation types.
+@param[in] vegSim Daily litter amount of vegetation types.
+@param[in] doy Day of year (base1).
+*/
+void litter_pool_capacity(
+    double *capacity,
+    double *cover,
+    double m,
+    const VegTypeRunIn *vegRunIn,
+    const VegTypeIn *vegIn,
+    const VegTypeSim *vegSim,
+    TimeInt doy
+) {
+    unsigned int k;
+
+    *capacity = 0.;
+    *cover = 0.;
+
+    ForEachVegType(k) {
+        double const fCover = vegRunIn->cov[k].fCover;
+        double const blitter = vegSim->litter_daily[k][doy];
+
+        if (GT(fCover, 0.) && GT(blitter, 0.)) {
+            double const capacityVeg =
+                m * vegIn->lit_kSmax[k] * log10(1 + blitter) / 10.;
+
+            *capacity += fCover * capacityVeg;
+            *cover += fCover;
+        }
+    }
+}
+
+/**
 @brief Calculate rain interception by litter layer.
+
+Litter is one water pool across vegetation types,
+see litter_pool_capacity().
 
 Interception equations as of v4.3.0 (21 Nov 2018) are based on results by
 Vegas Galdos et al. 2012 \cite VegasGaldos2012 and
@@ -324,37 +375,26 @@ implemented on 15 Oct 2003. The original formulation by
 Parton 1978 \cite Parton1978 was also based on
 Corbet and Crouse (1968) \cite Corbett1968.
 
-@param[in,out] *ppt_through Amount of rain (cm) arriving at litter layer.
-@param[out] *int_lit Amount of rain intercepted by litter;
+@param[in,out] *ppt_through Amount of rain (cm) arriving at litter layer, i.e.,
+    throughfall.
+@param[in,out] *int_lit Amount of rain intercepted by litter;
     added to previous value (cm).
-@param[in,out] *s_lit Current litter storage of intercepted water (cm).
-@param m Number of rain events per day.
-@param kSmax Parameter (mm) to determine storage capacity based on litter
-    biomass.
-@param blitter Litter biomass density (g / m2).
-@param scale The compound fraction of vegetation type coverage and litter
-above snow pack.
-
-\sideeffect
-- ppt_through Amount of rain not intercepted, i.e., throughfall (cm).
-- s_lit Updated litter storage (cm).
+@param[in,out] *s_lit Current litter storage of intercepted water
+    (cm per unit area of the simulation unit).
+@param capacity Storage capacity of the litter pool
+    (cm per unit area of the simulation unit).
+@param scale Fraction of the simulated area that is covered by litter (0-1).
 */
 void litter_intercepted_water(
     double *ppt_through,
     double *int_lit,
     double *s_lit,
-    double m,
-    double kSmax,
-    double blitter,
+    double capacity,
     double scale
 ) {
-    if (GT(blitter, 0.) && GT(*ppt_through, 0.)) {
-        double intercepted = 0.0;
-        double Dthreshold_cm = m * kSmax * log10(1 + blitter) / 10.;
-
-        intercepted =
-            scale *
-            fmin(*ppt_through, fmax(0., Dthreshold_cm - *s_lit / scale));
+    if (GT(capacity, 0.) && GT(*ppt_through, 0.)) {
+        double intercepted =
+            fmin(scale * *ppt_through, fmax(0., capacity - *s_lit));
 
         *int_lit += intercepted;
         *s_lit += intercepted;
@@ -553,7 +593,7 @@ void transp_weighted_avg(
         if (GT(sumco, 0.)) {
             swp /= sumco;
             /* use smallest (i.e., wettest) weighted average across regions */
-            (*swp_avg) = (r == 1) ? swp : fmin(swp, (*swp_avg));
+            (*swp_avg) = fmin(swp, (*swp_avg));
         }
     }
 }
@@ -577,19 +617,16 @@ void EsT_partitioning(
     double *fbse, double *fbst, double blivelai, double lai_param
 ) {
     /**********************************************************************
-     PURPOSE: Calculate fraction of water loss from bare soil
-     evaporation and transpiration
 
-     HISTORY:
-     4/30/92  (SLC)
-     24-Oct-03 (cwb) changed exp(-blivelai*bsepar1) + bsepar2;
-     to exp(-blivelai);
-     08/22/2011	(drs)	For trees: according to a regression based on a review
-by Daikoku, K., S. Hattori, A. Deguchi, Y. Aoki, M. Miyashita, K. Matsumoto, J.
-Akiyama, S. Iida, T. Toba, Y. Fujita, and T. Ohta. 2008. Influence of
-evaporation from the forest floor on evapotranspiration from the dry canopy.
-Hydrological Processes 22:4083-4096. CWB- 4/00 Not sure what's the purpose of
-bsepar2, unless it's a fudge-factor to be played with.
+    HISTORY:
+    4/30/92  (SLC)
+    24-Oct-03 (cwb) changed exp(-blivelai*bsepar1) + bsepar2;
+    to exp(-blivelai);
+    CWB- 4/00 Not sure what's the purpose of
+    bsepar2, unless it's a fudge-factor to be played with.
+    08/22/2011	(drs)	Value for trees based on Daikoku, et al. 2008. Influence
+    of evaporation from the forest floor on evapotranspiration from the dry
+    canopy. Hydrological Processes 22:4083-4096.
      **********************************************************************/
     double bsemax = 0.995;
 
@@ -686,8 +723,6 @@ void pot_soil_evap(
         }
     }
 
-    // Note: avswp = 0 if swc = 0 because that is the return value of
-    // SW_SWRC_SWCtoSWP
     avswp /= (ZRO(sumwidth)) ? 1 : sumwidth;
 
     /*  8/27/92 (SLC) if totagb > Es_param_limit, assume soil surface is
@@ -695,7 +730,7 @@ void pot_soil_evap(
      * evaporation is inhibited.
      */
 
-    if (GE(totagb, Es_param_limit) || ZRO(avswp)) {
+    if (GE(totagb, Es_param_limit)) {
         *bserate = 0.;
     } else {
         *bserate = petday *
@@ -1073,7 +1108,8 @@ HISTORY: 10 Jan 2002 - cwb - replaced two previous functions with
 /**
 @brief Calculate unsaturated percolation
 
-Based on equation 2.9 by Parton 1978. @cite Parton1978
+Modified from equation 2.9 by Parton 1978 @cite Parton1978, which is
+based on Black et al. 1969 @cite black1969SSSAJ
 
 Here, we modified eq. 2.9:
     1. use scaled `swc`, i.e., vary from 0 (at `swc_min`) to
@@ -1224,6 +1260,10 @@ void percolate_unsaturated(
 
 Based on equations from Ryel 2002. @cite Ryel2002
 
+@note This function accepts the input "maxCondroot" which is negative.
+      The value is negative because it's unit is [-bar] in which SOILWAT2's
+      soil water potential operates.
+
 @param[in,out] swc Soil water content in each layer
     (m<SUP>3</SUP>H<SUB>2</SUB>O).
 @param[out] hydred Hydraulic redistribtion for each soil layer
@@ -1341,7 +1381,7 @@ void hydraulic_redistribution(
             */
             if ((GT(swc[i], SW_SiteSim->swcBulk_wiltpt[i]) ||
                  GT(swc[j], SW_SiteSim->swcBulk_wiltpt[j])) &&
-                (lyrFrozen[i] == swFALSE) && (lyrFrozen[j] == swFALSE)) {
+                (EQ(lyrFrozen[i], 0.0)) && (EQ(lyrFrozen[j], 0.0))) {
 
                 /* Identify source layer: from which water is removed */
                 idso = LT(swp[i], swp[j]) ? i : j;
@@ -1365,9 +1405,14 @@ void hydraulic_redistribution(
                 /* Ryel et al. 2002: eq. 6 */
                 /* Convert hourly to daily: assume a fixed day with a 10-hour
                  * night */
-                tmp = 10. / 24. * maxCondroot * (swp[j] - swp[i]) *
-                      fmax(relCondroot[i], relCondroot[j]) * mlyrRootCo[0] *
-                      mlyrRootCo[1] / (1. - mlyrRootCo[0]);
+                tmp = 0.;
+                if (GT(1. - mlyrRootCo[0], 0.) && !EQ(mlyrRootCo[0], 0.) &&
+                    !EQ(mlyrRootCo[1], 0.)) {
+
+                    tmp = 10. / 24. * maxCondroot * (swp[j] - swp[i]) *
+                          fmax(relCondroot[i], relCondroot[j]) * mlyrRootCo[0] *
+                          mlyrRootCo[1] / (1. - mlyrRootCo[0]);
+                }
 
                 /* limit hydred to moisture above swc_min */
                 tmp = copysign(fmin(fabs(tmp), swa[idso]), tmp);
@@ -1508,114 +1553,117 @@ void hydraulic_redistribution(
 }
 
 /**
-@brief Interpolate soil temperature layer temperature values to
-input soil profile depths/layers.
+@brief Interpolate the soil temperature profile to the soil layers.
 
-@param[in] cor Two dimensional array containing soil temperature data.
-@param[in] nlyrTemp The number of soil temperature layers.
-@param[in] depth_Temp Depths of soil temperature layers (cm).
-@param[in] avgLyrTempR Temperature values of soil temperature layers (&deg;C).
+Soil layer values are point values at the bottom depth of each soil layer
+(`depth_Soil`); they are not averages across the width of a soil layer.
+This is consistent with `lyrSoil_to_lyrTemp_temperature()`, which
+interpolates in the opposite direction.
+
+The value of a soil layer is interpolated between the two nodes of the
+soil temperature profile that bracket the bottom depth of the soil layer
+(without extrapolation):
+    - mean soil temperature: linearly with depth;
+    - diurnal soil temperature range: exponentially with depth, i.e.,
+      linearly in the logarithm of the range, consistent with the
+      exponential damping of the range with depth @cite Parton1984;
+      linearly if the range of one of the two nodes is zero, e.g.,
+      at the lower boundary (constant temperature) or if the surface
+      range is zero.
+
+The nodes of the soil temperature profile are the surface (index 0, at
+0 cm) and the nodes at `depth_Temp[0]`, ..., `depth_Temp[nlyrTemp]`
+(indices 1, ..., `nlyrTemp + 1`), where the last node is the lower boundary.
+
+@param[in] nlyrTemp Number of soil temperature layers, i.e., number of nodes
+    between the surface and the lower boundary.
+@param[in] depth_Temp Depths of the nodes below the surface (cm);
+    `depth_Temp[nlyrTemp]` is the depth of the lower boundary.
+@param[in] avgLyrTempR Mean temperature of the nodes
+    0, ..., `nlyrTemp + 1` (&deg;C).
 @param[in] nlyrSoil Number of soil layers.
-@param[in] depth_Soil Depths of soil layers (cm).
-@param[in] width_Soil Witdths of soil layers (cm).
-@param[out] avgLyrTemp Temperature values of soil layers (&deg;C).
-@param[in] temperatureRangeR Temperature ranges of each layers based on
-    avgLyrTempR
-@param[out] temperatureRange Temperature range values at each soil layer
+@param[in] depth_Soil Bottom depths of the soil layers (cm); increasing and
+    not deeper than the lower boundary.
+@param[out] avgLyrTemp Mean temperature at the bottom depth of each soil
+    layer (&deg;C).
+@param[in] temperatureRangeR Diurnal temperature range of the nodes
+    0, ..., `nlyrTemp + 1` (&deg;C); not negative.
+@param[out] temperatureRange Diurnal temperature range at the bottom depth of
+    each soil layer (&deg;C).
 */
 void lyrTemp_to_lyrSoil_temperature(
-    double cor[MAX_ST_RGR][MAX_LAYERS + 1],
     unsigned int nlyrTemp,
-    double depth_Temp[],
-    double avgLyrTempR[],
+    const double depth_Temp[],
+    const double avgLyrTempR[],
     unsigned int nlyrSoil,
-    double depth_Soil[],
-    double width_Soil[],
+    const double depth_Soil[],
     double avgLyrTemp[],
-    double temperatureRangeR[],
+    const double temperatureRangeR[],
     double temperatureRange[]
 ) {
 #ifdef SWDEBUG
     int debug = 0;
 #endif
 
-    // i: index to soil temperature layer (i = 0 is surface)
-    // j: index to soil layer (j = 0 is first soil layer)
+    // i: index of the profile interval between nodes i and i + 1, i.e.,
+    //    between the depth of node i (0 cm for the surface) and depth_Temp[i]
+    // j: index of the soil layer
     unsigned int i = 0;
     unsigned int j;
-    unsigned int n;
-    double acc;
+    double depthUpper;
+    double depthLower;
 
-    // interpolate soil temperature values for depth of soil profile layers
     for (j = 0; j < nlyrSoil; j++) {
-        avgLyrTemp[j] = 0.0;
-        temperatureRange[j] = 0.0;
-        acc = 0.0;
-        n = 0;
-        while (LT(acc, width_Soil[j]) && i <= nlyrTemp + 1) {
-            if (EQ(cor[i][j], 0.0)) {
-                // zero cor values indicate next soil temperature layer
-                i++;
-            }
-
-            if (GT(cor[i][j], 0.0)) {
-                // there are soil layers to add; index i = 0 is soil surface
-                if (!(i == 0 && LT(acc + cor[i][j], width_Soil[j]))) {
-                    // don't use soil surface temperature if there is other
-                    // sufficient soil temperature to interpolate
-                    avgLyrTemp[j] += interpolation(
-                        // depth of `avgLyrTempR[i]`:
-                        (i > 0) ? depth_Temp[i - 1] : 0.0,
-                        // depth of `avgLyrTempR[i + 1]`:
-                        depth_Temp[i],
-                        avgLyrTempR[i],
-                        avgLyrTempR[i + 1],
-                        depth_Soil[j]
-                    );
-
-                    // TODO: linear interpolation is not the most appropriate
-                    // here because it leads easily to negative values which are
-                    // impossible for a range
-                    temperatureRange[j] += fmax(
-                        0.,
-                        interpolation(
-                            (i > 0) ? depth_Temp[i - 1] : 0.0,
-                            depth_Temp[i],
-                            temperatureRangeR[i],
-                            temperatureRangeR[i + 1],
-                            depth_Soil[j]
-                        )
-                    );
-
-                    n++; // add weighting by layer width
-                }
-                acc += cor[i][j];
-                if (LT(acc, width_Soil[j])) {
-                    i++;
-                }
-
-            } else if (LT(cor[i][j], 0.0)) {
-                // negative cor values indicate copying values
-                // from deepest soil layer
-                break;
-            }
+        // find the interval that contains the bottom depth of the soil layer;
+        // soil layer depths increase, thus, continue from the previous layer
+        while (i < nlyrTemp && GT(depth_Soil[j], depth_Temp[i])) {
+            i++;
         }
 
-        if (n > 0) {
-            avgLyrTemp[j] = avgLyrTemp[j] / n;
-            temperatureRange[j] = temperatureRange[j] / n;
+        depthUpper = (i > 0) ? depth_Temp[i - 1] : 0.;
+        depthLower = depth_Temp[i];
+
+        avgLyrTemp[j] = interpolation(
+            depthUpper,
+            depthLower,
+            avgLyrTempR[i],
+            avgLyrTempR[i + 1],
+            depth_Soil[j]
+        );
+
+        if (GT(temperatureRangeR[i], 0.) && GT(temperatureRangeR[i + 1], 0.)) {
+            // exponential damping with depth: linear in log(range)
+            const double logRange = interpolation(
+                depthUpper,
+                depthLower,
+                log(temperatureRangeR[i]),
+                log(temperatureRangeR[i + 1]),
+                depth_Soil[j]
+            );
+            temperatureRange[j] = exp(logRange);
+        } else {
+            // without extrapolation, the interpolated range lies between
+            // the (non-negative) ranges of the two nodes
+            temperatureRange[j] = interpolation(
+                depthUpper,
+                depthLower,
+                temperatureRangeR[i],
+                temperatureRangeR[i + 1],
+                depth_Soil[j]
+            );
         }
 
 #ifdef SWDEBUG
         if (debug) {
             sw_printf(
-                "\nConf T : i=%i, j=%i, n=%i, avgLyrTemp[%i]=%2.2f, acc=%2.2f",
+                "\nConf T : i=%u, j=%u, avgLyrTemp[%u]=%2.2f, "
+                "temperatureRange[%u]=%2.2f",
                 i,
                 j,
-                n,
                 j,
                 avgLyrTemp[j],
-                acc
+                j,
+                temperatureRange[j]
             );
         }
 #endif
@@ -1839,6 +1887,37 @@ void SW_ST_init_run(SW_ST_SIM *StRegSimVals) {
 }
 
 /**
+@brief Check the soil temperature time step of a restarted run
+
+`delta_time` (last successful sub-daily time step of the soil temperature
+solver) is read from the cache file of a restarted run. soil_temperature_today()
+starts at `SEC_PER_DAY`, only halves the time step, and gives up (turns off
+soil temperature) at 16 sub-daily steps, i.e., after halving to
+`SEC_PER_DAY` / 32.
+A value outside [`SEC_PER_DAY` / 32, `SEC_PER_DAY`] (e.g., a fill value)
+indicates a corrupt cache file and would run no sub-daily steps,
+an excessive number of steps, or convert an out-of-range
+quotient to unsigned int (undefined behavior).
+
+@param[in] dTime Soil temperature time step read from the cache file [s]
+@param[out] LogInfo Holds information on warnings and errors
+*/
+void SW_ST_check_restart_dtime(double dTime, LOG_INFO *LogInfo) {
+    if (!(isfinite(dTime) && GE(dTime, SEC_PER_DAY / 32.) &&
+          LE(dTime, SEC_PER_DAY))) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cache file: soil temperature time step 'delta_time' = %g s "
+            "is outside of [%g, %g] s; the cache file is corrupt.",
+            dTime,
+            SEC_PER_DAY / 32.,
+            SEC_PER_DAY
+        );
+    }
+}
+
+/**
 @brief Initialize soil temperature for a simulation run.
 
 Calculate soil temperature layer profile and
@@ -1859,6 +1938,9 @@ site's input values
     simulation values
 @param[in] Tsoil_constant Soil temperature at a depth where soil temperature
     is (mostly) constant in time
+@param[in] progRestarted Specifies if this program run is from the
+very start of the simulations (swFALSE) or if it's restarted from
+an incomplete prior run(s); only useful in SWNETCDF/SWNC/SWMPI mode
 @param[in,out] ptr_stError Boolean indicating whether there was an error.
 @param[in,out] soil_temp_init Flag specifying if the values for
     `soil_temperature()` have been initialized
@@ -1878,6 +1960,7 @@ void SW_ST_setup_run(
     SW_SITE_INPUTS *SW_SiteIn,
     SW_SITE_SIM *SW_SiteSim,
     double Tsoil_constant,
+    Bool progRestarted,
     Bool *ptr_stError,
     Bool *soil_temp_init,
     double airTemp,
@@ -1902,6 +1985,17 @@ void SW_ST_setup_run(
 #endif
 
         /*
+        A restarted run continues with the time step that was read from the
+        cache file (see SW_ST_check_restart_dtime()).
+        */
+        if (progRestarted) {
+            SW_ST_check_restart_dtime(SW_StRegSimVals->delta_time, LogInfo);
+            if (LogInfo->stopRun) {
+                return; // Exit function prematurely due to error
+            }
+        }
+
+        /*
         Calculate soil temperature layer profile and
         translation matrix between soil layer profile and soil temperature layer
         profile. Then, calculate initial values of members of SW_StRegSimVals
@@ -1911,6 +2005,7 @@ void SW_ST_setup_run(
         */
         soil_temperature_setup(
             SW_StRegSimVals,
+            progRestarted,
             SW_SiteSim->soilBulk_density,
             SW_SoilRunIn->width,
             SW_SoilRunIn->avgLyrTempInit,
@@ -1932,13 +2027,15 @@ void SW_ST_setup_run(
 
         /* Initialize soil temperature and frozen status across the soil layer
          * profile. */
-        ForEachSoilLayer(i, n_layers) {
-            avgLyrTemp[i] = SW_SoilRunIn->avgLyrTempInit[i];
+        if (!progRestarted) {
+            ForEachSoilLayer(i, n_layers) {
+                avgLyrTemp[i] = SW_SoilRunIn->avgLyrTempInit[i];
+            }
         }
 
         set_frozen_unfrozen(
             n_layers,
-            SW_SoilRunIn->avgLyrTempInit,
+            (progRestarted) ? avgLyrTemp : SW_SoilRunIn->avgLyrTempInit,
             swc,
             SW_SiteSim->swcBulk_saturated,
             SW_SoilRunIn->width,
@@ -1955,6 +2052,9 @@ void SW_ST_setup_run(
 
 @param[out] SW_StRegSimVals Struct of type SW_ST_SIM which keeps track of
     variables used within `soil_temperature()`.
+@param[in] progRestarted Specifies if this program run is from the
+very start of the simulations (swFALSE) or if it's restarted from
+an incomplete prior run(s); only useful in SWNETCDF/SWNC/SWMPI mode
 @param[in] bDensity An array of the bulk density of the whole soil per soil
     layer, (g/cm3).
 @param[in] width The width of the layers (cm).
@@ -1979,6 +2079,7 @@ void SW_ST_setup_run(
 */
 void soil_temperature_setup(
     SW_ST_SIM *SW_StRegSimVals,
+    Bool progRestarted,
     double bDensity[],
     double width[],
     double avgLyrTempInit[],
@@ -2030,7 +2131,8 @@ void soil_temperature_setup(
 #endif
 
     // if we have too many regression layers then quit
-    if (nRgr + 1 >= MAX_ST_RGR) {
+    // (written to avoid unsigned wrap of `nRgr + 1`)
+    if (nRgr >= MAX_ST_RGR - 1) {
         if (!(*ptr_stError)) {
             (*ptr_stError) = swTRUE;
 
@@ -2039,7 +2141,7 @@ void soil_temperature_setup(
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Too many (n = %d) soil temperature regression layers ... "
+                "Too many (n = %u) soil temperature regression layers ... "
                 "soil temperature will NOT be calculated.",
                 nRgr
             );
@@ -2053,14 +2155,16 @@ void soil_temperature_setup(
         SW_StRegSimVals->fcR[i] = 0.0;
         SW_StRegSimVals->wpR[i] = 0.0;
         SW_StRegSimVals->bDensityR[i] = 0.0;
-        SW_StRegSimVals->oldavgLyrTempR[i] = 0.0;
         for (j = 0; j < nlyrs + 1; j++) {
             // last column is used for soil temperature layers that are
             // deeper than the deepest soil profile layer
             SW_StRegSimVals->tlyrs_by_slyrs[i][j] = 0.0;
         }
+
+        if (!progRestarted) {
+            SW_StRegSimVals->oldavgLyrTempR[i] = 0.0;
+        }
     }
-    SW_StRegSimVals->oldavgLyrTempR[nRgr + 1] = 0.0;
 
     // calculate evenly spaced depths of soil temperature profile
     for (i = 0; i < nRgr + 1; i++) {
@@ -2088,7 +2192,7 @@ void soil_temperature_setup(
                 "(max = %5.2f cm vs. layer = %5.2f cm) ... "
                 "soil temperature will NOT be calculated.",
                 theMaxDepth,
-                depths[nlyrs - 1]
+                (nlyrs > 0) ? depths[nlyrs - 1] : 0.
             );
             return; // Exit function prematurely due to error
         }
@@ -2166,22 +2270,28 @@ void soil_temperature_setup(
         deltaX,
         SW_StRegSimVals->bDensityR
     );
-    lyrSoil_to_lyrTemp_temperature(
-        nlyrs,
-        depths,
-        avgLyrTempInit,
-        sTconst,
-        nRgr,
-        SW_StRegSimVals->depthsR,
-        theMaxDepth,
-        SW_StRegSimVals->oldavgLyrTempR
-    );
 
-    // Initial surface soil temperature `oldavgLyrTempR[0]` is not used;
-    // `soil_temperature_today()` utilizes today's (not yesterday's) surface
-    // temperatures here, set to missing so that it would produce
-    // error/unreasonable values in case it would be used by mistake
-    SW_StRegSimVals->oldavgLyrTempR[0] = SW_MISSING;
+    if (!progRestarted) {
+        SW_StRegSimVals->oldavgLyrTempR[nRgr + 1] = 0.0;
+
+        lyrSoil_to_lyrTemp_temperature(
+            nlyrs,
+            depths,
+            avgLyrTempInit,
+            sTconst,
+            nRgr,
+            SW_StRegSimVals->depthsR,
+            theMaxDepth,
+            SW_StRegSimVals->oldavgLyrTempR
+        );
+
+        // Initial surface soil temperature `oldavgLyrTempR[0]` is not used;
+        // `soil_temperature_today()` utilizes today's (not yesterday's) surface
+        // temperatures here, set to missing so that it would produce
+        // error/unreasonable values in case it would be used by mistake
+        SW_StRegSimVals->oldavgLyrTempR[0] = SW_MISSING;
+    }
+
 
     // units of fc and wp are [cm H2O]; units of fcR and wpR are [m3/m3]
     for (i = 0; i < nlyrs; i++) {
@@ -2451,7 +2561,9 @@ The function
 @param[out] LogInfo Holds information on warnings and errors
 
 @note
-avgLyrTempR[0] and temperatureRangeR[0] represent soil surface conditions.
+avgLyrTempR[0] and temperatureRangeR[0] represent soil surface conditions;
+avgLyrTempR[nRgr + 1] and temperatureRangeR[nRgr + 1] represent the lower
+boundary with constant temperature (sTconst) and a diurnal range of zero.
 */
 void soil_temperature_today(
     double *ptr_dTime,
@@ -2504,8 +2616,9 @@ void soil_temperature_today(
     temperatureRangeR[0] = surface_range;
 
     // lower boundary condition; assuming that lowest layer is the depth of
-    // constant soil temperature
+    // constant soil temperature, i.e., without a diurnal range
     avgLyrTempR[nRgr + 1] = sTconst;
+    temperatureRangeR[nRgr + 1] = 0.;
 
 
     //------ Mean soil temperature
@@ -2686,7 +2799,7 @@ void soil_temperature_today(
 
                 otherwise, return with error (and abandon soil temperature)
         */
-    } while (*ptr_stError && Tsoil_not_exploded && Nsteps_per_day <= 16);
+    } while (*ptr_stError && Tsoil_not_exploded && Nsteps_per_day < 16);
 
 
     //------ Range of soil temperature
@@ -2851,11 +2964,18 @@ void surface_temperature(
                default parameter values:
                    t1Param1 = 15; bmLimiter = 300;
                    t1Param2 = -4; t1Param3 = 600
+
+                Original "true" branch formula was
+                    t1Param1 * pet * (1. - aet / pet) *
+                             (1. - biomassCapped / bmLimiter)
+
+                but was modified to what it is now to avoid NaN. It is
+                the same formula
             */
-            offset = LE(biomassCapped, bmLimiter) ?
-                         t1Param1 * pet * (1. - aet / pet) *
-                             (1. - biomassCapped / bmLimiter) :
-                         t1Param2 * (biomassCapped - bmLimiter) / t1Param3;
+            offset =
+                LE(biomassCapped, bmLimiter) ?
+                    t1Param1 * (pet - aet) * (1. - biomassCapped / bmLimiter) :
+                    t1Param2 * (biomassCapped - bmLimiter) / t1Param3;
 
             *meanTempSurface = meanTempAir + offset;
 
@@ -3040,17 +3160,24 @@ avgLyrTemp - soil layer temperatures in celsius
 Equations based on Eitzinger, Parton, and Hartman 2000. @cite Eitzinger2000,
 Parton 1978. @cite Parton1978, Parton 1984. @cite Parton1984
 
+Soil temperature is simulated at the nodes of a soil temperature profile
+(every `deltaX` cm down to `theMaxDepth`) and then interpolated to the
+bottom depth of each soil layer, see `lyrTemp_to_lyrSoil_temperature()`;
+soil layer values are point values at the bottom depth of a soil layer and
+not averages across its width. Minimum and maximum soil temperature are
+the mean soil temperature minus and plus half of the diurnal range.
+
 @param[in,out] SW_StRegSimVals Struct of type SW_StRegSimVals which keeps
      track of variables used within `soil_temperature()`
 @param[out] minTempSurface Minimum surface temperature (&deg;C)
 @param[out] meanTempSurface Average surface temperature (&deg;C)
 @param[out] maxTempSurface Maxmimum surface temperature (&deg;C)
-@param[out] minTempSoil An array holding all of the layers minimum
-    temperature (&deg;C)
-@param[in,out] meanTempSoil Temperature values of soil layers
-    (yesterday's values for input; today's values as output)  (&deg;C).
-@param[out] maxTempSoil An array holding all of the layers maximum
-    temperature (&deg;C)
+@param[out] minTempSoil Minimum temperature at the bottom depth of each soil
+    layer (&deg;C)
+@param[in,out] meanTempSoil Mean temperature at the bottom depth of each soil
+    layer (yesterday's values for input; today's values as output) (&deg;C).
+@param[out] maxTempSoil Maximum temperature at the bottom depth of each soil
+    layer (&deg;C)
 @param[out] lyrFrozen Frozen information at each layer.
 @param[in] methodSurfaceTemperature The requested method to estimate
     average surface temperature, see `surface_temperature()`.
@@ -3139,8 +3266,8 @@ void soil_temperature(
     double oldavgLyrTemp[MAX_LAYERS];
     double vwc[MAX_LAYERS] = {0};
     double vwcR[MAX_ST_RGR];
-    double avgLyrTempR[MAX_ST_RGR];
-    double temperatureRangeR[MAX_ST_RGR];
+    double avgLyrTempR[MAX_ST_RGR] = {0.};
+    double temperatureRangeR[MAX_ST_RGR] = {0.};
     double temperatureRange[MAX_LAYERS];
     double surface_range;
 
@@ -3299,13 +3426,11 @@ void soil_temperature(
     // convert soil temperature of soil temperature profile 'avgLyrTempR' to
     // soil profile layers 'meanTempSoil'
     lyrTemp_to_lyrSoil_temperature(
-        SW_StRegSimVals->tlyrs_by_slyrs,
         nRgr,
         SW_StRegSimVals->depthsR,
         avgLyrTempR,
         nlyrs,
         depths,
-        width,
         meanTempSoil,
         temperatureRangeR,
         temperatureRange

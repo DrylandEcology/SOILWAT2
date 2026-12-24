@@ -18,16 +18,72 @@ in SW_VegProd.c and SW_Flow_lib.c.
 /* --------------------------------------------------- */
 #include "include/SW_Carbon.h"      // for SW_CBN_construct, SW_CBN_deconst...
 #include "include/filefuncs.h"      // for LogError, CloseFile, GetALine
-#include "include/generic.h"        // for LOGERROR, EQ, LT
+#include "include/generic.h"        // for LOGERROR, EQ, Str_CompareI
 #include "include/myMemory.h"       // for sw_memccpy
 #include "include/SW_datastructs.h" // for SW_CARBON, LOG_INFO, SW_MODEL
-#include "include/SW_Defines.h"     // for ForEachVegType, MAX_FILENAMESIZE
+#include "include/SW_Defines.h"     // for ForEachVegType, MAX_LOG_SIZE
 #include "include/SW_Files.h"       // for eCarbon
 #include "include/SW_VegProd.h"     // for BIO_INDEX, WUE_INDEX
 #include <math.h>                   // for pow
-#include <stdio.h>                  // for sscanf, FILE
+#include <stdio.h>                  // for sscanf, snprintf, FILE
 #include <stdlib.h>
-#include <string.h> // for strcmp, memset, strstr
+#include <string.h> // for memset, strchr, strlen
+
+/* =================================================== */
+/*                  Local Definitions                  */
+/* --------------------------------------------------- */
+
+/** Maximum number of names in the requested CO2 scenario string, i.e.,
+    the number of names separated by `|` that fit into
+    SW_CARBON_INPUTS.scenario */
+#define MAX_CO2_SCENARIOS 32
+
+/* =================================================== */
+/*             Local Function Definitions              */
+/* --------------------------------------------------- */
+
+/**
+@brief Split requested CO2 scenario names at `|`
+
+Each name is trimmed of white space; empty names are skipped.
+
+@param[in,out] buf Copy of the requested scenario string;
+    it is modified in place (separators and trailing white space are
+    replaced by `'\0'`)
+@param[out] names Pointers into `buf` to the start of each name
+@param[in] maxNames Size of `names`
+
+@return Number of names
+*/
+static int split_scenario_names(char *buf, char *names[], int maxNames) {
+    int nNames = 0;
+    char *start = buf;
+    char *sep;
+    Bool isLast = swFALSE;
+
+    while (!isLast) {
+        sep = strchr(start, '|');
+        if (isnull(sep)) {
+            isLast = swTRUE;
+        } else {
+            *sep = '\0';
+        }
+
+        start = Str_TrimLeftQ(start);
+        (void) Str_TrimRight(start);
+
+        if (*start != '\0' && nNames < maxNames) {
+            names[nNames] = start;
+            nNames++;
+        }
+
+        if (!isLast) {
+            start = sep + 1;
+        }
+    }
+
+    return nNames;
+}
 
 /* =================================================== */
 /*             Global Function Definitions             */
@@ -46,7 +102,9 @@ void SW_CBN_alloc_ppm(TimeInt n_years, double **ppm, LOG_INFO *LogInfo) {
 }
 
 void SW_CBN_init_ptrs(SW_CARBON_INPUTS *SW_CarbonIn) {
-    SW_CarbonIn->ppm = NULL;
+    if (!isnull(SW_CarbonIn)) {
+        SW_CarbonIn->ppm = NULL;
+    }
 }
 
 /**
@@ -69,7 +127,7 @@ void SW_CBN_construct(SW_CARBON_INPUTS *SW_CarbonIn) {
 CO2-related data
 */
 void SW_CBN_deconstruct(SW_CARBON_INPUTS *SW_CarbonIn) {
-    if (!isnull(SW_CarbonIn->ppm)) {
+    if (!isnull(SW_CarbonIn) && !isnull(SW_CarbonIn->ppm)) {
         free((void *) SW_CarbonIn->ppm);
         SW_CarbonIn->ppm = NULL;
     }
@@ -112,12 +170,21 @@ CO2-related data
 @param[in] vegYear Calendar year corresponding to vegetation inputs
 @param[out] LogInfo Holds information on warnings and errors
 
+The requested scenario string (`SW_CarbonIn->scenario`) contains one name
+or several names separated by `|`, e.g., `CMIP5_historical|CMIP5_RCP85`;
+white space around each name is ignored.
+A block of `carbon.in` is used if its name equals one of the requested names;
+names are compared case-insensitively and must match in their entirety.
+A requested name that is not in `carbon.in` is not by itself an error;
+the error messages about missing CO2 data name such requested names.
+
 Additionally, check for the following issues:
     1. Duplicate entries.
     2. Empty file.
-    3. Missing scenario.
-    4. Missing year.
-    5. Negative year.
+    3. No requested scenario name.
+    4. Missing scenario.
+    5. Missing year.
+    6. Negative year.
 */
 void SW_CBN_read(
     SW_CARBON_INPUTS *SW_CarbonIn,
@@ -130,7 +197,14 @@ void SW_CBN_read(
     FILE *f;
     char helpStr[64];
     char yearStr[5];
-    char scenario[64] = {'\0'};
+    char reqBuf[sizeof SW_CarbonIn->scenario];
+    char *reqNames[MAX_CO2_SCENARIOS];
+    Bool reqFound[MAX_CO2_SCENARIOS] = {swFALSE};
+    int nReq;
+    int iReq;
+    char missingNames[sizeof SW_CarbonIn->scenario] = {'\0'};
+    size_t nMissing;
+    char reason[MAX_LOG_SIZE] = {'\0'};
     char *MyFileName;
     char inbuf[MAX_FILENAMESIZE];
     TimeInt year;
@@ -148,6 +222,21 @@ void SW_CBN_read(
 
 
     MyFileName = txtInFiles[eCarbon];
+
+    /* Requested scenario names: "scenario1|scenario2" */
+    (void) sw_memccpy(reqBuf, SW_CarbonIn->scenario, '\0', sizeof reqBuf);
+    nReq = split_scenario_names(reqBuf, reqNames, MAX_CO2_SCENARIOS);
+
+    if (nReq == 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "(SW_Carbon) No CO2 scenario name requested ('%.64s').",
+            SW_CarbonIn->scenario
+        );
+        return; // Exit function prematurely due to error
+    }
+
     f = OpenFile(MyFileName, "r", LogInfo);
     if (LogInfo->stopRun) {
         return; // Exit function prematurely due to error
@@ -159,7 +248,7 @@ void SW_CBN_read(
         goto cleanUp;
     }
 
-    while (GetALine(f, inbuf, MAX_FILENAMESIZE)) {
+    while (GetALine(f, inbuf, MAX_FILENAMESIZE, LogInfo)) {
         fileWasEmpty = 0;
 
         /* Implemented input formats: "0 scenarioName" or "Year [aCO2]" */
@@ -182,12 +271,15 @@ void SW_CBN_read(
 
         /* Identify the scenario(s) */
         if (year == 0) {
-            (void) sw_memccpy(scenario, helpStr, '\0', sizeof scenario);
-
-            /* Search for scenario in input "scenario1|scenario2" */
-            isAnotherScenario =
-                (Bool) (isnull(scenario) ||
-                        isnull(strstr(SW_CarbonIn->scenario, scenario)));
+            /* Compare the entire block name with each requested name
+               (case-insensitive) */
+            isAnotherScenario = swTRUE;
+            for (iReq = 0; iReq < nReq; iReq++) {
+                if (Str_CompareI(reqNames[iReq], helpStr) == 0) {
+                    reqFound[iReq] = swTRUE;
+                    isAnotherScenario = swFALSE;
+                }
+            }
 
             continue; // Skip to the ppm values
         }
@@ -233,6 +325,9 @@ void SW_CBN_read(
 
         SW_CarbonIn->ppm[yearBase0] = ppm;
     }
+    if (LogInfo->stopRun) {
+        goto cleanUp;
+    }
 
 
     /* Error checking */
@@ -245,13 +340,49 @@ void SW_CBN_read(
         goto cleanUp;
     }
 
+    // Explain missing CO2 data: list requested names not found in carbon.in
+    // (they are a subset of the requested string and fit into missingNames)
+    for (iReq = 0; iReq < nReq; iReq++) {
+        if (!reqFound[iReq]) {
+            nMissing = strlen(missingNames);
+            (void) snprintf(
+                missingNames + nMissing,
+                sizeof missingNames - nMissing,
+                "%s%s",
+                (nMissing > 0) ? "|" : "",
+                reqNames[iReq]
+            );
+        }
+    }
+
+    if (missingNames[0] != '\0') {
+        (void) snprintf(
+            reason,
+            sizeof reason,
+            "requested name(s) '%s' not found in '%s'",
+            missingNames,
+            MyFileName
+        );
+    } else {
+        (void) snprintf(
+            reason,
+            sizeof reason,
+            "all requested names were found, but none of their blocks has "
+            "data for the year(s)"
+        );
+    }
+
     // A scenario must be found in order for ppm to have a positive value
     if (EQ(ppm, -1.)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "(SW_Carbon) No scenario(s) '%.64s' and associated CO2 data found.",
-            SW_CarbonIn->scenario
+            "(SW_Carbon) No CO2 data found for years %d-%d and "
+            "scenario(s) '%.64s': %s.",
+            startYr,
+            endYr,
+            SW_CarbonIn->scenario,
+            reason
         );
         goto cleanUp;
     }
@@ -262,21 +393,26 @@ void SW_CBN_read(
             LogError(
                 LogInfo,
                 LOGERROR,
-                "(SW_Carbon) No CO2 data for year %d and scenario(s) '%.64s'.",
+                "(SW_Carbon) No CO2 data for year %d and scenario(s) '%.64s': "
+                "%s.",
                 yearBase0 + startYr,
-                SW_CarbonIn->scenario
+                SW_CarbonIn->scenario,
+                reason
             );
             goto cleanUp;
         }
     }
 
     // Check that vegetation reference aCO2 was located
-    if (LE(SW_CarbonIn->ppmVegRef, 0.)) {
+    if (!isfinite(SW_CarbonIn->ppmVegRef) || LE(SW_CarbonIn->ppmVegRef, 0.)) {
         LogError(
             LogInfo,
             LOGERROR,
-            "(SW_Carbon) No CO2 data found for vegetation reference year %d.",
-            vegYear
+            "(SW_Carbon) No CO2 data found for vegetation reference year %d "
+            "and scenario(s) '%.64s': %s.",
+            vegYear,
+            SW_CarbonIn->scenario,
+            reason
         );
         goto cleanUp;
     }
@@ -313,10 +449,10 @@ The multipliers become one during the year of vegetation inputs, i.e.,
 If a multiplier is disabled, its value is kept at the default value of 1.0.
 Multipliers are only calculated for the years that will be simulated.
 
-@param[in,out] vegIn Array of size NVEGTYPES holding static simulation data
-    for each vegetation type
-@param[in,out] vegSim Array of size NVEGTYPES holding data created purely for
-    simulation purposes
+@param[in,out] vegIn A struct of type VegTypeIn holding arrays of size
+NVEGTYPES to hold static simulation data for each simulation type
+@param[in,out] vegSim A struct of type VegTypeSim holding NVEGTYPES amount of
+values describing all vegetation types purely during simulations
 @param[in] SW_CarbonIn Struct of type SW_CARBON_INPUTS holding all CO2-related
 data
 @param[in] startYr Start year of the simulation
@@ -324,8 +460,8 @@ data
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_CBN_init_run(
-    VegTypeIn vegIn[],
-    VegTypeSim vegSim[],
+    VegTypeIn *vegIn,
+    VegTypeSim *vegSim,
     SW_CARBON_INPUTS *SW_CarbonIn,
     TimeInt startYr,
     TimeInt endYr,
@@ -361,11 +497,11 @@ void SW_CBN_init_run(
     }
 
     ForEachVegType(k) {
-        biomCorrectionFactor[k] = 1. / (vegIn[k].co2_bio_coeff1 *
-                                        pow(vegCO2, vegIn[k].co2_bio_coeff2));
+        biomCorrectionFactor[k] = 1. / (vegIn->co2_bio_coeff1[k] *
+                                        pow(vegCO2, vegIn->co2_bio_coeff2[k]));
 
-        wueCorrectionFactor[k] = 1. / (vegIn[k].co2_wue_coeff1 *
-                                       pow(vegCO2, vegIn[k].co2_wue_coeff2));
+        wueCorrectionFactor[k] = 1. / (vegIn->co2_wue_coeff1[k] *
+                                       pow(vegCO2, vegIn->co2_wue_coeff2[k]));
     }
 
 
@@ -373,12 +509,13 @@ void SW_CBN_init_run(
     for (year = 0; year < endsimyr; year++) {
         ppm = SW_CarbonIn->ppm[year];
 
-        if (LT(ppm, 0.)) {
+        if (!isfinite(ppm) || LT(ppm, 0.)) {
             LogError(
                 LogInfo,
                 LOGERROR,
-                "Invalid CO2 ppm value was provided for year %d",
-                year + startYr
+                "Invalid CO2 ppm value was provided for year %d (ppm: %f)",
+                year + startYr,
+                ppm
             );
             return; // Exit function prematurely due to error
         }
@@ -386,9 +523,9 @@ void SW_CBN_init_run(
         // Calculate multipliers per PFT
         if (SW_CarbonIn->use_bio_mult) {
             ForEachVegType(k) {
-                vegSim[k].co2_multipliers[BIO_INDEX][year] =
-                    biomCorrectionFactor[k] * vegIn[k].co2_bio_coeff1 *
-                    pow(ppm, vegIn[k].co2_bio_coeff2);
+                vegSim->co2_multipliers[k][BIO_INDEX][year] =
+                    biomCorrectionFactor[k] * vegIn->co2_bio_coeff1[k] *
+                    pow(ppm, vegIn->co2_bio_coeff2[k]);
             }
         }
 
@@ -399,9 +536,9 @@ void SW_CBN_init_run(
                 "= %1.3f / ppm = %3.2f, correctionFactor = %1.3f\n",
                 SW_CarbonIn->use_bio_mult,
                 year,
-                vegSim[SW_SHRUB].co2_multipliers[BIO_INDEX][year],
-                vegIn[SW_SHRUB].co2_bio_coeff1,
-                vegIn[SW_SHRUB].co2_bio_coeff2,
+                vegSim->co2_multipliers[SW_SHRUB][BIO_INDEX][year],
+                vegIn->co2_bio_coeff1[SW_SHRUB],
+                vegIn->co2_bio_coeff2[SW_SHRUB],
                 ppm,
                 biomCorrectionFactor[SW_SHRUB]
             );
@@ -410,9 +547,9 @@ void SW_CBN_init_run(
 
         if (SW_CarbonIn->use_wue_mult) {
             ForEachVegType(k) {
-                vegSim[k].co2_multipliers[WUE_INDEX][year] =
-                    wueCorrectionFactor[k] * vegIn[k].co2_wue_coeff1 *
-                    pow(ppm, vegIn[k].co2_wue_coeff2);
+                vegSim->co2_multipliers[k][WUE_INDEX][year] =
+                    wueCorrectionFactor[k] * vegIn->co2_wue_coeff1[k] *
+                    pow(ppm, vegIn->co2_wue_coeff2[k]);
             }
         }
     }

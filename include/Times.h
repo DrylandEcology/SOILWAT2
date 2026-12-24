@@ -70,15 +70,21 @@ extern "C" {
 #define NoMonth 12
 
 #define NoDay 999
+
+#if defined(SW_WEEKDAYS) && SW_WEEKDAYS == PENTAD
+#define WKDAYS 5
+#else
 #define WKDAYS 7
+#endif
 
 extern const TimeInt monthdays[];
 
-/* Constants for timing specific sections (compute or I/O) of the
-   program run */
+/* Constants for timing specific sections (compute, I/O, or waiting for other
+   processes) of the program run */
 #define TIME_COMPUTE 0
 #define TIME_IO_IN 1
 #define TIME_IO_OUT 2
+#define TIME_WAIT 3 // SWMPI only
 
 /* =================================================== */
 /*             Global Function Declarations            */
@@ -124,6 +130,41 @@ void SW_WT_TimeRun(WallTimeSpec ts, Bool ok_ts, int timeSec, SW_WALLTIME *wt);
 void SW_WT_ReportTime(SW_WALLTIME wt, LOG_INFO *LogInfo);
 
 void timeStringISO8601(char *timeString, unsigned int stringLength);
+
+void Time_get_sim_doys(
+    TimeInt year,
+    TimeInt startYr,
+    TimeInt endYr,
+    TimeInt startstart,
+    TimeInt endend,
+    TimeInt *firstdoy,
+    TimeInt *lastdoy
+);
+
+TimeInt Time_years_to_days(
+    TimeInt startYr, TimeInt endYr, TimeInt startstart, TimeInt endend
+);
+
+TimeInt Time_sim_day_to_year(TimeInt year, TimeInt *numDays);
+
+TimeInt Time_get_complete_years(
+    TimeInt startYr,
+    TimeInt endYr,
+    TimeInt startstart,
+    TimeInt endend,
+    TimeInt *firstYr,
+    TimeInt *lastYr
+);
+
+void Time_sim_day_to_date(
+    TimeInt startYr,
+    TimeInt firstSimDoy,
+    TimeInt simDay,
+    TimeInt *year,
+    TimeInt *doy
+);
+
+TimeInt Time_get_days_in_season(TimeInt season, TimeInt year);
 
 #ifdef __cplusplus
 }
