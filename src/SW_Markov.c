@@ -2429,7 +2429,7 @@ void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *mainLogInfo) {
 #endif
 
 #if defined(SWNETCDF)
-    for (IntU var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
+    for (int var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
         mkvFile = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov][var];
         anyFileExists = (Bool) (anyFileExists || FileExists(mkvFile));
         allFilesExist = (Bool) (allFilesExist && FileExists(mkvFile));
