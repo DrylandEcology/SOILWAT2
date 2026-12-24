@@ -1406,6 +1406,9 @@ but avoid large or undefined intermediate values.
         - If observed `cloud_cover` is available, then additional cloud effects
           are estimated as part of atmospheric attenuation; otherwise, they are
           ignored.
+        - relative sunshine duration is approximated by the cloud-free fraction
+          of the sky which is known to be problematic,
+          e.g., @cite essa2004MAP, @cite matuszko2012IJC
     - Surface irradiation is derived from observed downward surface shortwave
       radiation `rsds`, if available.
         - If observed `cloud_cover` is not available,

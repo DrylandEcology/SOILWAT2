@@ -3416,16 +3416,7 @@ void SW_SIT_init_run(
 
 
         /* Calculate lower SWC limit of bare-soil evaporation
-            as `max(0.5 * wiltpt, SWC@hygroscopic)`
-
-            Notes:
-                - `0.5 * wiltpt` is the E_soil limit from FAO-56
-                  (Allen et al. 1998) which may correspond to
-                  unrealistically extreme SWP
-                - `SWC at hygroscopic point`
-                  (-10 MPa; e.g., Porporato et al. 2001)
-                  describes "air-dry" soil
-                - Also make sure that `>= swc_min`, see below
+            Notes: check that `>= swc_min`, see below
         */
         SW_SiteSim->swcBulk_halfwiltpt[s] = fmax(
             0.5 * SW_SiteSim->swcBulk_wiltpt[s],

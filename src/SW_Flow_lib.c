@@ -617,19 +617,16 @@ void EsT_partitioning(
     double *fbse, double *fbst, double blivelai, double lai_param
 ) {
     /**********************************************************************
-     PURPOSE: Calculate fraction of water loss from bare soil
-     evaporation and transpiration
 
-     HISTORY:
-     4/30/92  (SLC)
-     24-Oct-03 (cwb) changed exp(-blivelai*bsepar1) + bsepar2;
-     to exp(-blivelai);
-     08/22/2011	(drs)	For trees: according to a regression based on a review
-by Daikoku, K., S. Hattori, A. Deguchi, Y. Aoki, M. Miyashita, K. Matsumoto, J.
-Akiyama, S. Iida, T. Toba, Y. Fujita, and T. Ohta. 2008. Influence of
-evaporation from the forest floor on evapotranspiration from the dry canopy.
-Hydrological Processes 22:4083-4096. CWB- 4/00 Not sure what's the purpose of
-bsepar2, unless it's a fudge-factor to be played with.
+    HISTORY:
+    4/30/92  (SLC)
+    24-Oct-03 (cwb) changed exp(-blivelai*bsepar1) + bsepar2;
+    to exp(-blivelai);
+    CWB- 4/00 Not sure what's the purpose of
+    bsepar2, unless it's a fudge-factor to be played with.
+    08/22/2011	(drs)	Value for trees based on Daikoku, et al. 2008. Influence
+    of evaporation from the forest floor on evapotranspiration from the dry
+    canopy. Hydrological Processes 22:4083-4096.
      **********************************************************************/
     double bsemax = 0.995;
 
@@ -1111,7 +1108,8 @@ HISTORY: 10 Jan 2002 - cwb - replaced two previous functions with
 /**
 @brief Calculate unsaturated percolation
 
-Based on equation 2.9 by Parton 1978. @cite Parton1978
+Modified from equation 2.9 by Parton 1978 @cite Parton1978, which is
+based on Black et al. 1969 @cite black1969SSSAJ
 
 Here, we modified eq. 2.9:
     1. use scaled `swc`, i.e., vary from 0 (at `swc_min`) to
