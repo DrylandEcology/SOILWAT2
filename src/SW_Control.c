@@ -188,11 +188,17 @@ static void init_all_runs(
     LOG_INFO *siteLogs,
     LOG_INFO *main_LogInfo
 ) {
+    const Bool propMissing = swFALSE;
+    const IntU imputeSpan = 5;
+    char *typeCFTemp = (char *) "all";
+
     size_t site;
     Bool fatalError = swTRUE;
 
 #if defined(SWNETCDF)
+    const Bool callForEstWeathCoeff = swFALSE;
     const Bool readConstInfo = swTRUE;
+    const Bool readTempPPTOnly = swFALSE;
     const TimeInt copy_nWeathYears = 1;
 
     SW_OUT_construct_outarray(
@@ -235,7 +241,11 @@ static void init_all_runs(
         SW_Runs,
         SW_Domain,
         readConstInfo,
+        callForEstWeathCoeff,
+        SW_Domain->SW_ConstInfo.ModelSim.year,
+        SW_Domain->SW_ConstInfo.ModelSim.yearIdx,
         tempVals,
+        readTempPPTOnly,
         nActiveSites,
         newSoils,
         siteLogs,
@@ -255,6 +265,25 @@ static void init_all_runs(
         SW_CTL_init_run(&SW_Runs[site], &siteLogs[site], main_LogInfo);
     }
     checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
+
+    if (SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff) {
+        SW_MKV_handle_wgen_coeffs(
+            SW_Domain,
+            sw_template,
+            SW_Runs,
+            tempVals,
+            nActiveSites,
+            SW2_WET_LIMIT_CM,
+            typeCFTemp,
+            SW_Domain->SW_ConstInfo.WeatherIn.imputeType,
+            imputeSpan,
+            propMissing,
+            siteLogs,
+            main_LogInfo
+        );
+
+        checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
+    }
 
     SW_CTL_prepare_simulation(
         SW_Domain, tempVals, sw_template, SW_Runs, siteLogs, main_LogInfo
@@ -881,6 +910,7 @@ static void fill_weather_blocks(
     const Bool lastIsFirstYr = (Bool) (SW_Domain->startyr == SW_Domain->endyr);
 
 #if defined(SWNETCDF)
+    const Bool callForEstWeathCoeff = swFALSE;
     const Bool readWeather =
         SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
     const Bool readConstInfo = swFALSE;
@@ -898,6 +928,8 @@ static void fill_weather_blocks(
     IntU savedWeathFileIndex;
     TimeInt days_in_month[MAX_MONTHS];
     TimeInt cum_monthdays[MAX_MONTHS];
+
+    const Bool readTempPPTOnly = swFALSE;
 #if defined(SWMPI)
     const int numReduceElem = 1;
 #endif
@@ -1081,7 +1113,11 @@ static void fill_weather_blocks(
                 SW_Runs,
                 SW_Domain,
                 readConstInfo,
+                callForEstWeathCoeff,
+                SW_Domain->SW_ConstInfo.ModelSim.year,
+                SW_Domain->SW_ConstInfo.ModelSim.yearIdx,
                 (double *) tempVals,
+                readTempPPTOnly,
                 nActiveSites,
                 nullSoils,
                 siteLogs,
@@ -1653,6 +1689,8 @@ static void prepare_next_day(
     const Bool readWeather =
         SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
     const Bool readConstInfo = swFALSE;
+    const Bool readTempPPTOnly = swFALSE;
+    const Bool callForEstWeathCoeff = swFALSE;
 
     WallTimeSpec tsr;
     Bool ok_tsr = swFALSE;
@@ -1725,7 +1763,11 @@ static void prepare_next_day(
                 SW_Runs,
                 SW_Domain,
                 readConstInfo,
+                callForEstWeathCoeff,
+                SW_Domain->SW_ConstInfo.ModelSim.year,
+                SW_Domain->SW_ConstInfo.ModelSim.yearIdx,
                 (double *) tempVals,
+                readTempPPTOnly,
                 SW_Domain->nActiveSuidsProc,
                 nullSoils,
                 siteLogs,
@@ -3198,6 +3240,7 @@ void SW_CTL_read_inputs_from_disk(
             &sw->MarkovIn,
             sw->WeatherIn->rng_seed,
             sw->WeatherIn->generateWeatherMethod,
+            sw->WeatherIn->estWeathGenCoeff,
             SW_PathInputs->txtInFiles,
             LogInfo
         );

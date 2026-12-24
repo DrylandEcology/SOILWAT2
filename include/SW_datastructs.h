@@ -1310,6 +1310,18 @@ typedef struct {
                                daily weather */
     unsigned int startYear; /**< Calendar year corresponding to first year of
                                `allHist` */
+
+    Bool
+        estWeathGenCoeff; /**< Estimate the weather generator coefficients
+                               from available weather, instead of from
+                               using values from mkv_prob.in and mkv_covar.in */
+    char imputeType[MAX_FILENAMESIZE]; /**< Imputation method the user can
+                                          request if a finalized estimated
+                                          weather generator coefficient value is
+                                          missing - "none" or "mean" */
+
+    TimeInt estYrStart; /**< Start weather generator coefficient year */
+    TimeInt estYrEnd;   /**< End weather generator coefficient year */
 } SW_WEATHER_INPUTS;
 
 /* =================================================== */
@@ -1603,6 +1615,13 @@ typedef struct {
 
     /* Currently open weather file ID */
     int *openInWeathFileID;
+
+    TimeInt nYearsWeathToStart; /**< Number of years from the start of weather
+                                     files data to the first simulation year
+                                   (base0) */
+    TimeInt nYearsWeathToEstStart; /**< Number of years from the start of
+                                      weather files data to the first estimation
+                                      year (base0) */
 #endif
 } SW_PATH_INPUTS;
 
@@ -1761,11 +1780,16 @@ typedef struct {
         *cfxd,       /*correction factor for tmax for dry days */
         *cfnw,       /*correction factor for tmin for wet days */
         *cfnd,       /*correction factor for tmin for dry days */
-        u_cov[MAX_WEEKS][2], /* mean weekly maximum and minimum temperature in
-                                degree Celsius */
-        v_cov[MAX_WEEKS][2][2]; /* covariance matrix */
-    int ppt_events;             /* number of ppt events generated this year */
-    sw_random_t markov_rng;     // used by STEPWAT2
+        wTempMax[MAX_WEEKS],     /* mean weekly maximum temperature in degree
+                                   Celsius */
+        wTempMin[MAX_WEEKS],     /* mean weekly minimum temperature in degree
+                                   Celsius */
+        tMaxVar[MAX_WEEKS],      /* variance of weekly maximum temperatures */
+        tMaxMinCovar[MAX_WEEKS], /* covariance between weekly maximum and
+                                    minimum temperatures */
+        tMinVar[MAX_WEEKS];      /* variance of weekly minimum temperatures */
+    int ppt_events;              /* number of ppt events generated this year */
+    sw_random_t markov_rng;      // used by STEPWAT2
 
 #if !defined(RSOILWAT) && !defined(STEPWAT)
     uint64_t eoy_rng_state[TWO_DAYS]; /* end of year state of the random number
@@ -1846,6 +1870,67 @@ typedef struct {
         false_easting, false_northing;
     char *crs_name;
 } SW_CRS;
+
+/* =================================================== */
+/*         Weather generator coefficient info          */
+/* --------------------------------------------------- */
+typedef struct {
+    // mkv_prob.in
+    Bool *pptMissing;
+    Bool yestWet;
+    Bool yestPPTMissing;
+    double *doyPPTAvg;
+    double *doyPPTSqr;
+    size_t *nWetDays;
+    size_t *nYearsWithFollowWet;
+    size_t *nYearsWithFollowDry;
+    size_t *nYearsWithYestWet;
+    size_t *nYearsWithYestDry;
+    size_t *nYearsValidDefYears;
+
+    // mkv_covar.in
+    Bool *wTMaxMissing;
+    Bool *wTMinMissing;
+
+    double *wTmax_C;
+    double *wTmin_C;
+    double *tMaxVar;
+    double *tMinVar;
+    double *tMaxMinCovar;
+    /* Pair-specific running means support covariance with missing values. */
+    double *wTmaxCovarMean;
+    double *wTminCovarMean;
+    double *wTempWetMaxSum;
+    double *wTempWetMinSum;
+    double *wTempDryMaxSum;
+    double *wTempDryMinSum;
+    double *wTempMaxSum;
+    double *wTempMinSum;
+    double *wTempWetMaxAvg;
+    double *wTempDryMaxAvg;
+    double *wTempWetMinAvg;
+    double *wTempDryMinAvg;
+
+    IntU *nValidWeekDaysMax;
+    IntU *nValidWeekDaysMin;
+    IntU *nValidDaysWeekMax;
+    IntU *nValidDaysWeekMin;
+    IntU *nValidDaysInWetMaxAvg;
+    IntU *nValidDaysInWetMinAvg;
+    IntU *nValidDaysInDryMaxAvg;
+    IntU *nValidDaysInDryMinAvg;
+    IntU *nValidDaysWetMax;
+    IntU *nValidDaysWetMin;
+    IntU *nValidDaysDryMax;
+    IntU *nValidDaysDryMin;
+    IntU *nValidDailyPairs;
+} SW_WGEN_COEFF_INFO;
+
+typedef struct {
+    double *values;
+    IntU length;
+    Bool isDaily;
+} SW_MARKOV_IMPUTE_SERIES;
 
 /* =================================================== */
 /*            SOILWAT2 netCDF structs/enums            */
@@ -2137,6 +2222,7 @@ typedef enum {
     eSW_InVeg,
     eSW_InWeather,
     eSW_InClimate,
+    eSW_InMarkov,
     eSW_LastInKey
 } InKeys;
 

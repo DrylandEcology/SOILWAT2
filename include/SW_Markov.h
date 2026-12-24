@@ -16,11 +16,14 @@
 #include "include/generic.h"        // for Bool
 #include "include/SW_datastructs.h" // for SW_MARKOV, LOG_INFO
 #include "include/SW_Defines.h"     // for TimeInt
+#include "include/SW_Weather.h"     // for SW_WEATHER_HIST
 #include <stddef.h>                 // for size_t
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define SW2_WET_LIMIT_CM 0.0
 
 /* =================================================== */
 /*             Global Function Declarations            */
@@ -49,8 +52,41 @@ void SW_MKV_setup(
     SW_MARKOV_INPUTS *SW_MarkovIn,
     size_t Weather_rng_seed,
     unsigned int Weather_genWeathMethod,
+    Bool estWeathGenCoeff,
     char *txtInFiles[],
     LOG_INFO *LogInfo
+);
+
+void SW_MKV_handle_wgen_coeffs(
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *sw_template,
+    SW_RUN *SW_Runs,
+    double *tempVals,
+    size_t nActiveSites,
+    double wetLimitCM,
+    char *typeCFTemp,
+    char *imputeType,
+    IntU imputeSpan,
+    Bool propMissing,
+    LOG_INFO *siteLogs,
+    LOG_INFO *mainLogInfo
+);
+
+void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
+
+void SW_MKV_est_weath_gen_coeff(
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *sw_template,
+    SW_RUN *SW_Runs,
+    double *tempVals,
+    size_t nActiveSites,
+    double wetLimitCM,
+    char *typeCFTemp,
+    char *imputeType,
+    IntU imputeSpan,
+    Bool propMissing,
+    LOG_INFO *siteLogs,
+    LOG_INFO *mainLogInfo
 );
 
 void SW_MKV_today(
@@ -72,6 +108,8 @@ extern void (*test_temp_correct_wetdry)(
     double *, double *, double, double, double, double, double
 );
 extern void (*test_mvnorm)(double *, double *, double, double, double, double, double, sw_random_t *, LOG_INFO *);
+extern void (*test_impute_values_mean)(IntU, IntU, double[]);
+extern IntU (*test_count_and_impute_values_mean)(IntU, IntU, double[], Bool);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
