@@ -236,11 +236,15 @@ static void check_valid_markov_prob_info(
         if (isfinite(MarkovIn->wetprob[doy]) &&
             isfinite(MarkovIn->dryprob[doy])) {
 
-            MarkovIn->wetprob[doy] = fmin(MarkovIn->wetprob[doy], 1.0);
-            MarkovIn->wetprob[doy] = fmax(MarkovIn->wetprob[doy], 0.0);
+            if (!missing(MarkovIn->wetprob[doy])) {
+                MarkovIn->wetprob[doy] = fmin(MarkovIn->wetprob[doy], 1.0);
+                MarkovIn->wetprob[doy] = fmax(MarkovIn->wetprob[doy], 0.0);
+            }
 
-            MarkovIn->dryprob[doy] = fmin(MarkovIn->dryprob[doy], 1.0);
-            MarkovIn->dryprob[doy] = fmax(MarkovIn->dryprob[doy], 0.0);
+            if (!missing(MarkovIn->dryprob[doy])) {
+                MarkovIn->dryprob[doy] = fmin(MarkovIn->dryprob[doy], 1.0);
+                MarkovIn->dryprob[doy] = fmax(MarkovIn->dryprob[doy], 0.0);
+            }
         } else {
             LogError(
                 LogInfo,
@@ -267,6 +271,7 @@ static void init_SW_WGEN_COEFF_INFO(SW_WGEN_COEFF_INFO *coeffInfo) {
     coeffInfo->wTMaxMissing = NULL;
     coeffInfo->wTMinMissing = NULL;
     coeffInfo->yestWet = swFALSE;
+    coeffInfo->yestPPTMissing = swFALSE;
     coeffInfo->doyPPTAvg = NULL;
     coeffInfo->doyPPTSqr = NULL;
     coeffInfo->nWetDays = NULL;
@@ -608,6 +613,7 @@ static void get_markov_prob_info(
     // NOLINTBEGIN(clang-analyzer-core.NullDereference)
     double prevMean = coeffInfo->doyPPTAvg[doy];
     Bool missingPPT = (Bool) missing(ppt);
+    Bool yestMissingPPT = coeffInfo->yestPPTMissing;
 
     Bool isWet = (Bool) (!missingPPT && GT(ppt, wetLimitCM));
     Bool doyHasFollowWetDay = swFALSE;
@@ -630,14 +636,15 @@ static void get_markov_prob_info(
     coeffInfo->pptMissing[doy] =
         (Bool) (coeffInfo->pptMissing[doy] || missingPPT);
 
-    if (!firstDayOfSim) {
+    if (!firstDayOfSim && !yestMissingPPT) {
         doyHasFollowWetDay = coeffInfo->yestWet;
-        doyHasFollowDryDay = (Bool) (!coeffInfo->yestWet);
+        doyHasFollowDryDay = (Bool) !coeffInfo->yestWet;
     }
 
     coeffInfo->yestWet = isWet;
+    coeffInfo->yestPPTMissing = missingPPT;
 
-    if (!firstDayOfSim && !missingPPT) {
+    if (!firstDayOfSim && !missingPPT && !yestMissingPPT) {
         if (doyHasFollowWetDay) {
             coeffInfo->nYearsWithYestWet[doy]++;
 
@@ -1243,8 +1250,8 @@ static void check_valid_markov_impute(
     const SW_MARKOV_IMPUTE_SERIES series[] = {
         {SW_MarkovIn->wetprob, MAX_DAYS, swTRUE},
         {SW_MarkovIn->dryprob, MAX_DAYS, swTRUE},
-        {SW_MarkovIn->avg_ppt, MAX_WEEKS, swFALSE},
-        {SW_MarkovIn->std_ppt, MAX_WEEKS, swFALSE},
+        {SW_MarkovIn->avg_ppt, MAX_DAYS, swFALSE},
+        {SW_MarkovIn->std_ppt, MAX_DAYS, swFALSE},
         {SW_MarkovIn->cfxw, MAX_WEEKS, swFALSE},
         {SW_MarkovIn->cfxd, MAX_WEEKS, swFALSE},
         {SW_MarkovIn->cfnw, MAX_WEEKS, swFALSE},
@@ -2517,19 +2524,16 @@ void SW_MKV_est_weath_gen_coeff(
     const Bool removeMissing = (Bool) !propMissing;
     const Bool alloc = swTRUE;
     const Bool dealloc = swFALSE;
-    const Bool useDiffEstYears =
-        SW_Domain->SW_ConstInfo.WeatherIn.estWGenCoeffWithDiffYearRange;
-
-    const TimeInt nSimYears = SW_Domain->SW_ConstInfo.ModelIn.endyr -
-                              SW_Domain->SW_ConstInfo.ModelIn.startyr + 1;
 
     const TimeInt nEstYears = SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd -
                               SW_Domain->SW_ConstInfo.WeatherIn.estYrStart + 1;
 
-    const TimeInt n_years = useDiffEstYears ? nEstYears : nSimYears;
-    const TimeInt estStartYr =
-        useDiffEstYears ? SW_Domain->SW_ConstInfo.WeatherIn.estYrStart :
-                          SW_Domain->SW_ConstInfo.ModelIn.startyr;
+    const TimeInt n_years = nEstYears;
+    const TimeInt estStartYr = SW_Domain->SW_ConstInfo.WeatherIn.estYrStart;
+    const Bool useDiffEstYears =
+        (Bool) (SW_Domain->SW_ConstInfo.WeatherIn.estYrStart !=
+                    SW_Domain->startyr ||
+                SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd != SW_Domain->endyr);
 
 #if defined(SWNETCDF)
     Bool readText = (Bool) !SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
@@ -2656,7 +2660,7 @@ void SW_MKV_est_weath_gen_coeff(
 #else
             if (useDiffEstYears) {
 #endif
-                yearWeath = &tempAllHist[yearIndex];
+                yearWeath = &tempAllHist[nthYear];
             }
 
             TimeInt week = 0;

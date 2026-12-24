@@ -853,13 +853,13 @@ void SW_WTH_setWeatherValues(
             yearlyWeather[yearIndex].ppt[doy] =
                 tempWeather[yearIndex][PPT][tempDoy];
 
-            if (readTempPPTOnly) {
-                continue;
-            }
-
             hasMaxMinTempValues =
                 (Bool) (!missing(yearlyWeather[yearIndex].temp_max[doy]) &&
                         !missing(yearlyWeather[yearIndex].temp_min[doy]));
+
+            if (!hasMaxMinTempValues && readTempPPTOnly) {
+                continue;
+            }
 
             if (hasMaxMinTempValues) {
                 // Swap min/max if min > max daily air temperature
@@ -879,6 +879,10 @@ void SW_WTH_setWeatherValues(
                     yearlyWeather[yearIndex].temp_min[doy] =
                         yearlyWeather[yearIndex].temp_max[doy];
                     yearlyWeather[yearIndex].temp_max[doy] = tmp;
+                }
+
+                if (readTempPPTOnly) {
+                    continue;
                 }
 
                 // Calculate average air temperature [C] if min/max not
@@ -2957,7 +2961,7 @@ void SW_WTH_setup(
     LOG_INFO *LogInfo
 ) {
     /* =================================================== */
-    const int nitems1 = 33;
+    const int nitems1 = 32;
     const int nitems = nitems1 + MAX_MONTHS;
     FILE *f;
     int lineno = 0;
@@ -3100,19 +3104,14 @@ void SW_WTH_setup(
             break;
 
         case 7:
-            SW_WeatherIn->estWGenCoeffWithDiffYearRange = itob(inBufintRes);
-            break;
-
-        case 8:
             SW_WeatherIn->estYrStart = (TimeInt) inBufintRes;
             break;
 
-        case 9:
+        case 8:
             SW_WeatherIn->estYrEnd = (TimeInt) inBufintRes;
 
-            if (SW_WeatherIn->estWGenCoeffWithDiffYearRange &&
+            if (SW_WeatherIn->estWeathGenCoeff &&
                 SW_WeatherIn->estYrEnd < SW_WeatherIn->estYrStart) {
-
                 LogError(
                     LogInfo,
                     LOGERROR,
@@ -3126,95 +3125,107 @@ void SW_WTH_setup(
             }
             break;
 
-        case 10:
+        case 9:
             SW_WeatherIn->fixWeatherData[idFixMINMAX] = itob(inBufintRes);
             break;
 
-        case 11:
+        case 10:
             SW_WeatherIn->fixWeatherData[idFixPERCENT] = itob(inBufintRes);
             break;
 
-        case 12:
+        case 11:
             SW_WeatherIn->fixWeatherData[idFixMAXRSDS] = itob(inBufintRes);
             break;
 
-        case 13:
+        case 12:
             SW_WeatherIn->use_cloudCoverMonthly = itob(inBufintRes);
             break;
 
-        case 14:
+        case 13:
             SW_WeatherIn->use_windSpeedMonthly = itob(inBufintRes);
             break;
 
-        case 15:
+        case 14:
             SW_WeatherIn->use_humidityMonthly = itob(inBufintRes);
             break;
 
-        case 16:
+        case 15:
             SW_WeatherIn->use_shortWaveRadMonthly = itob(inBufintRes);
             break;
 
-        case 17:
+        case 16:
             SW_WeatherIn->dailyInputFlags[TEMP_MAX] = itob(inBufintRes);
             break;
 
-        case 18:
+        case 17:
             SW_WeatherIn->dailyInputFlags[TEMP_MIN] = itob(inBufintRes);
             break;
 
-        case 19:
+        case 18:
             SW_WeatherIn->dailyInputFlags[PPT] = itob(inBufintRes);
             break;
 
-        case 20:
+        case 19:
             SW_WeatherIn->dailyInputFlags[CLOUD_COV] = itob(inBufintRes);
             break;
 
-        case 21:
+        case 20:
             SW_WeatherIn->dailyInputFlags[WIND_SPEED] = itob(inBufintRes);
             break;
 
-        case 22:
+        case 21:
             SW_WeatherIn->dailyInputFlags[WIND_EAST] = itob(inBufintRes);
             break;
 
-        case 23:
+        case 22:
             SW_WeatherIn->dailyInputFlags[WIND_NORTH] = itob(inBufintRes);
             break;
 
-        case 24:
+        case 23:
             SW_WeatherIn->dailyInputFlags[REL_HUMID] = itob(inBufintRes);
             break;
 
-        case 25:
+        case 24:
             SW_WeatherIn->dailyInputFlags[REL_HUMID_MAX] = itob(inBufintRes);
             break;
 
-        case 26:
+        case 25:
             SW_WeatherIn->dailyInputFlags[REL_HUMID_MIN] = itob(inBufintRes);
             break;
 
-        case 27:
+        case 26:
             SW_WeatherIn->dailyInputFlags[SPEC_HUMID] = itob(inBufintRes);
             break;
 
-        case 28:
+        case 27:
             SW_WeatherIn->dailyInputFlags[TEMP_DEWPOINT] = itob(inBufintRes);
             break;
 
-        case 29:
+        case 28:
             SW_WeatherIn->dailyInputFlags[ACTUAL_VP] = itob(inBufintRes);
             break;
 
-        case 30:
+        case 29:
             SW_WeatherIn->dailyInputFlags[SHORT_WR] = itob(inBufintRes);
             break;
 
-        case 31:
+        case 30:
+            if (inBufintRes < 0 || inBufintRes >= N_DESC_RSDS) {
+                LogError(
+                    LogInfo,
+                    LOGERROR,
+                    "%s : Description of shortwave radiation inputs is '%d' "
+                    "(expected 0, 1, or 2).",
+                    MyFileName,
+                    inBufintRes
+                );
+                goto closeFile;
+            }
+
             SW_WeatherIn->desc_rsds = (unsigned int) inBufintRes;
             break;
 
-        case 32:
+        case 31:
             if (inBufintRes != 0 && inBufintRes != 1) {
                 LogError(
                     LogInfo,

@@ -6201,8 +6201,6 @@ holds basic information about input files and values
 @param[in] estEndYr End year of weather generator coefficient estimation
 (used if "estWeathGenCoeff" is enabled)
 @param[in] estWeathGenCoeff Estimate weather generator coefficients
-@param[in] estWGenCoeffWithDiffYearRange Estimate weather generator
-coefficients using different years than those in the simulation run
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void calc_temporal_weather_indices(
@@ -6214,7 +6212,6 @@ static void calc_temporal_weather_indices(
     TimeInt estEndYr,
     TimeInt lastDoy,
     Bool estWeathGenCoeff,
-    Bool estWGenCoeffWithDiffYearRange,
     LOG_INFO *LogInfo
 ) {
 
@@ -6254,8 +6251,6 @@ static void calc_temporal_weather_indices(
     const TimeInt startWeathYear = SW_PathInputs->ncWeatherInStartEndYrs[0][0];
     const TimeInt endWeathYear =
         SW_PathInputs->ncWeatherInStartEndYrs[numWeathFiles - 1][1];
-    const Bool checkEstRange =
-        (Bool) (estWeathGenCoeff && estWGenCoeffWithDiffYearRange);
 
     ut_system *system;
 
@@ -6264,6 +6259,28 @@ static void calc_temporal_weather_indices(
 
     /* Load unit system database */
     system = ut_read_xml(NULL);
+
+    if ((startYr < startWeathYear || endYr > endWeathYear ||
+         startYr > endWeathYear) ||
+        (estStartYr < startWeathYear || estEndYr > endWeathYear ||
+         estStartYr > endWeathYear)) {
+
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Total weather year range must contain all simulation/estimation "
+            "years. "
+            "Weather range: %u - %u | Simulation range: %u - %u | Estimation "
+            "range: %u - %u",
+            startWeathYear,
+            endWeathYear,
+            startYr,
+            endYr,
+            estStartYr,
+            estEndYr
+        );
+        return;
+    }
 
     /* Get the first available list of input files */
     while (probeIndex == -1) {
@@ -6299,7 +6316,7 @@ static void calc_temporal_weather_indices(
     /* Go through each year and get the indices within the input file(s) */
     for (year = startWeathYear; year <= endWeathYear; year++) {
         if ((year < startYr || year > endYr) &&
-            (!checkEstRange || (year < estStartYr || year > estEndYr))) {
+            (!estWeathGenCoeff || (year < estStartYr || year > estEndYr))) {
 
             continue;
         }
@@ -6411,7 +6428,7 @@ static void calc_temporal_weather_indices(
            at the end of the calculation */
         valDoy1Add = (fmod(timeVals[timeSize - 1], 1.0) == 0.0) ? 0.0 : 0.5;
         valDoy1 = conv_times(system, calTypeUnit, newCalUnit) + valDoy1Add;
-        SW_PathInputs->numDaysInYear[year - startYr] = num_nc_days_in_year(
+        SW_PathInputs->numDaysInYear[year] = num_nc_days_in_year(
             year, lastDoy, lastYear, calIsAllLeap, calIsNoLeap
         );
 
@@ -12905,7 +12922,6 @@ checkForFail:
             SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd,
             SW_Domain->endend,
             SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff,
-            SW_Domain->SW_ConstInfo.WeatherIn.estWGenCoeffWithDiffYearRange,
             LogInfo
         );
         checkReturn(LogInfo->stopRun);
@@ -15242,16 +15258,14 @@ void SW_NCIN_create_mkv_wgen_coeff_files(
     const Bool simDomIsDiscrete = SW_Domain->isSimDomDiscrete;
     const int nSpatialDims = simDomIsDiscrete ? 1 : 2;
     const int nVarDims = nSpatialDims + 1; // + time
-    const Bool diffEstYears =
-        SW_Domain->SW_ConstInfo.WeatherIn.estWGenCoeffWithDiffYearRange;
     const TimeInt estRangeStart = SW_Domain->SW_ConstInfo.WeatherIn.estYrStart;
     const TimeInt estRangeEnd = SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd;
     const IntU nNewGlobAtts = 3;
     double fillVal = NC_FILL_DOUBLE;
     char dirName[MAX_FILENAMESIZE];
     char *freqStr;
-    TimeInt coverageStart = diffEstYears ? estRangeStart : SW_Domain->startyr;
-    TimeInt coverageEnd = diffEstYears ? estRangeEnd : SW_Domain->endyr;
+    TimeInt coverageStart = estRangeStart;
+    TimeInt coverageEnd = estRangeEnd;
     double wetThresholdmm = SW2_WET_LIMIT_CM * 10;
 
     char **fileNames = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov];
@@ -15483,8 +15497,8 @@ void SW_NCIN_store_est_wgen_coeffs(
 
     int fileID = -1;
     const size_t domSize =
-        SW_Domain->domCounts[eSW_InMarkov][0] *
-        (simDomDiscrete ? 1 : SW_Domain->domCounts[eSW_InMarkov][1]);
+        SW_Domain->domCounts[eSW_InDomain][0] *
+        (simDomDiscrete ? 1 : SW_Domain->domCounts[eSW_InDomain][1]);
     size_t nSites = SW_Domain->nActiveSuidsProc;
     size_t *siteIndices = SW_Domain->actSiteIdx[eSW_InDomain];
     size_t offset;
@@ -15502,6 +15516,7 @@ void SW_NCIN_store_est_wgen_coeffs(
         "SW_NCIN_store_est_wgen_coeffs",
         LogInfo
     );
+    checkReturn(LogInfo->stopRun);
 
     for (IntU var = 1; var < nVars; var++) {
         varID = -1;
@@ -15525,6 +15540,10 @@ void SW_NCIN_store_est_wgen_coeffs(
 
         start[nSpatDims] = 0;
         count[nSpatDims] = timeSize;
+
+        for (size_t val = 0; val < MAX_DAYS * domSize; val++) {
+            writeVals[val] = NC_FILL_DOUBLE;
+        }
 
         for (size_t site = 0; site < nSites; site++) {
             const double *const vals[] = {

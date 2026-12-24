@@ -266,6 +266,25 @@ static void init_all_runs(
     }
     checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
 
+    if (SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff) {
+        SW_MKV_handle_wgen_coeffs(
+            SW_Domain,
+            sw_template,
+            SW_Runs,
+            tempVals,
+            nActiveSites,
+            SW2_WET_LIMIT_CM,
+            typeCFTemp,
+            SW_Domain->SW_ConstInfo.WeatherIn.imputeType,
+            imputeSpan,
+            propMissing,
+            siteLogs,
+            main_LogInfo
+        );
+
+        checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
+    }
+
     SW_CTL_prepare_simulation(
         SW_Domain, tempVals, sw_template, SW_Runs, siteLogs, main_LogInfo
     );
@@ -280,22 +299,6 @@ static void init_all_runs(
             );
         }
     }
-
-    SW_MKV_handle_wgen_coeffs(
-        SW_Domain,
-        sw_template,
-        SW_Runs,
-        tempVals,
-        nActiveSites,
-        SW2_WET_LIMIT_CM,
-        typeCFTemp,
-        SW_Domain->SW_ConstInfo.WeatherIn.imputeType,
-        imputeSpan,
-        propMissing,
-        siteLogs,
-        main_LogInfo
-    );
-    checkJumpToLabel(main_LogInfo->stopRun, checkLogs);
 
     if (SW_Domain->rank == ROOT_PROC && EchoInits) {
         // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)

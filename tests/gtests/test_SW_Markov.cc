@@ -15,16 +15,6 @@
 
 using ::testing::HasSubstr;
 
-// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-extern void (*test_mvnorm)(double *, double *, double, double, double, double, double, sw_random_t *, LOG_INFO *);
-extern void (*test_temp_correct_wetdry)(
-    double *, double *, double, double, double, double, double
-);
-extern void (*test_impute_values_mean)(IntU, IntU, double[]);
-extern IntU (*test_count_and_impute_values_mean)(IntU, IntU, double[], Bool);
-
-// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
-
 namespace {
 #if !defined(SWNETCDF)
 void estimate_weather_coefficients(
@@ -205,7 +195,6 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
     const TimeInt midYearWeek = MAX_WEEKS / 2;
     const TimeInt lastWeek = MAX_WEEKS - 1;
 
-    SW_Domain.SW_ConstInfo.WeatherIn.estWGenCoeffWithDiffYearRange = swTRUE;
     SW_Domain.SW_ConstInfo.WeatherIn.estYrStart = 1980;
     SW_Domain.SW_ConstInfo.WeatherIn.estYrEnd = 1990;
 
@@ -399,7 +388,7 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     const TimeInt week = missingTmaxDoy / WKDAYS;
     const TimeInt missingPptDoy = 20;
 
-    const TimeInt wrapWeeks[] = {0, MAX_WEEKS - 1};
+    const TimeInt wrapDoys[] = {0, MAX_DAYS - 1};
     TimeInt wrapDoy;
     TimeInt behindDoy;
     TimeInt forwardDoy;
@@ -513,9 +502,9 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
         weather[year].ppt[missingPptDoy] = originalPpt[year];
     }
 
-    // Verify span-five imputation wraps around both ends of the weekly series
+    // Verify span-five imputation wraps around both ends of the daily series
     for (size_t wrapIdx = 0; wrapIdx < 2; wrapIdx++) {
-        wrapDoy = wrapWeeks[wrapIdx]; // First or last week
+        wrapDoy = wrapDoys[wrapIdx]; // First or last doy
 
         for (TimeInt year = 0; year < nYears; year++) {
             originalPptAtWrapDoy[year] = weather[year].ppt[wrapDoy];
@@ -534,8 +523,8 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
 
         expectedWrappedPptMean = 0.;
         for (TimeInt span = 1; span <= 5; span++) {
-            behindDoy = (wrapDoy + MAX_WEEKS - span) % MAX_WEEKS;
-            forwardDoy = (wrapDoy + span) % MAX_WEEKS;
+            behindDoy = (wrapDoy + MAX_DAYS - span) % MAX_DAYS;
+            forwardDoy = (wrapDoy + span) % MAX_DAYS;
             expectedWrappedPptMean += SW_Run.MarkovIn.avg_ppt[behindDoy] +
                                       SW_Run.MarkovIn.avg_ppt[forwardDoy];
         }

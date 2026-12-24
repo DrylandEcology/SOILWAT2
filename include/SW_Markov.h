@@ -108,6 +108,8 @@ extern void (*test_temp_correct_wetdry)(
     double *, double *, double, double, double, double, double
 );
 extern void (*test_mvnorm)(double *, double *, double, double, double, double, double, sw_random_t *, LOG_INFO *);
+extern void (*test_impute_values_mean)(IntU, IntU, double[]);
+extern IntU (*test_count_and_impute_values_mean)(IntU, IntU, double[], Bool);
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 

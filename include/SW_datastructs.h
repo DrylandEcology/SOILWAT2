@@ -1320,10 +1320,6 @@ typedef struct {
                                           weather generator coefficient value is
                                           missing - "none" or "mean" */
 
-    Bool estWGenCoeffWithDiffYearRange; /**< Use a different year range from the
-                                             simulation year range when
-                                           estimating weather generator
-                                           coefficients */
     TimeInt estYrStart; /**< Start weather generator coefficient year */
     TimeInt estYrEnd;   /**< End weather generator coefficient year */
 } SW_WEATHER_INPUTS;
@@ -1882,6 +1878,7 @@ typedef struct {
     // mkv_prob.in
     Bool *pptMissing;
     Bool yestWet;
+    Bool yestPPTMissing;
     double *doyPPTAvg;
     double *doyPPTSqr;
     size_t *nWetDays;
