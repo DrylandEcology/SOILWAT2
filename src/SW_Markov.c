@@ -2807,6 +2807,7 @@ void SW_MKV_est_weath_gen_coeff(
 
 #if defined(SWNETCDF)
     SW_Domain->SW_PathInputs.weathStartFileIndex = prevWeathFileIndex;
+    SW_NCIN_close_in_files(SW_Domain->SW_PathInputs.openInWeathFileID);
 #endif
 
 freeMem:
