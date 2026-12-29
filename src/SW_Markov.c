@@ -1257,8 +1257,8 @@ static void check_valid_markov_impute(
     const SW_MARKOV_IMPUTE_SERIES series[] = {
         {SW_MarkovIn->wetprob, MAX_DAYS, swTRUE},
         {SW_MarkovIn->dryprob, MAX_DAYS, swTRUE},
-        {SW_MarkovIn->avg_ppt, MAX_DAYS, swFALSE},
-        {SW_MarkovIn->std_ppt, MAX_DAYS, swFALSE},
+        {SW_MarkovIn->avg_ppt, MAX_DAYS, swTRUE},
+        {SW_MarkovIn->std_ppt, MAX_DAYS, swTRUE},
         {SW_MarkovIn->cfxw, MAX_WEEKS, swFALSE},
         {SW_MarkovIn->cfxd, MAX_WEEKS, swFALSE},
         {SW_MarkovIn->cfnw, MAX_WEEKS, swFALSE},
