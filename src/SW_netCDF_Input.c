@@ -6262,8 +6262,9 @@ static void calc_temporal_weather_indices(
 
     if ((startYr < startWeathYear || endYr > endWeathYear ||
          startYr > endWeathYear) ||
-        (estStartYr < startWeathYear || estEndYr > endWeathYear ||
-         estStartYr > endWeathYear)) {
+        (estWeathGenCoeff &&
+         (estStartYr < startWeathYear || estEndYr > endWeathYear ||
+          estStartYr > endWeathYear))) {
 
         LogError(
             LogInfo,
