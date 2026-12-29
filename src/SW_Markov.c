@@ -1237,7 +1237,7 @@ IntU (*test_count_and_impute_values_mean)(IntU, IntU, double[], Bool) =
 @brief Check estimated Markov coefficients for missing values.
 
 When `imputeType` is `"mean"`, imputes missing values in daily and weekly
-coefficient series. Otherwise, logs a warning if any estimated values are
+coefficient series. Otherwise, logs an error if any estimated values are
 missing. Missing-value totals are counted before imputation.
 
 @param[in] imputeType Imputation method; `"mean"` enables mean imputation
@@ -1314,7 +1314,7 @@ static void check_valid_markov_impute(
     if (!imputeTypeMean && (nDaysMissing > 0 || nWeeksMissing > 0)) {
         LogError(
             LogInfo,
-            LOGWARN,
+            LOGERROR,
             "Weather-generator coefficient imputation is disabled. "
             "%u days across %u daily variables and %u weeks across %u weekly "
             "variables have missing values after estimation.",
