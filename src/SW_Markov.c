@@ -2419,8 +2419,6 @@ void SW_MKV_handle_wgen_coeffs(
     LOG_INFO *siteLogs,
     LOG_INFO *mainLogInfo
 ) {
-    char *imputeType = SW_Domain->SW_ConstInfo.WeatherIn.imputeType;
-
 #if !defined(SWNETCDF)
     char *probFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovProb];
     char *covFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovCov];
