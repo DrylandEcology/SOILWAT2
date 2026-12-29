@@ -15604,6 +15604,14 @@ void SW_NCIN_store_est_wgen_coeffs(
             }
         }
 
+#if defined(SWMPI)
+        SW_NC_get_var_identifier(fileID, varName, &varID, LogInfo);
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
+
+        SW_NC_toggle_par_access(fileID, varID, NC_COLLECTIVE, LogInfo);
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
+#endif
+
         SW_NC_write_vals(
             &varID, fileID, varName, writeVals, start, count, LogInfo
         );
