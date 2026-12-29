@@ -405,31 +405,47 @@ typedef struct {
             * organic component = organic matter
      */
 
-    double
-        /* Derived soil characteristics */
-        soilMatric_density[MAX_LAYERS], /* matric soil density of the < 2 mm
-                                           fraction, i.e., gravel component
-                                           excluded, (g/cm3) */
-        soilBulk_density[MAX_LAYERS],   /* bulk soil density of the whole soil,
-                                           i.e., including rock/gravel component,
-                                           (g/cm3) */
-        swcBulk_fieldcap[MAX_LAYERS], /* Soil water content (SWC) corresponding
-                                         to field capacity (SWP = -0.033 MPa)
-                                         [cm] */
-        swcBulk_wiltpt[MAX_LAYERS], /* SWC corresponding to wilting point (SWP =
-                                       -1.5 MPa) [cm] */
-        swcBulk_halfwiltpt[MAX_LAYERS], /* Adjusted half-wilting point used as
-                                           SWC limit for bare-soil evaporation
-                                         */
-        swcBulk_min[MAX_LAYERS],        /* Minimal SWC [cm] */
-        swcBulk_wet[MAX_LAYERS],        /* SWC considered "wet" [cm] */
-        swcBulk_init[MAX_LAYERS], /* Initial SWC for first day of simulation
-                                     [cm] */
-        swcBulk_atSWPcrit[NVEGTYPES][MAX_LAYERS],
-        /* SWC corresponding to critical SWP for transpiration */
+    /* Derived soil characteristics */
 
-        /* Saxton et al. 2006 */
-        swcBulk_saturated[MAX_LAYERS]; /* saturated bulk SWC [cm] */
+    /** matric soil density of the < 2 mm fraction,
+     * i.e., gravel component excluded, (g/cm3) */
+    double soilMatric_density[MAX_LAYERS];
+
+    /** bulk soil density of the whole soil,
+     * i.e., including rock/gravel component, (g/cm3) */
+    double soilBulk_density[MAX_LAYERS];
+
+    /** Soil water content (SWC) corresponding to field capacity
+     * (SWP = -0.033 MPa) [cm] */
+    double swcBulk_fieldcap[MAX_LAYERS];
+
+    /** SWC corresponding to wilting point (SWP = -1.5 MPa) [cm] */
+    double swcBulk_wiltpt[MAX_LAYERS];
+
+    /** Lower SWC limit for bare-soil evaporation estimated from
+     * `max(0.5 * wiltpt, SWC@hygroscopic)` where
+     * `0.5 * wiltpt` is the limit from FAO-56
+     * [@cite allen1998, @cite burt2005JIDE]
+     * (however, it may represent unrealistic extreme SWP) and where
+     * `SWC@hygroscopic` is the SWC at the hygroscopic point
+     * (-10 MPa; e.g., Porporato et al. 2001 [@cite porporato2001AWR])
+     */
+    double swcBulk_halfwiltpt[MAX_LAYERS];
+
+    /** Minimal SWC [cm] */
+    double swcBulk_min[MAX_LAYERS];
+
+    /** SWC considered "wet" [cm] */
+    double swcBulk_wet[MAX_LAYERS];
+
+    /** Initial SWC for first day of simulation [cm] */
+    double swcBulk_init[MAX_LAYERS];
+
+    /** SWC corresponding to critical SWP for transpiration */
+    double swcBulk_atSWPcrit[NVEGTYPES][MAX_LAYERS];
+
+    /** saturated bulk SWC [cm] */
+    double swcBulk_saturated[MAX_LAYERS];
 
     /** Saturated hydraulic conductivity of the bulk soil */
     double ksat[MAX_LAYERS];

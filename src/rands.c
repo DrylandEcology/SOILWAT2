@@ -38,7 +38,7 @@
 /**
 @brief Set the seed of a random number generator.
 
-The sequence produced by a `pcg` random number generator
+The sequence produced by a `pcg` random number generator @cite oneill2014
 (https://github.com/imneme/pcg-c-basic) is determined by two elements:
 (i) an initial state and (ii) a sequence selector (or stream identification).
 
