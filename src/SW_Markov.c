@@ -1548,6 +1548,62 @@ closeFile:
 }
 #endif
 
+
+/**
+@brief Check that estimated weather-generator coefficients contain no missing
+values after imputation
+
+@param[in] SW_MarkovIn Estimated weather-generator coefficients.
+@param[in,out] LogInfo Logging state updated if missing coefficients remain.
+*/
+static void check_wgen_coeffs_missing(
+    SW_MARKOV_INPUTS *SW_MarkovIn, LOG_INFO *LogInfo
+) {
+    const size_t nDailyArrs = 4;
+    const size_t nWeeklyArrs = 9;
+    const double *dailyArrs[] = {
+        SW_MarkovIn->wetprob,
+        SW_MarkovIn->dryprob,
+        SW_MarkovIn->avg_ppt,
+        SW_MarkovIn->std_ppt
+    };
+    const double *weeklyArrs[] = {
+        SW_MarkovIn->cfxw,
+        SW_MarkovIn->cfxd,
+        SW_MarkovIn->cfnw,
+        SW_MarkovIn->cfnd,
+        SW_MarkovIn->tMaxVar,
+        SW_MarkovIn->tMaxMinCovar,
+        SW_MarkovIn->tMinVar,
+        SW_MarkovIn->wTempMax,
+        SW_MarkovIn->wTempMin
+    };
+
+    IntU nMissingVals = 0;
+
+    for (size_t arr = 0; arr < nDailyArrs; arr++) {
+        for (size_t val = 0; val < MAX_DAYS; val++) {
+            nMissingVals += missing(dailyArrs[arr][val]) ? 1 : 0;
+        }
+    }
+
+    for (size_t arr = 0; arr < nWeeklyArrs; arr++) {
+        for (size_t val = 0; val < MAX_WEEKS; val++) {
+            nMissingVals += missing(weeklyArrs[arr][val]) ? 1 : 0;
+        }
+    }
+
+    if (nMissingVals > 0) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Estimated weather generator coefficients contain %u missing "
+            "values after imputation.",
+            nMissingVals
+        );
+    }
+}
+
 /* =================================================== */
 /*             Global Function Definitions             */
 /* --------------------------------------------------- */
@@ -2363,6 +2419,8 @@ void SW_MKV_handle_wgen_coeffs(
     LOG_INFO *siteLogs,
     LOG_INFO *mainLogInfo
 ) {
+    char *imputeType = SW_Domain->SW_ConstInfo.WeatherIn.imputeType;
+
 #if !defined(SWNETCDF)
     char *probFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovProb];
     char *covFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovCov];
@@ -2385,6 +2443,13 @@ void SW_MKV_handle_wgen_coeffs(
         mainLogInfo
     );
     checkReturn(mainLogInfo->stopRun);
+
+    if (Str_CompareI(imputeType, "mean") == 0) {
+        for (size_t site = 0; site < nActiveSites; site++) {
+            check_wgen_coeffs_missing(&SW_Runs[site].MarkovIn, mainLogInfo);
+            checkReturn(mainLogInfo->stopRun);
+        }
+    }
 
 #if defined(SWNETCDF)
     if (SW_Domain->rank == ROOT_PROC) {
@@ -2476,7 +2541,7 @@ correction offsets. Writes estimates to each active site's `MarkovIn`
 structure, then checks the estimates for missing values. When `imputeType` is
 `"mean"`, missing values are imputed from neighboring values in the circular
 daily or weekly series when all required neighbors are present. Other
-`imputeType` values disable imputation and cause a warning if estimates are
+`imputeType` values disable imputation and cause an error if estimates are
 missing. In netCDF mode, weather is read one year at a time and the domain's
 weather-input state may be updated.
 
