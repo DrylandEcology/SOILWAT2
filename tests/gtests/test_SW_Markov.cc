@@ -614,6 +614,7 @@ TEST(WeatherGeneratorTest, WeatherGeneratorRNGSeeding) {
         rng_seed,
         generateWeatherMethod,
         swFALSE,
+        swFALSE,
         SW_PathInput.txtInFiles,
         &LogInfo
     );
@@ -641,6 +642,7 @@ TEST(WeatherGeneratorTest, WeatherGeneratorRNGSeeding) {
         &SW_MarkovIn,
         rng_seed,
         generateWeatherMethod,
+        swFALSE,
         swFALSE,
         SW_PathInput.txtInFiles,
         &LogInfo
@@ -673,6 +675,7 @@ TEST(WeatherGeneratorTest, WeatherGeneratorRNGSeeding) {
         &SW_MarkovIn,
         rng_seed,
         generateWeatherMethod,
+        swFALSE,
         swFALSE,
         SW_PathInput.txtInFiles,
         &LogInfo

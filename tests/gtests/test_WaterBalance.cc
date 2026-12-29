@@ -268,6 +268,7 @@ TEST_F(WaterBalanceFixtureTest, WaterBalanceWithWeatherGeneratorOnly) {
         SW_Run.WeatherIn->rng_seed,
         SW_Run.WeatherIn->generateWeatherMethod,
         swFALSE,
+        swFALSE,
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
@@ -377,6 +378,7 @@ TEST_F(
         &SW_Run.MarkovIn,
         SW_Run.WeatherIn->rng_seed,
         SW_Run.WeatherIn->generateWeatherMethod,
+        swFALSE,
         swFALSE,
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo

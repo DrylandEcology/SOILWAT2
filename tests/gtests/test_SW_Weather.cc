@@ -118,6 +118,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesDays) {
         SW_Run.WeatherIn->rng_seed,
         SW_Run.WeatherIn->generateWeatherMethod,
         swFALSE,
+        swFALSE,
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
@@ -201,6 +202,7 @@ TEST_F(WeatherFixtureTest, WeatherSomeMissingValuesYears) {
         SW_Run.WeatherIn->rng_seed,
         SW_Run.WeatherIn->generateWeatherMethod,
         swFALSE,
+        swFALSE,
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
     );
@@ -267,6 +269,7 @@ TEST_F(WeatherFixtureTest, WeatherWeatherGeneratorOnly) {
         &SW_Run.MarkovIn,
         SW_Run.WeatherIn->rng_seed,
         SW_Run.WeatherIn->generateWeatherMethod,
+        swFALSE,
         swFALSE,
         SW_Domain.SW_PathInputs.txtInFiles,
         &LogInfo
