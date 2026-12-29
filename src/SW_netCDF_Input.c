@@ -7875,7 +7875,7 @@ static void read_stcsm_inputs(
             for (site = 0; site < numDomSites; site++) {
                 siteIdx = keyInIdx[site];
 
-                double *values[][14] = {
+                double *values[][13] = {
                     /* must match possVarNames[eSW_InSpatial] */
                     {&SW_Runs[site].RunIn.ModelRunIn.latitude,
                      &SW_Runs[site].RunIn.ModelRunIn.longitude},
