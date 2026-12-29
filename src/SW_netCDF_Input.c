@@ -7723,6 +7723,9 @@ static void read_stcsm_inputs(
     LOG_INFO *LogInfo
 ) {
     const size_t numDomSites = SW_Domain->nActiveSuidsProc;
+    const Bool needMarkov =
+        (Bool) (SW_Domain->SW_ConstInfo.WeatherIn.generateWeatherMethod == wgMKV
+        );
 
     char ***inVarInfo;
     Bool *readInput;
@@ -7775,7 +7778,7 @@ static void read_stcsm_inputs(
         fIndex = 1;
         numVals = (currKey == eSW_InClimate) ? MAX_MONTHS : 1;
 
-        if (!readInput[0]) {
+        if (!readInput[0] || (currKey == eSW_InMarkov && !needMarkov)) {
             continue;
         }
 
