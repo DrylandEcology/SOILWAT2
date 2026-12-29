@@ -2246,6 +2246,7 @@ void SW_MKV_setup(
     size_t Weather_rng_seed,
     unsigned int Weather_genWeathMethod,
     Bool estWeathGenCoeff,
+    Bool readNCMKVInputs,
     char *txtInFiles[],
     LOG_INFO *LogInfo
 ) {
@@ -2262,15 +2263,15 @@ void SW_MKV_setup(
         return; // Exit function prematurely due to error
     }
 
-    if (probFileExists) {
+    if (probFileExists && !readNCMKVInputs) {
         read_prob = SW_MKV_read_prob(txtInFiles, SW_MarkovIn, LogInfo);
         if (LogInfo->stopRun) {
             return; // Exit function prematurely due to error
         }
     }
 
-#if !defined(SWNETCDF)
-    if (((probFileExists && !read_prob) ||
+    if (!readNCMKVInputs &&
+        ((probFileExists && !read_prob) ||
          (!probFileExists && !estWeathGenCoeff)) &&
         Weather_genWeathMethod == wgMKV) {
 
@@ -2280,22 +2281,19 @@ void SW_MKV_setup(
             "A problem occurred when attempting to read %s.",
             txtInFiles[eMarkovProb]
         );
-    }
-#else
-    (void) Weather_genWeathMethod;
-    (void) estWeathGenCoeff;
-    (void) read_prob;
-#endif
 
-    if (covarFileExists) {
+        return;
+    }
+
+    if (covarFileExists && !readNCMKVInputs) {
         read_cov = SW_MKV_read_cov(txtInFiles, SW_MarkovIn, LogInfo);
         if (LogInfo->stopRun) {
             return; // Exit function prematurely due to error
         }
     }
 
-#if !defined(SWNETCDF)
-    if (((covarFileExists && !read_cov) ||
+    if (!readNCMKVInputs &&
+        ((covarFileExists && !read_cov) ||
          (!covarFileExists && !estWeathGenCoeff)) &&
         Weather_genWeathMethod == wgMKV) {
 
@@ -2306,9 +2304,6 @@ void SW_MKV_setup(
             txtInFiles[eMarkovCov]
         );
     }
-#else
-    (void) read_cov;
-#endif
 }
 
 /**

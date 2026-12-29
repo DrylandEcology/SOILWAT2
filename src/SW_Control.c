@@ -3188,10 +3188,14 @@ void SW_CTL_read_inputs_from_disk(
 #ifdef SWDEBUG
     int debug = 0;
 #endif
+
     Bool readTextInputs = swTRUE;
+    Bool readNCMKVInputs = swFALSE;
+
 #if defined(SWNETCDF)
     readTextInputs =
         (Bool) !SW_Domain->netCDFInput.readInVars[eSW_InWeather][0];
+    readNCMKVInputs = SW_Domain->netCDFInput.readInVars[eSW_InMarkov][0];
 #endif
 
 #ifdef SWDEBUG
@@ -3241,6 +3245,7 @@ void SW_CTL_read_inputs_from_disk(
             sw->WeatherIn->rng_seed,
             sw->WeatherIn->generateWeatherMethod,
             sw->WeatherIn->estWeathGenCoeff,
+            readNCMKVInputs,
             SW_PathInputs->txtInFiles,
             LogInfo
         );

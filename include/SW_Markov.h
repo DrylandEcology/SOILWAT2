@@ -53,6 +53,7 @@ void SW_MKV_setup(
     size_t Weather_rng_seed,
     unsigned int Weather_genWeathMethod,
     Bool estWeathGenCoeff,
+    Bool readNCMKVInputs,
     char *txtInFiles[],
     LOG_INFO *LogInfo
 );
