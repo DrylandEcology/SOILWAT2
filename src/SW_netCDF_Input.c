@@ -47,7 +47,7 @@
 /* Maximum number of variables per input key */
 #define SW_INNMAXVARS 32
 
-/* Indices within `inWeathStrideInfo` for stride years, stride start, and
+/* Indices within `weathStrideInfo` for stride years, stride start, and
    stride end (last year of the weather data set) */
 #define SW_INSTRIDEYR 0
 #define SW_INSTRIDESTART 1
@@ -2603,14 +2603,14 @@ static void check_correct_spatial_config(
 the input variable file
 
 @param[in] inputInfo Attribute information for a specific input variable
-@param[in] inWeathStrideInfo List of stride information for weather variables
+@param[in] weathStrideInfo List of stride information for weather variables
 @param[in] key Current category of input variables being tested
 @param[in] varNum Variable number within the given key
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void check_variable_for_required(
     char ***inputInfo,
-    const int inWeathStrideInfo[],
+    const int weathStrideInfo[],
     int key,
     int varNum,
     LOG_INFO *LogInfo
@@ -2712,8 +2712,8 @@ static void check_variable_for_required(
         }
 
         if (key == eSW_InWeather) {
-            if (inWeathStrideInfo[SW_INSTRIDEYR] > -1) {
-                if (inWeathStrideInfo[SW_INSTRIDESTART] == -1 ||
+            if (weathStrideInfo[SW_INSTRIDEYR] > -1) {
+                if (weathStrideInfo[SW_INSTRIDESTART] == -1 ||
                     strcmp(inputInfo[varNum][INSTPATRN], "NA") == 0) {
 
                     LogError(
@@ -2839,14 +2839,14 @@ input columns and the same values for input columns within a given input key
 
 @param[in] SW_netCDFOut Constant netCDF output file information
 @param[in] inputInfo Attribute information for all input variables
-@param[in] inWeathStrideInfo List of stride information for weather variables
+@param[in] weathStrideInfo List of stride information for weather variables
 @param[in] readInVars Specifies which variables are to be read-in as input
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void check_input_variables(
     SW_NETCDF_OUT *SW_netCDFOut,
     char ****inputInfo,
-    int inWeathStrideInfo[],
+    int weathStrideInfo[],
     Bool *readInVars[],
     LOG_INFO *LogInfo
 ) {
@@ -2867,7 +2867,7 @@ static void check_input_variables(
                     }
 
                     check_variable_for_required(
-                        inputInfo[key], inWeathStrideInfo, key, varNum, LogInfo
+                        inputInfo[key], weathStrideInfo, key, varNum, LogInfo
                     );
                     if (LogInfo->stopRun) {
                         /* Exit function prematurely due to failed test */
@@ -11724,6 +11724,7 @@ void SW_NCIN_close_files(SW_PATH_INPUTS *SW_PathInputs) {
 void SW_NCIN_init_ptrs(SW_NETCDF_IN *SW_netCDFIn) {
     int k;
     int coordNum;
+    int index;
     const int numCoords = 2;
 
     ForEachNCInKey(k) {
@@ -11746,6 +11747,10 @@ void SW_NCIN_init_ptrs(SW_NETCDF_IN *SW_netCDFIn) {
     SW_netCDFIn->domXCoordsProj = NULL;
     SW_netCDFIn->domYCoordsProj = NULL;
     SW_netCDFIn->progVals = NULL;
+
+    for (index = 0; index < SW_NSTRIDEINFO; index++) {
+        SW_netCDFIn->weathStrideInfo[index] = -2;
+    }
 }
 
 void SW_NCIN_deconstruct(SW_NETCDF_IN *SW_netCDFIn) {
@@ -12054,16 +12059,12 @@ void SW_NCIN_deepCopy(
 @param[in] SW_netCDFOut Constant netCDF output file information
 @param[in] SW_PathInputs Struct of type SW_PATH_INPUTS which
     holds basic information about input files and values
-@param[in] startYr Start year of the simulation
-@param[in] endYr End year of the simulation
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_NCIN_read_input_vars(
     SW_NETCDF_IN *SW_netCDFIn,
     SW_NETCDF_OUT *SW_netCDFOut,
     SW_PATH_INPUTS *SW_PathInputs,
-    TimeInt startYr,
-    TimeInt endYr,
     LOG_INFO *LogInfo
 ) {
 
@@ -12104,13 +12105,6 @@ void SW_NCIN_read_input_vars(
     }
 #endif
 
-    /* Locally handle the weather stride information where -2 is
-       the default value so we can tell that the value hasn't been set yet
-
-       0: number of years within a stride
-       1: stride start year
-       2: stride end year (last year of the weather data set) */
-    int inWeathStrideInfo[SW_NSTRIDEINFO] = {-2, -2, -2};
     int tempStrideInfo[SW_NSTRIDEINFO];
 
     const int keyInd = 0;
@@ -12134,6 +12128,11 @@ void SW_NCIN_read_input_vars(
     const int ncStStartInd = 18;
     const int ncStEndInd = 19;
     const int ncStPatInd = 20;
+
+    /* -2 indicates that the weather stride information has not been set yet */
+    for (index = 0; index < SW_NSTRIDEINFO; index++) {
+        SW_netCDFIn->weathStrideInfo[index] = -2;
+    }
     const int ncCalendarInd = 21;
     const int ncVAxisInd = 22;
     const int userComInd = 23;
@@ -12345,16 +12344,17 @@ void SW_NCIN_read_input_vars(
                        set it; once it's set, check to make sure that the
                        succeeding weather input variables have the same
                        stride start/end/number of years */
-                    if (inWeathStrideInfo[0] == -2) {
+                    if (SW_netCDFIn->weathStrideInfo[0] == -2) {
                         for (index = 0; index < SW_NSTRIDEINFO; index++) {
-                            inWeathStrideInfo[index] = tempStrideInfo[index];
+                            SW_netCDFIn->weathStrideInfo[index] =
+                                tempStrideInfo[index];
                         }
                     } else {
-                        if (inWeathStrideInfo[SW_INSTRIDEYR] !=
+                        if (SW_netCDFIn->weathStrideInfo[SW_INSTRIDEYR] !=
                                 tempStrideInfo[SW_INSTRIDEYR] ||
-                            inWeathStrideInfo[SW_INSTRIDESTART] !=
+                            SW_netCDFIn->weathStrideInfo[SW_INSTRIDESTART] !=
                                 tempStrideInfo[SW_INSTRIDESTART] ||
-                            inWeathStrideInfo[SW_INSTRIDEEND] !=
+                            SW_netCDFIn->weathStrideInfo[SW_INSTRIDEEND] !=
                                 tempStrideInfo[SW_INSTRIDEEND]) {
 
                             LogError(
@@ -12505,29 +12505,10 @@ void SW_NCIN_read_input_vars(
     check_input_variables(
         SW_netCDFOut,
         SW_netCDFIn->inVarInfo,
-        inWeathStrideInfo,
+        SW_netCDFIn->weathStrideInfo,
         SW_netCDFIn->readInVars,
         LogInfo
     );
-    if (LogInfo->stopRun) {
-        goto closeFile;
-    }
-
-    if (SW_netCDFIn->readInVars[eSW_InWeather][0]) {
-        generate_weather_filenames(
-            SW_PathInputs->ncInFiles[eSW_InWeather],
-            inWeathStrideInfo,
-            SW_netCDFIn->inVarInfo[eSW_InWeather],
-            startYr,
-            endYr,
-            SW_netCDFIn->readInVars[eSW_InWeather],
-            &SW_PathInputs->ncWeatherInFiles,
-            &SW_PathInputs->ncWeatherInStartEndYrs,
-            &SW_PathInputs->ncNumWeatherInFiles,
-            &SW_PathInputs->weathStartFileIndex,
-            LogInfo
-        );
-    }
 
 closeFile: { CloseFile(&f, LogInfo); }
 }
@@ -12864,6 +12845,44 @@ void SW_NCIN_precalc_lookups(
         SW_Domain->OutDom.netCDFOutput.proj_YAxisName,
         SW_Domain->OutDom.netCDFOutput.proj_XAxisName
     };
+
+    TimeInt lastWeathYr = SW_Domain->endyr;
+
+    if (SW_netCDFIn->readInVars[eSW_InWeather][0]) {
+        if (SW_WeatherIn->estWeathGenCoeff &&
+            SW_WeatherIn->estYrEnd > SW_Domain->endyr) {
+
+            lastWeathYr = SW_WeatherIn->estYrEnd;
+
+            // -1 represents "Inf" or "NA"
+            if (SW_netCDFIn->weathStrideInfo[SW_INSTRIDEYR] == -1 &&
+                SW_netCDFIn->weathStrideInfo[SW_INSTRIDEEND] == -1) {
+                LogError(
+                    LogInfo,
+                    LOGWARN,
+                    "The last year of the weather file is unknown and assumed "
+                    "to be %u (last year used to estimate weather generator "
+                    "coefficients); please provide a value for 'ncStrideEnd'.",
+                    lastWeathYr
+                );
+            }
+        }
+
+        generate_weather_filenames(
+            SW_Domain->SW_PathInputs.ncInFiles[eSW_InWeather],
+            SW_netCDFIn->weathStrideInfo,
+            SW_netCDFIn->inVarInfo[eSW_InWeather],
+            SW_Domain->startyr,
+            lastWeathYr,
+            SW_netCDFIn->readInVars[eSW_InWeather],
+            &SW_Domain->SW_PathInputs.ncWeatherInFiles,
+            &SW_Domain->SW_PathInputs.ncWeatherInStartEndYrs,
+            &SW_Domain->SW_PathInputs.ncNumWeatherInFiles,
+            &SW_Domain->SW_PathInputs.weathStartFileIndex,
+            LogInfo
+        );
+        checkReturn(LogInfo->stopRun);
+    }
 
     if (SW_Domain->rank == ROOT_PROC) {
         read_domain_coordinates(

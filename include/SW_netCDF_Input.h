@@ -214,8 +214,6 @@ void SW_NCIN_read_input_vars(
     SW_NETCDF_IN *SW_netCDFIn,
     SW_NETCDF_OUT *SW_netCDFOut,
     SW_PATH_INPUTS *SW_PathInputs,
-    TimeInt startYr,
-    TimeInt endYr,
     LOG_INFO *LogInfo
 );
 

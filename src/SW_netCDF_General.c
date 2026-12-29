@@ -2856,8 +2856,6 @@ void SW_NC_read(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
         &SW_Domain->netCDFInput,
         &SW_Domain->OutDom.netCDFOutput,
         &SW_Domain->SW_PathInputs,
-        SW_Domain->startyr,
-        SW_Domain->endyr,
         LogInfo
     );
     checkReturn(LogInfo->stopRun);

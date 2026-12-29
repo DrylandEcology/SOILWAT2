@@ -2083,6 +2083,9 @@ typedef struct {
 
     Bool useIndexFile[SW_NINKEYSNC];
 
+    int weathStrideInfo[3]; /**< Weather stride years, start year, and end
+                                 year (initialized to -2) */
+
     sw_converter_t *projCoordConvs[SW_NINKEYSNC][2];
 
     signed char *progVals; /**< A list of progress values from the subdomain
