@@ -7738,7 +7738,6 @@ static void read_stcsm_inputs(
     char *varName;
     nc_type *varTypes;
     nc_type varType;
-    const int numKeys = 4;
     int *varIDs;
     double scaleFactor;
     double addOffset;
@@ -7758,6 +7757,7 @@ static void read_stcsm_inputs(
     const InKeys keys[] = {
         eSW_InSpatial, eSW_InTopo, eSW_InClimate, eSW_InSite, eSW_InMarkov
     };
+    const int numKeys = (int) (sizeof(keys) / sizeof(keys[0]));
     InKeys currKey;
     size_t site;
     size_t siteIdx;
