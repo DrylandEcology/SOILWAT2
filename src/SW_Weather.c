@@ -3673,7 +3673,7 @@ void SW_WTH_read(
             SW_WeatherIn->startYear,
             SW_WeatherIn->n_years,
             SW_WeatherIn->use_weathergenerator_only,
-            SW_WeatherIn->estWeathGenCoeff,
+            swFALSE, // estWeathGenCoeff
             SW_WeatherIn->name_prefix,
             SW_WeatherIn->use_cloudCoverMonthly,
             SW_WeatherIn->use_humidityMonthly,

@@ -2611,8 +2611,9 @@ void SW_MKV_est_weath_gen_coeff(
 
     const TimeInt n_years = nEstYears;
     const TimeInt estStartYr = SW_Domain->SW_ConstInfo.WeatherIn.estYrStart;
-    const Bool useDiffEstYears =
-        (Bool) (SW_Domain->SW_ConstInfo.WeatherIn.estYrStart !=
+    const Bool readEstWeather =
+        (Bool) (SW_Domain->SW_ConstInfo.WeatherIn.use_weathergenerator_only ||
+                SW_Domain->SW_ConstInfo.WeatherIn.estYrStart !=
                     SW_Domain->startyr ||
                 SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd != SW_Domain->endyr);
 
@@ -2649,12 +2650,12 @@ void SW_MKV_est_weath_gen_coeff(
     checkReturn(mainLogInfo->stopRun);
 
 #if defined(SWNETCDF)
-    if (useDiffEstYears) {
+    if (readEstWeather) {
         SW_Domain->SW_PathInputs.weathStartFileIndex = 0;
     }
 #endif
 
-    if (useDiffEstYears && readText) {
+    if (readEstWeather && readText) {
         SW_WTH_allocateAllWeather(&tempAllHist, nEstYears, mainLogInfo);
         if (mainLogInfo->stopRun) {
             goto freeMem;
@@ -2693,7 +2694,7 @@ void SW_MKV_est_weath_gen_coeff(
     for (TimeInt nthYear = 0; nthYear < n_years; nthYear++) {
 #if defined(SWNETCDF)
         if (!readText) {
-            year = useDiffEstYears ?
+            year = readEstWeather ?
                        SW_Domain->SW_ConstInfo.WeatherIn.estYrStart :
                        SW_Domain->SW_ConstInfo.ModelIn.startyr;
             year += nthYear;
@@ -2713,7 +2714,7 @@ void SW_MKV_est_weath_gen_coeff(
                 mainLogInfo
             );
             checkJumpToLabel(mainLogInfo->stopRun, freeMem);
-        } else if (!useDiffEstYears) {
+        } else if (!readEstWeather) {
             for (site = 0; site < nActiveSites; site++) {
                 memcpy(
                     &SW_Runs[site].RunIn.weathRunAllHist[yearIndex],
@@ -2737,9 +2738,9 @@ void SW_MKV_est_weath_gen_coeff(
             yearWeath = &SW_Runs[site].RunIn.weathRunAllHist[yearIndex];
 
 #if defined(SWNETCDF)
-            if (readText && useDiffEstYears) {
+            if (readText && readEstWeather) {
 #else
-            if (useDiffEstYears) {
+            if (readEstWeather) {
 #endif
                 yearWeath = &tempAllHist[nthYear];
             }
