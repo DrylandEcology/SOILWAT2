@@ -10880,8 +10880,6 @@ to convert input data to units the program can understand within the
 @param[in] yearIndex Index of the currently simulated year (base0) relative
 to the first weather year
 @param[in] year Year of weather to read-in
-@param[in] firstUsedYear First year of the active simulation or estimation
-range
 @param[in] readTempPPTOnly Specifies if, when reading the weather,
     we only read max/min temperature and ppt (used for estimating
     weather generator coefficients)
@@ -10900,7 +10898,6 @@ static void read_weather_input(
     sw_converter_t **weathConv,
     TimeInt yearIndex,
     TimeInt year,
-    TimeInt firstUsedYear,
     Bool readTempPPTOnly,
     double *tempVals,
     LOG_INFO *siteLogs,
@@ -11009,8 +11006,7 @@ static void read_weather_input(
            weather year (base0, relative to the first weather year) */
         startYr = weathStartEndYrs[weathFileIndex][0];
         startWeathYear = weathStartEndYrs[0][0];
-        firstUsedYrIdx = ((startYr > firstUsedYear) ? startYr : firstUsedYear) -
-                         startWeathYear;
+        firstUsedYrIdx = startYr - startWeathYear;
         start[timeIndex] = weatherIndices[weathFileIndex][0];
         for (yearIdx = firstUsedYrIdx; yearIdx < yearIndex; yearIdx++) {
             start[timeIndex] += numDaysInYears[yearIdx];
@@ -11355,9 +11351,6 @@ void SW_NCIN_read_inputs(
                 convs[eSW_InWeather],
                 yearIdx,
                 year,
-                callForEstWeathCoeff ?
-                    SW_Domain->SW_ConstInfo.WeatherIn.estYrStart :
-                    SW_Domain->startyr,
                 readTempPPTOnly,
                 tempVals,
                 siteLogs,
