@@ -15,7 +15,20 @@
 7			# Seed random number generator for weather generator (only used if SOILWAT2)
 			# (seed with 0 to use current time)
 
-0                       # Estimate weather generator coefficients from available weather
+0                       # Estimate weather generator coefficients from available weather; observe the following rules of this flag with input files:
+                        # Text-mode
+                            # Flag on  - Input files are not required to be provided, files will then be created (provide all or none)
+                            #                * Skip estimation if all files are provided
+                            # Flag off - All input files must be provided to be read from
+                        # netCDF-mode (NOTE: when dealing with netCDF inputs from `SW2_netCDF_input_variables.tsv`, all inputs, besides the index input, must be on or off)
+                            # Flag on  - Input files are not required to be provided, files will then be created
+                            #                * If `inMarkov` inputs are off, not allowed (error)
+                            #                * If `inMarkov` inputs are on
+                            #                    - All files exist       - Read the input from the netCDF file(s) and no estimation will be done
+                            #                    - Partial inputs exist  - Not allowed (error)
+                            #                    - All files don't exist - Do the estimation and store it to a netCDF file(s)
+                            # Flag off - Inputs will be read from netCDF if all exist, otherwise inputs will be read from text files which must be provided
+
 none                    # Imputation method to use on missing estimated weather generator coefficients if estimation is enabled (options: none - default, mean)
 
 1980                    # Start year of weather generator coefficient estimations of weather coefficients want to mimic

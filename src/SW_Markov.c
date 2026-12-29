@@ -2496,30 +2496,44 @@ void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *mainLogInfo) {
 #endif
 
 #if defined(SWNETCDF)
+    if (!readMkvInputs) {
+        if (estWeathGenCoeff) {
+            LogError(
+                mainLogInfo,
+                LOGERROR,
+                "Cannot estimate/write weather generator coefficients because "
+                "all `inMarkov` inputs are disabled."
+            );
+        }
+
+        return;
+    }
+
     for (int var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
         mkvFile = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov][var];
         anyFileExists = (Bool) (anyFileExists || FileExists(mkvFile));
         allFilesExist = (Bool) (allFilesExist && FileExists(mkvFile));
     }
-
-    if (!readMkvInputs && estWeathGenCoeff) {
-        LogError(
-            mainLogInfo,
-            LOGERROR,
-            "Cannot estimate/write weather generator coefficients because "
-            "all `inMarkov` inputs are disabled."
-        );
-    }
-    checkReturn(mainLogInfo->stopRun);
 #endif
 
     if (estWeathGenCoeff && anyFileExists) {
-        LogError(
-            mainLogInfo,
-            LOGERROR,
-            "At least one Markov input file exists but estimation was "
-            "requested."
-        );
+        if (allFilesExist) {
+            LogError(
+                mainLogInfo,
+                LOGWARN,
+                "All weather generator coefficient files exist and "
+                "estimation is enabled. The requested estimation will not "
+                "occur."
+            );
+            SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff = swFALSE;
+        } else {
+            LogError(
+                mainLogInfo,
+                LOGERROR,
+                "Weather generator coefficient estimation is enabled, but "
+                "not all files are provided."
+            );
+        }
     } else if (!estWeathGenCoeff && !allFilesExist) {
         LogError(
             mainLogInfo,
