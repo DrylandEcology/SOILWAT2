@@ -2442,7 +2442,7 @@ void SW_MKV_handle_wgen_coeffs(
     );
     checkReturn(mainLogInfo->stopRun);
 
-    if (Str_CompareI(imputeType, "mean") == 0) {
+    if (Str_CompareI(imputeType, (char *) "mean") == 0) {
         for (size_t site = 0; site < nActiveSites; site++) {
             check_wgen_coeffs_missing(&SW_Runs[site].MarkovIn, mainLogInfo);
             checkReturn(mainLogInfo->stopRun);

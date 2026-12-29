@@ -24,11 +24,13 @@ void estimate_weather_coefficients(
     char *typeCFTemp,
     char *imputeType,
     IntU imputeSpan,
-    Bool propMissing
+    Bool propMissing,
+    LOG_INFO *siteLogOut
 ) {
-    LOG_INFO siteLog;
+    LOG_INFO localSiteLog;
     LOG_INFO mainLog;
-    sw_init_logs(NULL, &siteLog);
+    LOG_INFO *siteLog = !isnull(siteLogOut) ? siteLogOut : &localSiteLog;
+    sw_init_logs(NULL, siteLog);
     sw_init_logs(NULL, &mainLog);
 
     if (isnull(SW_Run->MarkovIn.wetprob)) {
@@ -47,11 +49,13 @@ void estimate_weather_coefficients(
         imputeType,
         imputeSpan,
         propMissing,
-        &siteLog,
+        siteLog,
         &mainLog
     );
     sw_fail_on_error(ROOT_PROC, &mainLog);
-    sw_fail_on_error(ROOT_PROC, &siteLog);
+    if (isnull(siteLogOut)) {
+        sw_fail_on_error(ROOT_PROC, siteLog);
+    }
 }
 #endif
 
@@ -101,7 +105,8 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromHistoricalWeather) {
         typeCFTemp,
         imputeType,
         0,
-        swFALSE
+        swFALSE,
+        NULL
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.764705, tol);
@@ -205,7 +210,8 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
         typeCFTemp,
         imputeType,
         0,
-        swFALSE
+        swFALSE,
+        NULL
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.85714286, tol);
@@ -245,7 +251,8 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
         typeCFTemp,
         imputeType,
         0,
-        swFALSE
+        swFALSE,
+        NULL
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wetprob[0], 0.85714286, tol);
@@ -344,7 +351,14 @@ TEST_F(
     double dryMinOffset;
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run_Template, &SW_Run, allType, imputeType, 0, swFALSE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        allType,
+        imputeType,
+        0,
+        swFALSE,
+        NULL
     );
     wetMaxOffset = SW_Run.MarkovIn.cfxw[0];
     wetMinOffset = SW_Run.MarkovIn.cfnw[0];
@@ -352,7 +366,14 @@ TEST_F(
     dryMinOffset = SW_Run.MarkovIn.cfnd[0];
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run_Template, &SW_Run, noneType, imputeType, 0, swFALSE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        noneType,
+        imputeType,
+        0,
+        swFALSE,
+        NULL
     );
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxw[0], 0.);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxd[0], 0.);
@@ -360,7 +381,14 @@ TEST_F(
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnd[0], 0.);
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run_Template, &SW_Run, wetType, imputeType, 0, swFALSE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        wetType,
+        imputeType,
+        0,
+        swFALSE,
+        NULL
     );
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxw[0], wetMaxOffset);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnw[0], wetMinOffset);
@@ -368,12 +396,57 @@ TEST_F(
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnd[0], 0.);
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run_Template, &SW_Run, dryType, imputeType, 0, swFALSE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        dryType,
+        imputeType,
+        0,
+        swFALSE,
+        NULL
     );
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxd[0], dryMaxOffset);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnd[0], dryMinOffset);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxw[0], 0.);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnw[0], 0.);
+#endif
+}
+
+TEST_F(WeatherFixtureTest, MissingCoefficientsWithoutImputationLogsError) {
+#if defined(SWMPI)
+    GTEST_SKIP() << "Disabled in SWMPI mode";
+#elif defined(SWNETCDF)
+    GTEST_SKIP() << "Requires text-based weather inputs";
+#else
+    char allType[] = "all";
+    char noImputation[] = "none";
+    const TimeInt missingTmaxDoy = 101;
+    const TimeInt week = missingTmaxDoy / WKDAYS;
+    const TimeInt nYears = SW_Domain.endyr - SW_Domain.startyr + 1;
+    SW_WEATHER_HIST *weather = SW_Run.RunIn.weathRunAllHist;
+    LOG_INFO imputeLog;
+
+    for (TimeInt year = 0; year < nYears; year++) {
+        weather[year].temp_max[missingTmaxDoy] = SW_MISSING;
+    }
+
+    estimate_weather_coefficients(
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        allType,
+        noImputation,
+        0,
+        swTRUE,
+        &imputeLog
+    );
+
+    EXPECT_TRUE(imputeLog.stopRun);
+    EXPECT_THAT(
+        imputeLog.errorMsg,
+        HasSubstr("Weather-generator coefficient imputation is disabled")
+    );
+    EXPECT_TRUE(missing(SW_Run.MarkovIn.wTempMax[week]));
 #endif
 }
 
@@ -403,6 +476,7 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     double expectedPptMean;
     double expectedTmaxMeanSpan5 = 0.;
     double expectedPptMeanSpan5 = 0.;
+    LOG_INFO imputeLog;
 
     // Impute missing maximum temperature at a mid-series week
     // Check both impute spans of size 1 and 5 work
@@ -412,7 +486,19 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     }
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run_Template, &SW_Run, allType, noImputation, 0, swTRUE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        allType,
+        noImputation,
+        0,
+        swTRUE,
+        &imputeLog
+    );
+    EXPECT_TRUE(imputeLog.stopRun);
+    EXPECT_THAT(
+        imputeLog.errorMsg,
+        HasSubstr("Weather-generator coefficient imputation is disabled")
     );
     EXPECT_TRUE(missing(SW_Run.MarkovIn.wTempMax[week]));
 
@@ -432,7 +518,8 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
         allType,
         meanImputation,
         1,
-        swTRUE
+        swTRUE,
+        NULL
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[week], expectedTmaxMean, 1e-6);
@@ -444,7 +531,8 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
         allType,
         meanImputation,
         5,
-        swTRUE
+        swTRUE,
+        NULL
     );
 
     EXPECT_NEAR(SW_Run.MarkovIn.wTempMax[week], expectedTmaxMeanSpan5, 1e-6);
@@ -461,7 +549,19 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     }
 
     estimate_weather_coefficients(
-        &SW_Domain, &SW_Run_Template, &SW_Run, allType, noImputation, 0, swTRUE
+        &SW_Domain,
+        &SW_Run_Template,
+        &SW_Run,
+        allType,
+        noImputation,
+        0,
+        swTRUE,
+        &imputeLog
+    );
+    EXPECT_TRUE(imputeLog.stopRun);
+    EXPECT_THAT(
+        imputeLog.errorMsg,
+        HasSubstr("Weather-generator coefficient imputation is disabled")
     );
     EXPECT_TRUE(missing(SW_Run.MarkovIn.avg_ppt[missingPptDoy]));
 
@@ -481,7 +581,8 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
         allType,
         meanImputation,
         1,
-        swTRUE
+        swTRUE,
+        NULL
     );
     EXPECT_NEAR(SW_Run.MarkovIn.avg_ppt[missingPptDoy], expectedPptMean, 1e-6);
 
@@ -492,7 +593,8 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
         allType,
         meanImputation,
         5,
-        swTRUE
+        swTRUE,
+        NULL
     );
     EXPECT_NEAR(
         SW_Run.MarkovIn.avg_ppt[missingPptDoy], expectedPptMeanSpan5, 1e-6
@@ -517,7 +619,13 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
             allType,
             noImputation,
             0,
-            swTRUE
+            swTRUE,
+            &imputeLog
+        );
+        EXPECT_TRUE(imputeLog.stopRun);
+        EXPECT_THAT(
+            imputeLog.errorMsg,
+            HasSubstr("Weather-generator coefficient imputation is disabled")
         );
         EXPECT_TRUE(missing(SW_Run.MarkovIn.avg_ppt[wrapDoy]));
 
@@ -537,7 +645,8 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
             allType,
             meanImputation,
             5,
-            swTRUE
+            swTRUE,
+            NULL
         );
 
         EXPECT_NEAR(
@@ -707,6 +816,103 @@ TEST(WeatherGeneratorTest, WeatherGeneratorRNGSeeding) {
 
     for (k = 0; k < SW_NINKEYSNC; k++) {
         free(readInVars[k]);
+    }
+}
+
+TEST_F(WeatherFixtureTest, MarkovGeneratesMissingWeatherForOneYear) {
+#if defined(SW_WEEKDAYS) && SW_WEEKDAYS == PENTAD
+    GTEST_SKIP() << "No example weather generator inputs with pentad weeks";
+#endif
+
+    const TimeInt simYear = 1980;
+    const TimeInt nYears = 1;
+    SW_WEATHER_HIST *weather = SW_Run.RunIn.weathRunAllHist;
+
+    const TimeInt expectedDoys[] = {0, 1, 2, 100, 200, 365};
+    const double expectedTempMax[] = {
+        -2.8660870802,
+        -1.3633830972,
+        -2.4736707600,
+        6.3796307422,
+        31.0604221974,
+        7.9619018950
+    };
+    const double expectedTempMin[] = {
+        -20.2916002809,
+        -10.3706424798,
+        -20.4172200589,
+        -6.6374282210,
+        9.6658712438,
+        -2.7408744273
+    };
+    const double expectedPpt[] = {0.2422930029, 0., 0., 0.6537010504, 0., 0.};
+
+    swtest_set_simulation_years(&SW_Domain, simYear, simYear);
+    SW_Run.WeatherIn->generateWeatherMethod = 2;
+
+    SW_MKV_deconstruct(&SW_Run.MarkovIn);
+    SW_MKV_init_ptrs(&SW_Run.MarkovIn);
+    SW_MKV_setup(
+        &SW_Run.MarkovIn,
+        SW_Run.WeatherIn->rng_seed,
+        SW_Run.WeatherIn->generateWeatherMethod,
+        swFALSE,
+        swFALSE,
+        SW_Domain.SW_PathInputs.txtInFiles,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (TimeInt doy = 0; doy < MAX_DAYS; doy++) {
+        weather[0].temp_max[doy] = SW_MISSING;
+        weather[0].temp_min[doy] = SW_MISSING;
+        weather[0].temp_avg[doy] = SW_MISSING;
+        weather[0].ppt[doy] = SW_MISSING;
+        weather[0].cloudcov_daily[doy] = SW_MISSING;
+        weather[0].windspeed_daily[doy] = SW_MISSING;
+        weather[0].r_humidity_daily[doy] = SW_MISSING;
+        weather[0].shortWaveRad[doy] = SW_MISSING;
+        weather[0].actualVaporPressure[doy] = SW_MISSING;
+    }
+    weather[0].finalized = swFALSE;
+
+    SW_WTH_finalize_yearly_weather(
+        &SW_Run.MarkovIn,
+        SW_Run.WeatherIn,
+        weather,
+        &SW_Run.WeatherSim,
+        SW_Domain.SW_ConstInfo.ModelSim.cum_monthdays,
+        SW_Domain.SW_ConstInfo.ModelSim.days_in_month,
+        SW_Domain.SW_ConstInfo.ModelSim.year,
+        nYears,
+        SW_Domain.startstart,
+        SW_Domain.endend,
+        SW_Domain.startyr,
+        SW_Domain.endyr,
+        SW_Run.WeatherSim.trivialScaling,
+        &LogInfo
+    );
+    sw_fail_on_error(ROOT_PROC, &LogInfo);
+
+    for (size_t i = 0; i < sw_length(expectedDoys); i++) {
+        EXPECT_NEAR(
+            weather[0].temp_max[expectedDoys[i]], expectedTempMax[i], 1e-9
+        );
+        EXPECT_NEAR(
+            weather[0].temp_min[expectedDoys[i]], expectedTempMin[i], 1e-9
+        );
+        EXPECT_NEAR(weather[0].ppt[expectedDoys[i]], expectedPpt[i], 1e-9);
+    }
+
+    for (TimeInt doy = 0; doy < Time_get_lastdoy_y(simYear); doy++) {
+        EXPECT_FALSE(missing(weather[0].temp_max[doy]));
+        EXPECT_FALSE(missing(weather[0].temp_min[doy]));
+        EXPECT_FALSE(missing(weather[0].temp_avg[doy]));
+        EXPECT_FALSE(missing(weather[0].ppt[doy]));
+        EXPECT_DOUBLE_EQ(
+            weather[0].temp_avg[doy],
+            (weather[0].temp_max[doy] + weather[0].temp_min[doy]) / 2.
+        );
     }
 }
 
