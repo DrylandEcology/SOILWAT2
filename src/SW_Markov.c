@@ -590,9 +590,12 @@ day of observed weather.
 A day is wet when `ppt` is not missing and exceeds `wetLimitCM`. Wet-day
 precipitation updates the running mean and squared-deviation accumulator.
 Missing precipitation is recorded in `pptMissing`, does not update those
-statistics, and is treated as dry when updating `yestWet`. The function records
-whether the previous day was wet or dry, then updates `yestWet` with the
-current day's classification.
+statistics, and is treated as dry for the next day's previous-day state.
+Valid counts are updated only when both the current and previous
+precipitation values are present and the current day is not the first day of
+the simulation. After updating the transition counts, `yestWet` is set to the
+current day's classification and `yestPPTMissing` records whether the current
+precipitation value is missing.
 
 @param[in] ppt Observed precipitation for the current day.
 @param[in] wetLimitCM Precipitation threshold; a non-missing value strictly
@@ -736,7 +739,7 @@ static void calc_markov_prob_info(
         }
 
         avg_ppt[doy] = std_ppt[doy] = SW_MISSING;
-        if (!setToMissing) {
+        if (!setToMissing && coeffInfo->nYearsValidDefYears[doy] > 0) {
             avg_ppt[doy] = coeffInfo->doyPPTAvg[doy];
             std_ppt[doy] = coeffInfo->doyPPTSqr[doy];
         }
@@ -1078,17 +1081,21 @@ static void calc_markov_covar_info(
         }
 
         wTempMax[week] = wTempMin[week] = SW_MISSING;
-        if (!coeffInfo->wTMaxMissing[week] || removeMissing) {
+        if ((!coeffInfo->wTMaxMissing[week] || removeMissing) &&
+            coeffInfo->nValidDaysWeekMax[week] > 0) {
+
             wTempMax[week] = coeffInfo->wTmax_C[week];
         }
-        if (!coeffInfo->wTMinMissing[week] || removeMissing) {
+        if ((!coeffInfo->wTMinMissing[week] || removeMissing) &&
+            coeffInfo->nValidDaysWeekMax[week] > 0) {
+
             wTempMin[week] = coeffInfo->wTmin_C[week];
         }
 
         cfxw[week] = cfxd[week] = cfnw[week] = cfnd[week] = 0.;
         if (!noneType) {
-            weekMaxAvg = coeffInfo->wTmax_C[week];
-            weekMinAvg = coeffInfo->wTmin_C[week];
+            weekMaxAvg = wTempMax[week];
+            weekMinAvg = wTempMin[week];
 
             if (allType || wetType) {
                 cfxw[week] = cfnw[week] = SW_MISSING;
