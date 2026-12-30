@@ -1776,7 +1776,10 @@ void SW_MKV_today(
     TimeInt week;
     double prob;
     double p;
-    double x;
+    double ppt_avg;
+    double ppt_std;
+    double gammaShape;
+    double gammaScale;
 
 #ifdef SWDEBUG
     if (debug) {
@@ -1797,17 +1800,16 @@ void SW_MKV_today(
        yesterday `dryprob` */
     prob = (GT(*rain, SW2_WET_LIMIT_CM)) ? SW_MarkovIn->wetprob[doy0] :
                                            SW_MarkovIn->dryprob[doy0];
-
     p = RandUni(&SW_MarkovIn->markov_rng);
+
+    *rain = 0.;
     if (LE(p, prob)) {
-        x = RandNorm(
-            SW_MarkovIn->avg_ppt[doy0],
-            SW_MarkovIn->std_ppt[doy0],
-            &SW_MarkovIn->markov_rng
-        );
-        *rain = fmax(0., x);
-    } else {
-        *rain = 0.;
+        ppt_avg = SW_MarkovIn->avg_ppt[doy0];
+        ppt_std = SW_MarkovIn->std_ppt[doy0];
+
+        gammaShape = (ppt_avg / ppt_std) * (ppt_avg / ppt_std);
+        gammaScale = ppt_std * ppt_std / ppt_avg;
+        *rain = RandGamma(gammaShape, gammaScale, &SW_MarkovIn->markov_rng);
     }
 
     if (GT(*rain, SW2_WET_LIMIT_CM)) {

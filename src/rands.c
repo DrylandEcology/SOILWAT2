@@ -422,6 +422,67 @@ double RandNorm(
 }
 
 /**
+@brief Generate a pseudo-random number from a Gamma distribution
+
+This function makes use of the Marsaglia & Tsang algorithm
+(Marsaglia & Tsang 2000 \cite marsaglia2000ATMS)
+
+This function can use recursion to re-call this function with
+a shape value of shape + 1.0. Doxygen does not like recursion and frankly,
+recusion is not necessary here. Instead we can simply
+increment shape by 1 before generating the numbers, then lastly
+multiply the final result by a set variable (i.e., U^(1 / shape),
+U = uniform random number) when the entered shape is less than 1
+
+@param[in] shape Shape of the Gamma distribution
+@param[in] scale Scale of the Gamma distribution
+@param[in,out] rng_seed Random number generator seed used for
+normal and uniform distribution
+
+@return A pseudo-random number along a Gamma distribution
+*/
+double RandGamma(double shape, double scale, sw_random_t *rng_seed) {
+    double uniVal;
+    double normValQuart;
+    double normVal;
+    double boost = 1.;
+    double d;
+    double c;
+    double v;
+
+    if (LE(shape, 0.) || LE(scale, 0.)) {
+        return SW_MISSING;
+    }
+
+    if (LT(shape, 1.)) {
+        uniVal = RandUni(rng_seed);
+
+        boost = pow(uniVal, 1.0 / shape);
+        shape += 1.0;
+    }
+
+    while (swTRUE) {
+        do {
+            d = shape - (1. / 3.);
+            c = 1 / sqrt(9. * d);
+
+            normVal = RandNorm(0., 1., rng_seed);
+            v = 1 + c * normVal;
+        } while (LE(v, 0.));
+
+        v = v * v * v;
+        uniVal = RandUni(rng_seed);
+
+        normValQuart = normVal * normVal * normVal * normVal;
+        if (LT(uniVal, 1. - .0331 * normValQuart) ||
+            LT(log(uniVal), .5 * normVal * normVal + d * (1. - v + log(v)))) {
+
+            return d * v * scale * boost;
+        }
+    }
+}
+
+/**
 @brief Generate a beta random variate.
 
 The beta distribution has two shape parameters \f$a\f$ and \f$b\f$.

@@ -4,6 +4,7 @@
 #include "include/SW_Main_lib.h"    // for sw_fail_on_error, sw_init_logs
 #include "gmock/gmock.h"            // for HasSubstr, MakePredicateFormatte...
 #include "gtest/gtest.h"            // for Test, Message, AssertionResult, T...
+#include <cmath>                    // for isfinite
 #include <stdio.h>                  // for NULL
 
 using ::testing::HasSubstr;
@@ -246,6 +247,56 @@ TEST(RNGTest, RNGNormMeanSD) {
         x11[0] = x11[1];
         x12[0] = x12[1];
     }
+}
+
+TEST(RNGTest, RNGGammaPositiveAndReproducible) {
+    const int n = 10;
+    const double shapes[] = {0.5, 2.0};
+    const double scales[] = {2.0, 0.75};
+    const double expected[2][n] = {
+        {0.574959002,
+         0.040404940,
+         1.205877271,
+         0.018927844,
+         2.494583690,
+         0.131548469,
+         0.825464976,
+         0.471050358,
+         3.175624030,
+         0.480717278},
+        {0.627836058,
+         1.192703439,
+         3.428454119,
+         0.785446419,
+         3.607280947,
+         1.656489833,
+         1.702940478,
+         0.763604543,
+         0.143010961,
+         3.656492615}
+    };
+    sw_random_t rng;
+    double sample;
+
+    for (int i = 0; i < 2; i++) {
+        RandSeed(7u, 1u, &rng);
+
+        for (int j = 0; j < n; j++) {
+            sample = RandGamma(shapes[i], scales[i], &rng);
+
+            EXPECT_TRUE(std::isfinite(sample));
+            EXPECT_GT(sample, 0.0);
+            EXPECT_NEAR(sample, expected[i][j], 1e-9);
+        }
+    }
+}
+
+TEST(RNGTest, RNGGammaInvalidParameters) {
+    sw_random_t rng;
+    RandSeed(7u, 1u, &rng);
+
+    EXPECT_DOUBLE_EQ(SW_MISSING, RandGamma(0.0, 1.0, &rng));
+    EXPECT_DOUBLE_EQ(SW_MISSING, RandGamma(1.0, 0.0, &rng));
 }
 
 // This tests the beta random number generator
