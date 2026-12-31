@@ -2499,9 +2499,8 @@ void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *mainLogInfo) {
     Bool readMkvInputs = SW_Domain->netCDFInput.readInVars[eSW_InMarkov][0];
     Bool anyFileExists = swFALSE;
     Bool allFilesExist = swTRUE;
-    char *mode = (char *) "netCDF";
-
     char *mkvFile;
+    Bool fileExists;
 #else
     char *probFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovProb];
     char *covFile = SW_Domain->SW_PathInputs.txtInFiles[eMarkovCov];
@@ -2527,11 +2526,53 @@ void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *mainLogInfo) {
 
     for (int var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
         mkvFile = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov][var];
-        anyFileExists = (Bool) (anyFileExists || FileExists(mkvFile));
-        allFilesExist = (Bool) (allFilesExist && FileExists(mkvFile));
+        fileExists = FileExists(mkvFile);
+        anyFileExists = (Bool) (anyFileExists || fileExists);
+        allFilesExist = (Bool) (allFilesExist && fileExists);
     }
-#endif
 
+    if (SW_Domain->startSimDay > 1) {
+        if (!allFilesExist) {
+            LogError(
+                mainLogInfo,
+                LOGERROR,
+                "Cannot restart since not all netCDF weather generator "
+                "coefficient files exist."
+            );
+            return;
+        }
+
+        SW_NCIN_check_mkv_time_coverage(SW_Domain, mainLogInfo);
+        checkReturn(mainLogInfo->stopRun);
+
+        LogError(
+            mainLogInfo,
+            LOGWARN,
+            "Restarting with existing weather generator coefficient files. "
+            "Estimation will be disabled."
+        );
+        SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff = swFALSE;
+        return;
+    }
+
+    if (estWeathGenCoeff && anyFileExists) {
+        LogError(
+            mainLogInfo,
+            LOGERROR,
+            "At least one netCDF coefficient file exists. We cannot do "
+            "weather generator coefficient estimation."
+        );
+    } else if (!estWeathGenCoeff && !allFilesExist) {
+        LogError(
+            mainLogInfo,
+            LOGERROR,
+            "Weather generator coefficient estimation is turned off "
+            "but not all netCDF input files were provided."
+        );
+    } else if (!estWeathGenCoeff) {
+        SW_NCIN_check_mkv_time_coverage(SW_Domain, mainLogInfo);
+    }
+#else
     if (estWeathGenCoeff && anyFileExists) {
         if (allFilesExist) {
             LogError(
@@ -2559,6 +2600,7 @@ void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *mainLogInfo) {
             mode
         );
     }
+#endif
 }
 
 /**
