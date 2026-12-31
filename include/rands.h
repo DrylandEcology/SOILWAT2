@@ -38,6 +38,8 @@ float RandUniFloatRange(const float min, const float max, sw_random_t *pcg_rng);
 
 double RandNorm(double mean, double stddev, sw_random_t *pcg_rng);
 
+double RandGamma(double shape, double scale, sw_random_t *rng_seed);
+
 void RandUniList(
     long count,
     long first,
