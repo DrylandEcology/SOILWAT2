@@ -16,7 +16,16 @@
 using ::testing::HasSubstr;
 
 namespace {
-#if !defined(SWNETCDF)
+SW_WEATHER_HIST *estimation_weather(SW_RUN *sw_template, SW_RUN *SW_Run) {
+#if defined(SWNETCDF)
+    (void) SW_Run;
+    return sw_template->RunIn.weathRunAllHist;
+#else
+    (void) sw_template;
+    return SW_Run->RunIn.weathRunAllHist;
+#endif
+}
+
 void estimate_weather_coefficients(
     SW_DOMAIN *SW_Domain,
     SW_RUN *sw_template,
@@ -57,7 +66,6 @@ void estimate_weather_coefficients(
         sw_fail_on_error(ROOT_PROC, siteLog);
     }
 }
-#endif
 
 // Test the SW_MARKOV_INPUTS constructor 'SW_MKV_construct'
 TEST(WeatherGeneratorTest, WeatherGeneratorConstructor) {
@@ -87,9 +95,6 @@ TEST(WeatherGeneratorTest, WeatherGeneratorConstructor) {
 }
 
 TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromHistoricalWeather) {
-#if defined(SWNETCDF)
-    GTEST_SKIP() << "Disabled in SWNETCDF/SWMPI mode";
-#else
     char typeCFTemp[] = "all";
     char imputeType[] = "none";
     const double tol = 1e-6;
@@ -185,13 +190,9 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromHistoricalWeather) {
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[lastWeek], 0.12583055, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[lastWeek], -0.18088141, tol);
 #endif
-#endif
 }
 
 TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
-#if defined(SWNETCDF)
-    GTEST_SKIP() << "Disabled in SWNETCDF/SWMPI mode";
-#else
     char typeCFTemp[] = "all";
     char imputeType[] = "none";
     const double tol = 1e-6;
@@ -331,15 +332,11 @@ TEST_F(WeatherFixtureTest, EstimatesCoefficientsFromDifferentWeatherYearRange) {
     EXPECT_NEAR(SW_Run.MarkovIn.cfnw[lastWeek], -0.6405, tol);
     EXPECT_NEAR(SW_Run.MarkovIn.cfnd[lastWeek], 0.6405, tol);
 #endif
-#endif
 }
 
 TEST_F(
     WeatherFixtureTest, EstimatesCoefficientsWithTemperatureCorrectionModes
 ) {
-#if defined(SWNETCDF)
-    GTEST_SKIP() << "Disabled in SWNETCDF/SWMPI mode";
-#else
     char allType[] = "all";
     char noneType[] = "none";
     char wetType[] = "wet";
@@ -409,21 +406,15 @@ TEST_F(
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnd[0], dryMinOffset);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfxw[0], 0.);
     EXPECT_DOUBLE_EQ(SW_Run.MarkovIn.cfnw[0], 0.);
-#endif
 }
 
 TEST_F(WeatherFixtureTest, MissingCoefficientsWithoutImputationLogsError) {
-#if defined(SWMPI)
-    GTEST_SKIP() << "Disabled in SWMPI mode";
-#elif defined(SWNETCDF)
-    GTEST_SKIP() << "Requires text-based weather inputs";
-#else
     char allType[] = "all";
     char noImputation[] = "none";
     const TimeInt missingTmaxDoy = 101;
     const TimeInt week = missingTmaxDoy / WKDAYS;
     const TimeInt nYears = SW_Domain.endyr - SW_Domain.startyr + 1;
-    SW_WEATHER_HIST *weather = SW_Run.RunIn.weathRunAllHist;
+    SW_WEATHER_HIST *weather = estimation_weather(&SW_Run_Template, &SW_Run);
     LOG_INFO imputeLog;
 
     for (TimeInt year = 0; year < nYears; year++) {
@@ -447,13 +438,9 @@ TEST_F(WeatherFixtureTest, MissingCoefficientsWithoutImputationLogsError) {
         HasSubstr("Weather-generator coefficient imputation is disabled")
     );
     EXPECT_TRUE(missing(SW_Run.MarkovIn.wTempMax[week]));
-#endif
 }
 
 TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
-#if defined(SWNETCDF)
-    GTEST_SKIP() << "Disabled in SWNETCDF/SWMPI mode";
-#else
     char allType[] = "all";
     char noImputation[] = "none";
     char meanImputation[] = "mean";
@@ -466,7 +453,7 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     TimeInt behindDoy;
     TimeInt forwardDoy;
 
-    SW_WEATHER_HIST *weather = SW_Run.RunIn.weathRunAllHist;
+    SW_WEATHER_HIST *weather = estimation_weather(&SW_Run_Template, &SW_Run);
     const TimeInt nYears = SW_Domain.endyr - SW_Domain.startyr + 1;
     double *originalTmax = new double[nYears];
     double *originalPpt = new double[nYears];
@@ -660,7 +647,6 @@ TEST_F(WeatherFixtureTest, ImputesCoefficientsWithMissingTemperatureAndPpt) {
     delete[] originalTmax;
     delete[] originalPpt;
     delete[] originalPptAtWrapDoy;
-#endif
 }
 
 // Check seeding of RNG for weather generator
