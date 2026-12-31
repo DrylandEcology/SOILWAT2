@@ -7694,6 +7694,8 @@ input keys
     for converting and setting into proper location
 @param[out] SW_Runs A list of n active sites of comprehensive structs
 of type SW_RUN containing all information in the simulation
+@param[in,out] siteLogs Site-specific log states used to report missing
+Markov coefficients
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void read_stcsm_inputs(
@@ -7703,6 +7705,7 @@ static void read_stcsm_inputs(
     sw_converter_t ***convs,
     double tempVals[],
     SW_RUN *SW_Runs,
+    LOG_INFO *siteLogs,
     LOG_INFO *LogInfo
 ) {
     const size_t numDomSites = SW_Domain->nActiveSuidsProc;
@@ -7753,6 +7756,7 @@ static void read_stcsm_inputs(
     Bool twoDSpat;
     Bool spatial1D;
     Bool keyHasTime;
+    Bool readMarkovCoeffs = swFALSE;
 
     for (keyNum = 0; keyNum < numKeys; keyNum++) {
         currKey = keys[keyNum];
@@ -7828,7 +7832,9 @@ static void read_stcsm_inputs(
 
             fileName = SW_Domain->SW_PathInputs.ncInFiles[currKey][varNum];
 
-            if (currKey == eSW_InMarkov && !FileExists(fileName)) {
+            if (currKey == eSW_InMarkov &&
+                SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff &&
+                !FileExists(fileName)) {
                 continue;
             }
 
@@ -7846,6 +7852,10 @@ static void read_stcsm_inputs(
                 LogInfo
             );
             checkJumpToLabel(LogInfo->stopRun, closeFile);
+
+            if (currKey == eSW_InMarkov) {
+                readMarkovCoeffs = swTRUE;
+            }
 
             keyHasTime =
                 (Bool) (currKey == eSW_InClimate || currKey == eSW_InMarkov);
@@ -7976,6 +7986,10 @@ static void read_stcsm_inputs(
             nc_close(ncFileID);
             ncFileID = -1;
         }
+    }
+
+    if (readMarkovCoeffs) {
+        SW_MKV_check_wgen_coeffs(SW_Runs, numDomSites, siteLogs);
     }
 
     for (site = 0; site < numDomSites; site++) {
@@ -11327,6 +11341,7 @@ void SW_NCIN_read_inputs(
                 convs,
                 tempVals,
                 SW_Runs,
+                siteLogs,
                 mainLogInfo
             );
             checkJumpToLabel(mainLogInfo->stopRun, handleLogs);
@@ -15221,6 +15236,127 @@ size_t SW_NCIN_calc_dyn_mem(
     }
 
     return totNCInSize;
+}
+
+/**
+@brief Check the required coverage attributes of one Markov file.
+
+@param[in] fileName Existing Markov netCDF input file
+@param[in] startYear Requested first estimation year
+@param[in] endYear Requested last estimation year
+@param[out] LogInfo Logging state updated on file or attribute errors
+*/
+static void check_mkv_file_time_coverage(
+    const char *fileName, TimeInt startYear, TimeInt endYear, LOG_INFO *LogInfo
+) {
+    const char *attNames[] = {"time_coverage_start", "time_coverage_end"};
+    const size_t nTestAtts = sizeof attNames / sizeof attNames[0];
+    const TimeInt expected[] = {startYear, endYear};
+    int fileID = -1;
+    int status;
+    nc_type attType;
+    size_t attLen;
+    unsigned int value;
+
+    SW_NC_open(fileName, NC_NOWRITE, &fileID, LogInfo);
+    checkReturn(LogInfo->stopRun);
+
+    for (size_t i = 0; i < nTestAtts; i++) {
+        status = nc_inq_att(fileID, NC_GLOBAL, attNames[i], &attType, &attLen);
+        if (status == NC_ENOTATT) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Required global attribute '%s' is missing in Markov file "
+                "'%s'.",
+                attNames[i],
+                fileName
+            );
+            break;
+        }
+        if (status != NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Cannot read global attribute '%s' in Markov file '%s'.",
+                attNames[i],
+                fileName
+            );
+            break;
+        }
+        if (attLen != 1 ||
+            (attType != NC_BYTE && attType != NC_UBYTE && attType != NC_SHORT &&
+             attType != NC_USHORT && attType != NC_INT && attType != NC_UINT &&
+             attType != NC_INT64 && attType != NC_UINT64)) {
+
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Global attribute '%s' in Markov file '%s' must have one "
+                "integer value.",
+                attNames[i],
+                fileName
+            );
+            break;
+        }
+
+        status = nc_get_att_uint(fileID, NC_GLOBAL, attNames[i], &value);
+        if (status != NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Cannot read global attribute '%s' in Markov file '%s' as a "
+                "unsigned integer.",
+                attNames[i],
+                fileName
+            );
+            break;
+        }
+        if (value != expected[i]) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Global attribute '%s' in Markov file '%s' is %u. "
+                "The requested estimation years are %u to %u.",
+                attNames[i],
+                fileName,
+                value,
+                startYear,
+                endYear
+            );
+            break;
+        }
+    }
+
+    status = nc_close(fileID);
+    if (status != NC_NOERR && !LogInfo->stopRun) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cannot close Markov file '%s': %s.",
+            fileName,
+            nc_strerror(status)
+        );
+    }
+}
+
+/**
+@brief Check the coverage attributes of all Markov coefficient files.
+
+@param[in] SW_Domain Input paths and requested estimation years
+@param[out] LogInfo Logging state updated on file or attribute errors
+*/
+void SW_NCIN_check_mkv_time_coverage(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
+    char **files = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov];
+    TimeInt startYear = SW_Domain->SW_ConstInfo.WeatherIn.estYrStart;
+    TimeInt endYear = SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd;
+
+    for (IntU var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
+        check_mkv_file_time_coverage(files[var], startYear, endYear, LogInfo);
+        if (LogInfo->stopRun) {
+            return;
+        }
+    }
 }
 
 /**

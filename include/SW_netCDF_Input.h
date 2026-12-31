@@ -313,6 +313,8 @@ size_t SW_NCIN_calc_dyn_mem(
     TimeInt startDoy
 );
 
+void SW_NCIN_check_mkv_time_coverage(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
+
 void SW_NCIN_create_mkv_wgen_coeff_files(
     SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo
 );

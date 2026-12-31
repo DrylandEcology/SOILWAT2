@@ -1550,15 +1550,12 @@ closeFile:
 
 
 /**
-@brief Check that estimated weather-generator coefficients contain no missing
-values after imputation
+@brief Count missing weather-generator coefficients.
 
-@param[in] SW_MarkovIn Estimated weather-generator coefficients.
-@param[in,out] LogInfo Logging state updated if missing coefficients remain.
+@param[in] SW_MarkovIn Weather-generator coefficients.
+@return Number of missing daily and weekly coefficients.
 */
-static void check_wgen_coeffs_missing(
-    SW_MARKOV_INPUTS *SW_MarkovIn, LOG_INFO *LogInfo
-) {
+static IntU count_missing_coeffs(const SW_MARKOV_INPUTS *SW_MarkovIn) {
     const size_t nDailyArrs = 4;
     const size_t nWeeklyArrs = 9;
     const double *dailyArrs[] = {
@@ -1593,14 +1590,35 @@ static void check_wgen_coeffs_missing(
         }
     }
 
-    if (nMissingVals > 0) {
-        LogError(
-            LogInfo,
-            LOGERROR,
-            "Estimated weather generator coefficients contain %u missing "
-            "values after imputation.",
-            nMissingVals
-        );
+    return nMissingVals;
+}
+
+/**
+@brief Mark sites with missing weather-generator coefficients as failed.
+
+@param[in] SW_Runs Site-specific model inputs.
+@param[in] nSites Number of active sites.
+@param[in,out] siteLogs Site-specific logging states.
+*/
+void SW_MKV_check_wgen_coeffs(
+    const SW_RUN *SW_Runs, size_t nSites, LOG_INFO *siteLogs
+) {
+    IntU nMissingVals;
+
+    for (size_t site = 0; site < nSites; site++) {
+        if (siteLogs[site].stopRun) {
+            continue;
+        }
+
+        nMissingVals = count_missing_coeffs(&SW_Runs[site].MarkovIn);
+        if (nMissingVals > 0) {
+            LogError(
+                &siteLogs[site],
+                LOGERROR,
+                "Weather generator coefficients contain %u missing values.",
+                nMissingVals
+            );
+        }
     }
 }
 
@@ -2442,22 +2460,22 @@ void SW_MKV_handle_wgen_coeffs(
     );
     checkReturn(mainLogInfo->stopRun);
 
-    if (Str_CompareI(imputeType, (char *) "mean") == 0) {
-        for (size_t site = 0; site < nActiveSites; site++) {
-            check_wgen_coeffs_missing(&SW_Runs[site].MarkovIn, mainLogInfo);
-            checkReturn(mainLogInfo->stopRun);
-        }
-    }
+    SW_MKV_check_wgen_coeffs(SW_Runs, nActiveSites, siteLogs);
 
 #if defined(SWNETCDF)
+    SW_F_check_site_logs(swFALSE, SW_Domain, siteLogs, mainLogInfo);
+    checkReturn(mainLogInfo->stopRun);
+
     if (SW_Domain->rank == ROOT_PROC) {
         SW_NCIN_create_mkv_wgen_coeff_files(SW_Domain, mainLogInfo);
     }
     checkReturn(mainLogInfo->stopRun);
 
-    SW_NCIN_store_est_wgen_coeffs(SW_Domain, SW_Runs, mainLogInfo);
+    SW_NCIN_store_est_wgen_coeffs(SW_Domain, SW_Runs, siteLogs, mainLogInfo);
 #else
-    create_mkv_text_files(&SW_Runs[0].MarkovIn, fileNames, mainLogInfo);
+    if (nActiveSites > 0 && !siteLogs[0].stopRun) {
+        create_mkv_text_files(&SW_Runs[0].MarkovIn, fileNames, mainLogInfo);
+    }
 #endif
 }
 
