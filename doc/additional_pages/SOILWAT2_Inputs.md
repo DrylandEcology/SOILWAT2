@@ -688,6 +688,35 @@ Go back to the \ref explain_inputs "list of input files"
 See also \ref weather_inputs "weather inputs".
 \verbinclude tests/example/Input/weathsetup.in
 
+### Weather-generator coefficient files
+
+When the Markov weather generator is enabled, the coefficient-estimation
+setting determines whether coefficients are estimated from weather inputs or
+read from existing files:
+
+* **Text mode:** With estimation enabled, if both coefficient files exist,
+  SOILWAT2 reads them, warns, and skips estimation. If neither exists, it
+  estimates the coefficients and creates both files; if only one exists, it
+  stops with an error. With estimation disabled, both files must exist.
+* **netCDF and MPI modes:** The `inMarkov` coefficient variables in
+  `SW2_netCDF_input_variables.tsv` must be enabled or disabled together
+  (the spatial index is separate). When enabled:
+  * On a new run, estimation requires that no coefficient file exists;
+    SOILWAT2 estimates and writes the coefficients. With estimation disabled,
+    all coefficient files must exist and are read.
+  * On a \ref spinup_restarts "restart", all coefficient files must exist.
+    SOILWAT2 reads them, warns, and disables estimation.
+  If `inMarkov` is disabled, estimation is not allowed and coefficients are
+  read from the text files.
+
+Existing netCDF Markov files must have the global integer attributes
+`time_coverage_start` and `time_coverage_end`, matching the requested
+estimation start and end years, respectively. A missing or mismatched
+attribute is an error.
+Missing coefficients read from netCDF or remaining after estimation cause the
+affected site to fail.
+Estimated coefficients for failed sites are not stored.
+
 Go back to the \ref explain_inputs "list of input files"
 <hr>
 

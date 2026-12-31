@@ -1672,7 +1672,6 @@ constant temporal/spatial information for a set of simulation runs
 */
 size_t SW_DOM_calc_dyn_mem(SW_DOMAIN *SW_Domain) {
     const size_t nSites = SW_Domain->nActiveSuidsProc;
-    const TimeInt n_years = SW_Domain->endyr - SW_Domain->startyr + 1;
 
     SW_NETCDF_IN *SW_netCDFIn = &SW_Domain->netCDFInput;
     SW_PATH_INPUTS *SW_PathInputs = &SW_Domain->SW_PathInputs;
@@ -1699,7 +1698,7 @@ size_t SW_DOM_calc_dyn_mem(SW_DOMAIN *SW_Domain) {
     }
 
     totDomSize += SW_NCIN_calc_dyn_mem(
-        SW_netCDFIn, SW_PathInputs, nSites, n_years, SW_Domain->startstart
+        SW_netCDFIn, SW_PathInputs, nSites, SW_Domain->startstart
     );
     totDomSize += SW_NCOUT_calc_output_sizes(SW_Domain);
 

@@ -10,6 +10,7 @@
 #include "include/SW_Defines.h"        // for MAX_FILENAMESIZE, NVEGTYPES
 #include "include/SW_Domain.h"         // for SW_DOM_calc_ncSuid
 #include "include/SW_Files.h"          // for eNCIn
+#include "include/SW_Markov.h"         // for SW2_WET_LIMIT_CM
 #include "include/SW_Model.h"          // for SW_MDL_validate_spatial_info, ...
 #include "include/SW_netCDF_General.h" // for SW_NC_open, SW_NC_get_var_ide...
 #include "include/SW_netCDF_Output.h"  // for SW_NCOUT_calc_weeks
@@ -46,7 +47,7 @@
 /* Maximum number of variables per input key */
 #define SW_INNMAXVARS 32
 
-/* Indices within `inWeathStrideInfo` for stride years, stride start, and
+/* Indices within `weathStrideInfo` for stride years, stride start, and
    stride end (last year of the weather data set) */
 #define SW_INSTRIDEYR 0
 #define SW_INSTRIDESTART 1
@@ -211,7 +212,23 @@ static const char *const swInVarUnits[SW_NINKEYSNC][SW_INNMAXVARS] = {
      "%",      // r_humidity
      "kg m-3", // snow_density
      "1",      // n_rain_per_day
-     "NA"}     // shortWaveRad
+     "NA"},    // shortWaveRad
+
+    /* inMarkov */
+    {"1",      // indexSpatial
+     "1",      // probWetFollowWet
+     "1",      // probWetFollowDry
+     "cm",     // pptAvg
+     "cm",     // pptSD
+     "degC",   // tmaxAvg
+     "degC",   // tminAvg
+     "degC^2", // tmaxVar
+     "degC^2", // tmaxTminCov
+     "degC^2", // tminVar
+     "degC",   // CFTMaxWet
+     "degC",   // CFTMaxDry
+     "degC",   // CFTMinWet
+     "degC"}   // CFTMinDry
 };
 
 /** Values of the column "SW2 variable" of the tsv nc-input file.
@@ -323,7 +340,23 @@ static const char *const possVarNames[SW_NINKEYSNC][SW_INNMAXVARS] = {
      "r_humidity",
      "snow_density",
      "n_rain_per_day",
-     "shortWaveRad"}
+     "shortWaveRad"},
+
+    /* inMarkov */
+    {"indexSpatial",
+     "probWetFollowWet",
+     "probWetFollowDry",
+     "pptAvg",
+     "pptSD",
+     "tmaxAvg",
+     "tminAvg",
+     "tmaxVar",
+     "tmaxTminCov",
+     "tminVar",
+     "CFTMaxWet",
+     "CFTMaxDry",
+     "CFTMinWet",
+     "CFTMinDry"}
 };
 
 
@@ -373,7 +406,7 @@ static const int eiv_vegLAIconv[NVEGTYPES] = {26, 27, 28, 29, 30, 31};
 /* inWeather */
 // static const int eiv_temp_max = 1 + TEMP_MAX;
 // static const int eiv_temp_min = 1 + TEMP_MIN;
-// static const int eiv_ppt = 1 + PPT;
+static const int eiv_ppt = 1 + PPT;
 // static const int eiv_cloudcov = 1 + CLOUD_COV;
 // static const int eiv_windspeed = 1 + WIND_SPEED;
 // static const int eiv_windspeed_east = 1 + WIND_EAST;
@@ -397,6 +430,21 @@ static const int eiv_monthlyShortWaveRad = 6;
 // static const int eiv_AlphaSoilDry = 2;
 // static const int eiv_AlphaSoilSat = 3;
 // static const int eiv_paramSoilAlbedoDarkening = 4;
+
+/* inMarkov */
+// static const int eiv_probWetFollowWet = 1;
+// static const int eiv_probWetFollowDry = 2;
+// static const int eiv_pptAvg = 3;
+// static const int eiv_pptSD = 4;
+// static const int eiv_weeklyTMax = 5;
+// static const int eiv_weeklyTMin = 6;
+// static const int eiv_dailyVarTMax = 7;
+// static const int eiv_dailyCovarTMaxMin = 8;
+// static const int eiv_dailyVarTMin = 9;
+// static const int eiv_CFTMaxWet = 10;
+// static const int eiv_CFTMaxDry = 11;
+// static const int eiv_CFTMinWet = 12;
+// static const int eiv_CFTMinDry = 13;
 /** @} */ // end of documentation of eiv
 
 static const int numPossVarNamesVegWithPFTAxis = 5;
@@ -419,7 +467,8 @@ static const char *const possInKeys[] = {
     "inSite",
     "inVeg",
     "inWeather",
-    "inClimate"
+    "inClimate",
+    "inMarkov"
 };
 
 /** Cache file information */
@@ -2554,14 +2603,14 @@ static void check_correct_spatial_config(
 the input variable file
 
 @param[in] inputInfo Attribute information for a specific input variable
-@param[in] inWeathStrideInfo List of stride information for weather variables
+@param[in] weathStrideInfo List of stride information for weather variables
 @param[in] key Current category of input variables being tested
 @param[in] varNum Variable number within the given key
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void check_variable_for_required(
     char ***inputInfo,
-    const int inWeathStrideInfo[],
+    const int weathStrideInfo[],
     int key,
     int varNum,
     LOG_INFO *LogInfo
@@ -2663,8 +2712,8 @@ static void check_variable_for_required(
         }
 
         if (key == eSW_InWeather) {
-            if (inWeathStrideInfo[SW_INSTRIDEYR] > -1) {
-                if (inWeathStrideInfo[SW_INSTRIDESTART] == -1 ||
+            if (weathStrideInfo[SW_INSTRIDEYR] > -1) {
+                if (weathStrideInfo[SW_INSTRIDESTART] == -1 ||
                     strcmp(inputInfo[varNum][INSTPATRN], "NA") == 0) {
 
                     LogError(
@@ -2760,19 +2809,44 @@ static void check_inputkey_columns(
 }
 
 /**
+@brief Check that all markov inputs are either on or off
+
+@param[in] readInVars Specifies which variables are to be read-in as input
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void test_markov_inputs(const Bool readInVars[], LOG_INFO *LogInfo) {
+    const IntU nVars = numVarsInKey[eSW_InMarkov];
+
+    Bool anyEnabled = readInVars[0];
+
+    for (IntU var = 1; var < nVars; var++) {
+        if (anyEnabled && !readInVars[var + 1]) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "All nc-provided markov inputs must be enabled or disabled "
+                "(excluding index file)."
+            );
+
+            return;
+        }
+    }
+}
+
+/**
 @brief Wrapper function to test all input variables for required
 input columns and the same values for input columns within a given input key
 
 @param[in] SW_netCDFOut Constant netCDF output file information
 @param[in] inputInfo Attribute information for all input variables
-@param[in] inWeathStrideInfo List of stride information for weather variables
+@param[in] weathStrideInfo List of stride information for weather variables
 @param[in] readInVars Specifies which variables are to be read-in as input
 @param[out] LogInfo Holds information on warnings and errors
 */
 static void check_input_variables(
     SW_NETCDF_OUT *SW_netCDFOut,
     char ****inputInfo,
-    int inWeathStrideInfo[],
+    int weathStrideInfo[],
     Bool *readInVars[],
     LOG_INFO *LogInfo
 ) {
@@ -2793,7 +2867,7 @@ static void check_input_variables(
                     }
 
                     check_variable_for_required(
-                        inputInfo[key], inWeathStrideInfo, key, varNum, LogInfo
+                        inputInfo[key], weathStrideInfo, key, varNum, LogInfo
                     );
                     if (LogInfo->stopRun) {
                         /* Exit function prematurely due to failed test */
@@ -2824,6 +2898,13 @@ static void check_input_variables(
             }
             if (LogInfo->stopRun) {
                 return; /* Exit function prematurely due to failed test */
+            }
+
+            if (key == eSW_InMarkov) {
+                test_markov_inputs(readInVars[key], LogInfo);
+                if (LogInfo->stopRun) {
+                    return; /* Exit function prematurely due to failed test */
+                }
             }
         }
     }
@@ -5678,6 +5759,10 @@ static void get_input_coordinates(
 ) {
     const int numReadInDims = 2;
 
+    if (k == eSW_InMarkov && !FileExists(inFileName)) {
+        return;
+    }
+
     if (*ncFileID == -1 && !isnull(inFileName)) {
         SW_NC_open(inFileName, NC_NOWRITE, ncFileID, LogInfo);
         if (LogInfo->stopRun) {
@@ -5943,11 +6028,9 @@ static void get_temporal_vals(
 file-specific indices to know the start/end indices of the temporal
 dimension for weather
 
-@param[out] ncWeatherStartEndIndices Start/end indices for the current
+@param[out] ncWeathYrStartIndex Start/end indices for the current
 weather input file
 @param[in] timeVals List of time values from the current weather input file
-@param[in] numDays A value specifying the number of days within the current
-year we are calculating indices for (base0)
 @param[in] timeSize Time dimension size
 @param[in] target Start temporal value that we will search for to get the
 index
@@ -5956,9 +6039,8 @@ index
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_startend_indices(
-    unsigned int *ncWeatherStartEndIndices,
+    unsigned int *ncWeathYrStartIndex,
     const double *timeVals,
-    unsigned int numDays,
     size_t timeSize,
     double target,
     char *fileName,
@@ -5979,8 +6061,7 @@ static void get_startend_indices(
             left = middle + 1;
         } else {
             /* Set start/end indices */
-            ncWeatherStartEndIndices[0] = middle;
-            ncWeatherStartEndIndices[1] = middle + numDays;
+            *ncWeathYrStartIndex = middle;
 
             return; /* No longer search for results, they were found */
         }
@@ -6111,6 +6192,11 @@ holds basic information about input files and values
 @param[in] startYr Start year of the simulation
 @param[in] endYr End year of the simulation
 @param[in] lastDoy Last day of year in last year of simulation
+@param[in] estStartYr Start year of weather generator coefficient estimation
+(used if "estWeathGenCoeff" is enabled)
+@param[in] estEndYr End year of weather generator coefficient estimation
+(used if "estWeathGenCoeff" is enabled)
+@param[in] estWeathGenCoeff Estimate weather generator coefficients
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void calc_temporal_weather_indices(
@@ -6118,12 +6204,15 @@ static void calc_temporal_weather_indices(
     SW_PATH_INPUTS *SW_PathInputs,
     TimeInt startYr,
     TimeInt endYr,
+    TimeInt estStartYr,
+    TimeInt estEndYr,
     TimeInt lastDoy,
+    Bool estWeathGenCoeff,
     LOG_INFO *LogInfo
 ) {
 
     TimeInt year;
-    unsigned int fileIndex = SW_PathInputs->weathStartFileIndex;
+    unsigned int fileIndex = 0;
     int probeIndex = -1;
     int varIndex = 1;
     unsigned int weatherEnd;
@@ -6149,8 +6238,15 @@ static void calc_temporal_weather_indices(
     Bool lastYear;
     double *timeVals = NULL;
     size_t timeSize = 0;
-    int tempStart = -1;
     char *calOverride = NULL;
+    TimeInt yearIndex;
+
+    const TimeInt nYearsInWeathFiles =
+        SW_PathInputs->ncWeatherInStartEndYrs[numWeathFiles - 1][1] -
+        SW_PathInputs->ncWeatherInStartEndYrs[0][0] + 1;
+    const TimeInt startWeathYear = SW_PathInputs->ncWeatherInStartEndYrs[0][0];
+    const TimeInt endWeathYear =
+        SW_PathInputs->ncWeatherInStartEndYrs[numWeathFiles - 1][1];
 
     ut_system *system;
 
@@ -6159,6 +6255,29 @@ static void calc_temporal_weather_indices(
 
     /* Load unit system database */
     system = ut_read_xml(NULL);
+
+    if ((startYr < startWeathYear || endYr > endWeathYear ||
+         startYr > endWeathYear) ||
+        (estWeathGenCoeff &&
+         (estStartYr < startWeathYear || estEndYr > endWeathYear ||
+          estStartYr > endWeathYear))) {
+
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Total weather year range must contain all simulation/estimation "
+            "years. "
+            "Weather range: %u - %u | Simulation range: %u - %u | Estimation "
+            "range: %u - %u",
+            startWeathYear,
+            endWeathYear,
+            startYr,
+            endYr,
+            estStartYr,
+            estEndYr
+        );
+        return;
+    }
 
     /* Get the first available list of input files */
     while (probeIndex == -1) {
@@ -6178,18 +6297,29 @@ static void calc_temporal_weather_indices(
     hasCalOverride = (Bool) (strcmp(calOverride, "NA") != 0);
 
     SW_NCIN_alloc_weather_indices_years(
-        &SW_PathInputs->ncWeatherStartEndIndices,
-        numWeathFiles,
+        &SW_PathInputs->ncWeathYrStartIndex,
+        nYearsInWeathFiles,
         &SW_PathInputs->numDaysInYear,
-        endYr - startYr + 1,
+        nYearsInWeathFiles,
         LogInfo
     );
     if (LogInfo->stopRun) {
         return; /* Exit function prematurely due to error */
     }
 
+    SW_PathInputs->nYearsWeathToStart = startYr - startWeathYear;
+    SW_PathInputs->nYearsWeathToEstStart = estStartYr - startWeathYear;
+
     /* Go through each year and get the indices within the input file(s) */
-    for (year = startYr; year <= endYr; year++) {
+    for (year = startWeathYear; year <= endWeathYear; year++) {
+        yearIndex = year - startWeathYear;
+
+        if ((year < startYr || year > endYr) &&
+            (!estWeathGenCoeff || (year < estStartYr || year > estEndYr))) {
+
+            continue;
+        }
+
         weatherEnd = SW_PathInputs->ncWeatherInStartEndYrs[fileIndex][1];
         lastYear = (Bool) (year == endYr);
 
@@ -6208,13 +6338,12 @@ static void calc_temporal_weather_indices(
                 goto freeMem;
             }
 
-            SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0] =
-                (unsigned int) tempStart;
-            fileIndex++;
+            while (SW_PathInputs->ncWeatherInStartEndYrs[fileIndex][1] < year) {
+                fileIndex++;
+            }
             nc_close(ncFileID);
 
             ncFileID = -1;
-            tempStart = -1;
         }
 
         fileName = weathInFiles[fileIndex];
@@ -6294,9 +6423,10 @@ static void calc_temporal_weather_indices(
            at the end of the calculation */
         valDoy1Add = (fmod(timeVals[timeSize - 1], 1.0) == 0.0) ? 0.0 : 0.5;
         valDoy1 = conv_times(system, calTypeUnit, newCalUnit) + valDoy1Add;
-        SW_PathInputs->numDaysInYear[year - startYr] = num_nc_days_in_year(
-            year, lastDoy, lastYear, calIsAllLeap, calIsNoLeap
-        );
+        SW_PathInputs->numDaysInYear[year - startWeathYear] =
+            num_nc_days_in_year(
+                year, lastDoy, lastYear, calIsAllLeap, calIsNoLeap
+            );
 
         /* Read the full last year if the files of all weather variables
            provide it (days after EndDoy are needed by annual predictors,
@@ -6320,13 +6450,13 @@ static void calc_temporal_weather_indices(
             }
 
             if (hasFullYear) {
-                SW_PathInputs->numDaysInYear[year - startYr] = fullYearDays;
+                SW_PathInputs->numDaysInYear[year - startWeathYear] =
+                    fullYearDays;
             }
         }
         get_startend_indices(
-            SW_PathInputs->ncWeatherStartEndIndices[fileIndex],
+            &SW_PathInputs->ncWeathYrStartIndex[yearIndex],
             timeVals,
-            SW_PathInputs->numDaysInYear[year - startYr] - 1, /* base0 */
             timeSize,
             valDoy1,
             fileName,
@@ -6338,18 +6468,8 @@ static void calc_temporal_weather_indices(
             goto freeMem;
         }
 
-        if (tempStart == -1) {
-            tempStart =
-                (int) SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0];
-        }
-
         free(timeVals);
         timeVals = NULL;
-    }
-
-    if (tempStart > -1) {
-        SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0] =
-            (unsigned int) tempStart;
     }
 
 freeMem: {
@@ -7553,6 +7673,11 @@ rather than having separate functions, this will specifically read
       snow density, and number of days with rain     (inClimate)
     - Tsoil_constant, alpha_soil_dry, alpha_soil_sat,
       paramSoilAlbedoDarkening                       (inSite)
+    - probWetFollowWet, probWetFollowDry, pptAvg,
+      pptSD, weeklyTMax, weeklyTMin, dailyVarTMax,
+      dailyCovarTMaxMin, dailyCovarTMinMax,
+      dailyVarTMin, CFTMaxWet, CFTMaxDry, CFTMinWet,
+      CFTMinDry                                      (inMarkov)
 
 @important This function handles both defines SWNETCDF without
     SWMPI and SWNETCDF with SWMPI
@@ -7569,18 +7694,24 @@ input keys
     for converting and setting into proper location
 @param[out] SW_Runs A list of n active sites of comprehensive structs
 of type SW_RUN containing all information in the simulation
+@param[in,out] siteLogs Site-specific log states used to report missing
+Markov coefficients
 @param[out] LogInfo Holds information on warnings and errors
 */
-static void read_spatial_topo_climate_site_inputs(
+static void read_stcsm_inputs(
     SW_DOMAIN *SW_Domain,
     size_t spatStart[][NC_DIMS],
     size_t spatCount[][NC_DIMS],
     sw_converter_t ***convs,
     double tempVals[],
     SW_RUN *SW_Runs,
+    LOG_INFO *siteLogs,
     LOG_INFO *LogInfo
 ) {
     const size_t numDomSites = SW_Domain->nActiveSuidsProc;
+    const Bool needMarkov =
+        (Bool) (SW_Domain->SW_ConstInfo.WeatherIn.generateWeatherMethod == wgMKV
+        );
 
     char ***inVarInfo;
     Bool *readInput;
@@ -7597,7 +7728,6 @@ static void read_spatial_topo_climate_site_inputs(
     char *varName;
     nc_type *varTypes;
     nc_type varType;
-    const int numKeys = 4;
     int *varIDs;
     double scaleFactor;
     double addOffset;
@@ -7615,8 +7745,9 @@ static void read_spatial_topo_climate_site_inputs(
 
     double **scaleAddFactors;
     const InKeys keys[] = {
-        eSW_InSpatial, eSW_InTopo, eSW_InClimate, eSW_InSite
+        eSW_InSpatial, eSW_InTopo, eSW_InClimate, eSW_InSite, eSW_InMarkov
     };
+    const int numKeys = (int) (sizeof(keys) / sizeof(keys[0]));
     InKeys currKey;
     size_t site;
     size_t siteIdx;
@@ -7624,6 +7755,8 @@ static void read_spatial_topo_climate_site_inputs(
     size_t stride = 1;
     Bool twoDSpat;
     Bool spatial1D;
+    Bool keyHasTime;
+    Bool readMarkovCoeffs = swFALSE;
 
     for (keyNum = 0; keyNum < numKeys; keyNum++) {
         currKey = keys[keyNum];
@@ -7632,7 +7765,7 @@ static void read_spatial_topo_climate_site_inputs(
         fIndex = 1;
         numVals = (currKey == eSW_InClimate) ? MAX_MONTHS : 1;
 
-        if (!readInput[0]) {
+        if (!readInput[0] || (currKey == eSW_InMarkov && !needMarkov)) {
             continue;
         }
 
@@ -7688,11 +7821,22 @@ static void read_spatial_topo_climate_site_inputs(
             /* Determine how many values we will be reading from the
             variables within this input key */
             if (timeIndex > -1) {
-                count[timeIndex] = MAX_MONTHS;
+                if (currKey == eSW_InMarkov) {
+                    // 5 = last MAX_DAYS variable --> currently std_ppt
+                    count[timeIndex] = (varNum < 5) ? MAX_DAYS : MAX_WEEKS;
+                    numVals = (int) count[timeIndex];
+                } else { // eSW_InClimate
+                    count[timeIndex] = MAX_MONTHS;
+                }
             }
 
-            // ncFileID = openNCFileIDs[currKey][varNum][0];
             fileName = SW_Domain->SW_PathInputs.ncInFiles[currKey][varNum];
+
+            if (currKey == eSW_InMarkov &&
+                SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff &&
+                !FileExists(fileName)) {
+                continue;
+            }
 
             SW_NC_open_mode(fileName, NC_NOWRITE, &ncFileID, LogInfo);
             checkReturn(LogInfo->stopRun);
@@ -7709,9 +7853,14 @@ static void read_spatial_topo_climate_site_inputs(
             );
             checkJumpToLabel(LogInfo->stopRun, closeFile);
 
-            stride = calc_read_offset(
-                (currKey == eSW_InClimate) ? timeIndex : latIndex, 3, count
-            );
+            if (currKey == eSW_InMarkov) {
+                readMarkovCoeffs = swTRUE;
+            }
+
+            keyHasTime =
+                (Bool) (currKey == eSW_InClimate || currKey == eSW_InMarkov);
+            stride =
+                calc_read_offset(keyHasTime ? timeIndex : latIndex, 3, count);
 
             spatial1D = (Bool) (currKey != eSW_InSpatial ||
                                 (!twoDSpat && !isInDomDiscrete));
@@ -7719,7 +7868,7 @@ static void read_spatial_topo_climate_site_inputs(
             for (site = 0; site < numDomSites; site++) {
                 siteIdx = keyInIdx[site];
 
-                double *values[][6] = {
+                double *values[][13] = {
                     /* must match possVarNames[eSW_InSpatial] */
                     {&SW_Runs[site].RunIn.ModelRunIn.latitude,
                      &SW_Runs[site].RunIn.ModelRunIn.longitude},
@@ -7739,7 +7888,22 @@ static void read_spatial_topo_climate_site_inputs(
                     {&SW_Runs[site].RunIn.SiteRunIn.Tsoil_constant,
                      &SW_Runs[site].RunIn.SiteRunIn.alpha_soil_dry,
                      &SW_Runs[site].RunIn.SiteRunIn.alpha_soil_sat,
-                     &SW_Runs[site].RunIn.SiteRunIn.paramSoilAlbedoDarkening}
+                     &SW_Runs[site].RunIn.SiteRunIn.paramSoilAlbedoDarkening},
+
+                    /* must match possVarNames[eSW_InMarkov] */
+                    {SW_Runs[site].MarkovIn.wetprob,
+                     SW_Runs[site].MarkovIn.dryprob,
+                     SW_Runs[site].MarkovIn.avg_ppt,
+                     SW_Runs[site].MarkovIn.std_ppt,
+                     SW_Runs[site].MarkovIn.wTempMax,
+                     SW_Runs[site].MarkovIn.wTempMin,
+                     SW_Runs[site].MarkovIn.tMaxVar,
+                     SW_Runs[site].MarkovIn.tMaxMinCovar,
+                     SW_Runs[site].MarkovIn.tMinVar,
+                     SW_Runs[site].MarkovIn.cfxw,
+                     SW_Runs[site].MarkovIn.cfxd,
+                     SW_Runs[site].MarkovIn.cfnw,
+                     SW_Runs[site].MarkovIn.cfnd}
                 };
 
                 if (!useIndexFile[currKey] && lonIndex > -1 &&
@@ -7754,7 +7918,7 @@ static void read_spatial_topo_climate_site_inputs(
                 }
 
                 tempRead = siteIdx;
-                if (currKey == eSW_InClimate) {
+                if (keyHasTime) {
                     if (lonIndex > -1) {
                         if (timeIndex > latIndex && timeIndex > lonIndex) {
                             tempRead = siteIdx * count[timeIndex];
@@ -7822,6 +7986,10 @@ static void read_spatial_topo_climate_site_inputs(
             nc_close(ncFileID);
             ncFileID = -1;
         }
+    }
+
+    if (readMarkovCoeffs) {
+        SW_MKV_check_wgen_coeffs(SW_Runs, numDomSites, siteLogs);
     }
 
     for (site = 0; site < numDomSites; site++) {
@@ -8434,6 +8602,10 @@ static void get_invar_information(
             } else {
                 fileName =
                     SW_PathInputs->ncWeatherInFiles[varNum][weathFileIndex];
+            }
+
+            if (inKey == eSW_InMarkov && !FileExists(fileName)) {
+                continue;
             }
 
             /* Open file */
@@ -9628,6 +9800,108 @@ static void write_settings_to_cache(
     }
 }
 
+/**
+@brief Create a dimension-variable pair for the time information
+of markov weather generator coefficient information
+
+@param[in] fileID Identifier of the open netCDF file
+@param[in] dimName Name of the time dimension and dimension-variable
+@param[in] timeSize Number of time values in the dimension
+@param[in] deflateLevel Level of deflation used for the created variable
+@param[out] timeDimID Identifier of the time dimension
+@param[out] LogInfo Holds information on warnings and errors
+*/
+static void create_mkv_time_dimvar(
+    int fileID,
+    char *dimName,
+    size_t timeSize,
+    int deflateLevel,
+    int *timeDimID,
+    LOG_INFO *LogInfo
+) {
+    size_t fileTimeSize;
+    int varID = -1;
+
+    double *timeVals = NULL;
+    size_t start = 0;
+    size_t count;
+
+    if (SW_NC_dimExists(dimName, fileID)) {
+        SW_NC_get_dim_identifier(fileID, dimName, timeDimID, LogInfo);
+        if (LogInfo->stopRun) {
+            return;
+        }
+
+        SW_NC_get_dimlen_from_dimid(fileID, *timeDimID, &fileTimeSize, LogInfo);
+        if (LogInfo->stopRun) {
+            return;
+        }
+
+        // Time size can be different for prob and covar
+        // If they are not in the same file, this should not be a problem
+        // However, if they are, they will need to be reported as different
+        // names
+        if (timeSize != fileTimeSize) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Time size mismatch for time dimension %s (expected "
+                "%zu but got %zu).",
+                dimName,
+                timeSize,
+                fileTimeSize
+            );
+
+            return;
+        }
+    } else {
+        SW_NC_create_netCDF_dim(dimName, timeSize, &fileID, timeDimID, LogInfo);
+        if (LogInfo->stopRun) {
+            return;
+        }
+    }
+
+    if (!SW_NC_varExists(fileID, dimName)) {
+        SW_NC_create_netCDF_var(
+            &varID,
+            dimName,
+            timeDimID,
+            &fileID,
+            NC_DOUBLE,
+            1,
+            NULL,
+            deflateLevel,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return;
+        }
+
+        timeVals = (double *) Mem_Calloc(
+            timeSize,
+            sizeof(double),
+            "SW_NCIN_create_mkv_wgen_coeff_files",
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            return;
+        }
+
+        for (size_t timeVal = 0; timeVal < timeSize; timeVal++) {
+            timeVals[timeVal] = (double) (timeVal + 1);
+        }
+
+        count = timeSize;
+        SW_NC_write_vals(
+            &varID, fileID, dimName, timeVals, &start, &count, LogInfo
+        );
+    }
+
+    if (!isnull(timeVals)) {
+        free((void *) timeVals);
+    }
+}
+
 /* =================================================== */
 /*             Global Function Definitions             */
 /* --------------------------------------------------- */
@@ -10604,7 +10878,11 @@ have been created for the input key 'inWeather'
 to convert input data to units the program can understand within the
 "inWeather" input key
 @param[in] yearIndex Index of the currently simulated year (base0) relative
-to the start year of the simulation period
+to the first weather year
+@param[in] year Year of weather to read-in
+@param[in] readTempPPTOnly Specifies if, when reading the weather,
+    we only read max/min temperature and ppt (used for estimating
+    weather generator coefficients)
 @param[in] tempVals A temporary buffer to store any weather variable in
 @param[out] inputs A list of structs of the type SW_RUN_INPUTS that
 will be filled with input
@@ -10619,6 +10897,8 @@ static void read_weather_input(
     SW_WEATHER_INPUTS *SW_WeatherIn,
     sw_converter_t **weathConv,
     TimeInt yearIndex,
+    TimeInt year,
+    Bool readTempPPTOnly,
     double *tempVals,
     LOG_INFO *siteLogs,
     SW_RUN *SW_Runs,
@@ -10635,7 +10915,6 @@ static void read_weather_input(
     int openNum;
     size_t start[3] = {0}; /* Up to three dimensions per variable */
     size_t count[3] = {0}; /* Up to three dimensions per variable */
-    TimeInt year = SW_Domain->SW_ConstInfo.ModelSim.year;
     int fIndex = 1;
     int varID = -1;
     int ncFileID = -1;
@@ -10651,8 +10930,8 @@ static void read_weather_input(
     double **doubleMissVals =
         SW_Domain->SW_PathInputs.doubleMissVals[eSW_InWeather];
     int **dimOrderInVar = SW_Domain->netCDFInput.dimOrderInVar[eSW_InWeather];
-    unsigned int **weatherIndices =
-        SW_Domain->SW_PathInputs.ncWeatherStartEndIndices;
+    unsigned int *startWeathIndex =
+        SW_Domain->SW_PathInputs.ncWeathYrStartIndex;
     double scaleFactor;
     double addOffset;
     int latIndex;
@@ -10664,9 +10943,6 @@ static void read_weather_input(
     double ***tempWeatherHist = NULL;
     size_t writeIndex = 0;
     size_t inIdx;
-    TimeInt startYr;
-    TimeInt firstUsedYrIdx;
-    TimeInt yearIdx;
     Bool spinup = SW_Domain->SW_SpinUp.spinup;
     Bool useIndexFile = SW_Domain->netCDFInput.useIndexFile[eSW_InWeather];
     size_t *actSiteIdx = (useIndexFile) ? SW_Domain->actSiteIdx[eSW_InWeather] :
@@ -10686,7 +10962,7 @@ static void read_weather_input(
     checkJumpToLabel(mainLogInfo->stopRun, freeMem);
 
     for (varNum = fIndex; varNum < numVarsInKey[eSW_InWeather]; varNum++) {
-        if (!readInput[varNum + 1]) {
+        if (!readInput[varNum + 1] || (readTempPPTOnly && varNum > eiv_ppt)) {
             continue;
         }
 
@@ -10714,23 +10990,13 @@ static void read_weather_input(
             weathFileIndex++;
         }
 
-        count[timeIndex] = numDaysInYears[yearIndex];
-
         /* set_read_vals() recognizes NAN and nc-missingness as missing */
         tempVals[MAX_DAYS - 1] = NAN;
 
         varName = inVarInfo[varNum][INNCVARNAME];
 
-        /* `weatherIndices[file][0]` is the position of the first day of the
-           first used year of the file; `numDaysInYears[]` is indexed by
-           simulation year (base0, relative to `SW_Domain->startyr`) */
-        startYr = weathStartEndYrs[weathFileIndex][0];
-        firstUsedYrIdx =
-            (startYr > SW_Domain->startyr) ? startYr - SW_Domain->startyr : 0;
-        start[timeIndex] = weatherIndices[weathFileIndex][0];
-        for (yearIdx = firstUsedYrIdx; yearIdx < yearIndex; yearIdx++) {
-            start[timeIndex] += numDaysInYears[yearIdx];
-        }
+        count[timeIndex] = numDaysInYears[yearIndex];
+        start[timeIndex] = startWeathIndex[yearIndex];
 
         scaleFactor = scaleAddFactors[varNum][0];
         addOffset = scaleAddFactors[varNum][1];
@@ -10849,6 +11115,7 @@ static void read_weather_input(
             SW_WeatherIn->fixWeatherData,
             SW_WeatherIn->isRelHumidInputOverIce,
             tempWeatherHist,
+            readTempPPTOnly,
             SW_Runs[site].RunIn.ModelRunIn.elevation,
             MAX_DAYS * site,
             SW_Runs[site].RunIn.weathRunAllHist,
@@ -10913,7 +11180,7 @@ closeFile:
 /**
 @brief Helper function to allocate weather input file indices
 
-@param[out] ncWeatherStartEndIndices Start/end indices for the current
+@param[out] ncWeathYrStartIndex Start/end indices for the current
 weather input file
 @param[in] numStartEndIndices Number of start/end index pairs
 @param[in] numDaysInYear A list of values specifying the number
@@ -10922,7 +11189,7 @@ of days within every year of the simulation
 @param[out] LogInfo Holds information dealing with logfile output
 */
 void SW_NCIN_alloc_weather_indices_years(
-    unsigned int ***ncWeatherStartEndIndices,
+    unsigned int **ncWeathYrStartIndex,
     unsigned int numStartEndIndices,
     unsigned int **numDaysInYear,
     unsigned int numYears,
@@ -10930,28 +11197,13 @@ void SW_NCIN_alloc_weather_indices_years(
 ) {
     unsigned int index;
 
-    (*ncWeatherStartEndIndices) = (unsigned int **) Mem_Malloc(
-        sizeof(unsigned int *) * numStartEndIndices,
+    (*ncWeathYrStartIndex) = (unsigned int *) Mem_Malloc(
+        sizeof(unsigned int) * numStartEndIndices,
         "SW_NCIN_alloc_weather_indices_years",
         LogInfo
     );
     if (LogInfo->stopRun) {
         return; /* Exit function prematurely due to error */
-    }
-
-    for (index = 0; index < numStartEndIndices; index++) {
-        (*ncWeatherStartEndIndices)[index] = NULL;
-    }
-
-    for (index = 0; index < numStartEndIndices; index++) {
-        (*ncWeatherStartEndIndices)[index] = (unsigned int *) Mem_Malloc(
-            sizeof(unsigned int) * 2,
-            "SW_NCIN_alloc_weather_indices_years",
-            LogInfo
-        );
-        if (LogInfo->stopRun) {
-            return; /* Exit function prematurely due to error */
-        }
     }
 
     (*numDaysInYear) = (unsigned int *) Mem_Malloc(
@@ -10978,7 +11230,15 @@ of type SW_RUN containing all information in the simulation
     temporal/spatial information for a set of simulation runs
 @param[in] readConstInfo A flag specifying if the function must only
 read in inputs values that are constant across time
+@param[in] callForEstWeathCoeff If a call to this function is for the
+purpose of estimating weather generator coefficients
+@param[in] year Year of weather to read-in
+@param[in] yearIdx Year index relative to either the start of the
+simulation or to the start of the estimated range start year
 @param[in] tempVals A temporary buffer to store any variable in
+@param[in] readTempPPTOnly Specifies if, when reading the weather,
+    we only read max/min temperature and ppt (used for estimating
+    weather generator coefficients)
 @param[in] nActiveSites Number of active sites to simulate within a subdomain
 @param[in] newSoils A single (no SWMPI) or a list (SWMPI) of instances of
     SW_SOIL_RUN_INPUTS used as temporary storage when reading inputs
@@ -10990,15 +11250,24 @@ void SW_NCIN_read_inputs(
     SW_RUN *SW_Runs,
     SW_DOMAIN *SW_Domain,
     Bool readConstInfo,
+    Bool callForEstWeathCoeff,
+    TimeInt year,
+    size_t yearIdx,
     double *tempVals,
+    Bool readTempPPTOnly,
     size_t nActiveSites,
     SW_SOIL_RUN_INPUTS *newSoils,
     LOG_INFO *siteLogs,
     LOG_INFO *mainLogInfo
 ) {
+    const TimeInt nYearsWeathToEstStart =
+        SW_Domain->SW_PathInputs.nYearsWeathToEstStart;
+    const TimeInt nYearsWeathToStart =
+        SW_Domain->SW_PathInputs.nYearsWeathToStart;
     const Bool useWeathGenOnly =
         SW_Domain->SW_ConstInfo.WeatherIn.use_weathergenerator_only;
-    const size_t yearIdx = SW_Domain->SW_ConstInfo.ModelSim.yearIdx;
+    const Bool estWeathCoeff =
+        SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff;
     Bool **readInputs = SW_Domain->netCDFInput.readInVars;
     sw_converter_t ***convs = SW_Domain->netCDFInput.uconv;
     Bool readSpatial = readInputs[eSW_InSpatial][0];
@@ -11008,6 +11277,7 @@ void SW_NCIN_read_inputs(
     Bool readVeg = readInputs[eSW_InVeg][0];
     Bool readSoil = readInputs[eSW_InSoil][0];
     Bool readSite = readInputs[eSW_InSite][0];
+    Bool readMarkov = readInputs[eSW_InMarkov][0];
     size_t inIndex = 0;
     Bool fatalError = swTRUE;
     Bool setWeathUsingClimate =
@@ -11042,12 +11312,17 @@ void SW_NCIN_read_inputs(
             }
         }
 
-        if (!useWeathGenOnly) {
+        if (!useWeathGenOnly || (callForEstWeathCoeff && estWeathCoeff)) {
+            yearIdx += callForEstWeathCoeff ? nYearsWeathToEstStart :
+                                              nYearsWeathToStart;
+
             read_weather_input(
                 SW_Domain,
                 &SW_Domain->SW_ConstInfo.WeatherIn,
                 convs[eSW_InWeather],
                 yearIdx,
+                year,
+                readTempPPTOnly,
                 tempVals,
                 siteLogs,
                 SW_Runs,
@@ -11058,14 +11333,15 @@ void SW_NCIN_read_inputs(
 
     if (readConstInfo) {
         /* Inputs that are constant across time */
-        if (readSpatial || readTopo || readClimate || readSite) {
-            read_spatial_topo_climate_site_inputs(
+        if (readSpatial || readTopo || readClimate || readSite || readMarkov) {
+            read_stcsm_inputs(
                 SW_Domain,
                 SW_Domain->domStartIndex,
                 SW_Domain->domCounts,
                 convs,
                 tempVals,
                 SW_Runs,
+                siteLogs,
                 mainLogInfo
             );
             checkJumpToLabel(mainLogInfo->stopRun, handleLogs);
@@ -11183,6 +11459,10 @@ void SW_NCIN_check_input_files(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
                                    fileNames[var] :
                                    SW_Domain->SW_PathInputs
                                        .ncWeatherInFiles[var][weathFileIndex];
+
+                    if (inKey == eSW_InMarkov && !FileExists(fileName)) {
+                        continue;
+                    }
 
                     SW_NC_open_mode(fileName, openMode, fileID, LogInfo);
                     checkJumpToLabel(LogInfo->stopRun, freeMem);
@@ -11410,6 +11690,7 @@ void SW_NCIN_close_files(SW_PATH_INPUTS *SW_PathInputs) {
 void SW_NCIN_init_ptrs(SW_NETCDF_IN *SW_netCDFIn) {
     int k;
     int coordNum;
+    int index;
     const int numCoords = 2;
 
     ForEachNCInKey(k) {
@@ -11432,6 +11713,10 @@ void SW_NCIN_init_ptrs(SW_NETCDF_IN *SW_netCDFIn) {
     SW_netCDFIn->domXCoordsProj = NULL;
     SW_netCDFIn->domYCoordsProj = NULL;
     SW_netCDFIn->progVals = NULL;
+
+    for (index = 0; index < SW_NSTRIDEINFO; index++) {
+        SW_netCDFIn->weathStrideInfo[index] = -2;
+    }
 }
 
 void SW_NCIN_deconstruct(SW_NETCDF_IN *SW_netCDFIn) {
@@ -11740,16 +12025,12 @@ void SW_NCIN_deepCopy(
 @param[in] SW_netCDFOut Constant netCDF output file information
 @param[in] SW_PathInputs Struct of type SW_PATH_INPUTS which
     holds basic information about input files and values
-@param[in] startYr Start year of the simulation
-@param[in] endYr End year of the simulation
 @param[out] LogInfo Holds information on warnings and errors
 */
 void SW_NCIN_read_input_vars(
     SW_NETCDF_IN *SW_netCDFIn,
     SW_NETCDF_OUT *SW_netCDFOut,
     SW_PATH_INPUTS *SW_PathInputs,
-    TimeInt startYr,
-    TimeInt endYr,
     LOG_INFO *LogInfo
 ) {
 
@@ -11790,13 +12071,6 @@ void SW_NCIN_read_input_vars(
     }
 #endif
 
-    /* Locally handle the weather stride information where -2 is
-       the default value so we can tell that the value hasn't been set yet
-
-       0: number of years within a stride
-       1: stride start year
-       2: stride end year (last year of the weather data set) */
-    int inWeathStrideInfo[SW_NSTRIDEINFO] = {-2, -2, -2};
     int tempStrideInfo[SW_NSTRIDEINFO];
 
     const int keyInd = 0;
@@ -11820,6 +12094,11 @@ void SW_NCIN_read_input_vars(
     const int ncStStartInd = 18;
     const int ncStEndInd = 19;
     const int ncStPatInd = 20;
+
+    /* -2 indicates that the weather stride information has not been set yet */
+    for (index = 0; index < SW_NSTRIDEINFO; index++) {
+        SW_netCDFIn->weathStrideInfo[index] = -2;
+    }
     const int ncCalendarInd = 21;
     const int ncVAxisInd = 22;
     const int userComInd = 23;
@@ -12031,16 +12310,17 @@ void SW_NCIN_read_input_vars(
                        set it; once it's set, check to make sure that the
                        succeeding weather input variables have the same
                        stride start/end/number of years */
-                    if (inWeathStrideInfo[0] == -2) {
+                    if (SW_netCDFIn->weathStrideInfo[0] == -2) {
                         for (index = 0; index < SW_NSTRIDEINFO; index++) {
-                            inWeathStrideInfo[index] = tempStrideInfo[index];
+                            SW_netCDFIn->weathStrideInfo[index] =
+                                tempStrideInfo[index];
                         }
                     } else {
-                        if (inWeathStrideInfo[SW_INSTRIDEYR] !=
+                        if (SW_netCDFIn->weathStrideInfo[SW_INSTRIDEYR] !=
                                 tempStrideInfo[SW_INSTRIDEYR] ||
-                            inWeathStrideInfo[SW_INSTRIDESTART] !=
+                            SW_netCDFIn->weathStrideInfo[SW_INSTRIDESTART] !=
                                 tempStrideInfo[SW_INSTRIDESTART] ||
-                            inWeathStrideInfo[SW_INSTRIDEEND] !=
+                            SW_netCDFIn->weathStrideInfo[SW_INSTRIDEEND] !=
                                 tempStrideInfo[SW_INSTRIDEEND]) {
 
                             LogError(
@@ -12191,29 +12471,10 @@ void SW_NCIN_read_input_vars(
     check_input_variables(
         SW_netCDFOut,
         SW_netCDFIn->inVarInfo,
-        inWeathStrideInfo,
+        SW_netCDFIn->weathStrideInfo,
         SW_netCDFIn->readInVars,
         LogInfo
     );
-    if (LogInfo->stopRun) {
-        goto closeFile;
-    }
-
-    if (SW_netCDFIn->readInVars[eSW_InWeather][0]) {
-        generate_weather_filenames(
-            SW_PathInputs->ncInFiles[eSW_InWeather],
-            inWeathStrideInfo,
-            SW_netCDFIn->inVarInfo[eSW_InWeather],
-            startYr,
-            endYr,
-            SW_netCDFIn->readInVars[eSW_InWeather],
-            &SW_PathInputs->ncWeatherInFiles,
-            &SW_PathInputs->ncWeatherInStartEndYrs,
-            &SW_PathInputs->ncNumWeatherInFiles,
-            &SW_PathInputs->weathStartFileIndex,
-            LogInfo
-        );
-    }
 
 closeFile: { CloseFile(&f, LogInfo); }
 }
@@ -12551,6 +12812,44 @@ void SW_NCIN_precalc_lookups(
         SW_Domain->OutDom.netCDFOutput.proj_XAxisName
     };
 
+    TimeInt lastWeathYr = SW_Domain->endyr;
+
+    if (SW_netCDFIn->readInVars[eSW_InWeather][0]) {
+        if (SW_WeatherIn->estWeathGenCoeff &&
+            SW_WeatherIn->estYrEnd > SW_Domain->endyr) {
+
+            lastWeathYr = SW_WeatherIn->estYrEnd;
+
+            // -1 represents "Inf" or "NA"
+            if (SW_netCDFIn->weathStrideInfo[SW_INSTRIDEYR] == -1 &&
+                SW_netCDFIn->weathStrideInfo[SW_INSTRIDEEND] == -1) {
+                LogError(
+                    LogInfo,
+                    LOGWARN,
+                    "The last year of the weather file is unknown and assumed "
+                    "to be %u (last year used to estimate weather generator "
+                    "coefficients); please provide a value for 'ncStrideEnd'.",
+                    lastWeathYr
+                );
+            }
+        }
+
+        generate_weather_filenames(
+            SW_Domain->SW_PathInputs.ncInFiles[eSW_InWeather],
+            SW_netCDFIn->weathStrideInfo,
+            SW_netCDFIn->inVarInfo[eSW_InWeather],
+            SW_Domain->startyr,
+            lastWeathYr,
+            SW_netCDFIn->readInVars[eSW_InWeather],
+            &SW_Domain->SW_PathInputs.ncWeatherInFiles,
+            &SW_Domain->SW_PathInputs.ncWeatherInStartEndYrs,
+            &SW_Domain->SW_PathInputs.ncNumWeatherInFiles,
+            &SW_Domain->SW_PathInputs.weathStartFileIndex,
+            LogInfo
+        );
+        checkReturn(LogInfo->stopRun);
+    }
+
     if (SW_Domain->rank == ROOT_PROC) {
         read_domain_coordinates(
             SW_netCDFIn,
@@ -12614,7 +12913,10 @@ checkForFail:
             &SW_Domain->SW_PathInputs,
             SW_Domain->startyr,
             SW_Domain->endyr,
+            SW_Domain->SW_ConstInfo.WeatherIn.estYrStart,
+            SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd,
             SW_Domain->endend,
+            SW_Domain->SW_ConstInfo.WeatherIn.estWeathGenCoeff,
             LogInfo
         );
         checkReturn(LogInfo->stopRun);
@@ -12645,6 +12947,7 @@ checkForFail:
 #if defined(SWMPI)
     if (SW_Domain->rank == ROOT_PROC) {
 #endif
+
         SW_NCIN_create_indices(SW_Domain, LogInfo);
 #if defined(SWMPI)
     }
@@ -14725,7 +15028,6 @@ SW_NETCDF_IN
 holds basic information about input files and values
 @param[in] nSites Total number of active sites within the process'
 subdomain
-@param[in] n_years Number of years in simulation
 @param[in] startDoy First output day of the first year (StartDoy)
 
 @return Calculated total dynamically-allocated storage used by
@@ -14735,11 +15037,13 @@ size_t SW_NCIN_calc_dyn_mem(
     SW_NETCDF_IN *netCDFInputs,
     SW_PATH_INPUTS *SW_PathInputs,
     size_t nSites,
-    TimeInt n_years,
     TimeInt startDoy
 ) {
     const IntU nDomCoords = 4;
     const IntU nWeathFiles = SW_PathInputs->ncNumWeatherInFiles;
+    const TimeInt nWeathYears =
+        SW_PathInputs->ncWeatherInStartEndYrs[nWeathFiles - 1][0] -
+        SW_PathInputs->ncWeatherInStartEndYrs[0][0] + 1;
 
     size_t totNCInSize = 0;
     size_t strLen;
@@ -14852,12 +15156,13 @@ size_t SW_NCIN_calc_dyn_mem(
 
     // SW_PATH_INPUTS sizes
 
-    // "ncWeatherInStartEndYrs" + "ncWeatherStartEndIndices" values
-    totNCInSize += (size_t) (sizeof(unsigned int) * nWeathFiles *
-                             numVarsInKey[eSW_InWeather] * 2);
+    // "ncWeatherInStartEndYrs" + "ncWeathYrStartIndex" values
+    totNCInSize +=
+        (size_t) (sizeof(unsigned int) * (nWeathFiles + nWeathYears) *
+                  numVarsInKey[eSW_InWeather]);
 
     // "numDaysInYear" values
-    totNCInSize += (n_years * sizeof(unsigned int));
+    totNCInSize += (nWeathYears * sizeof(unsigned int));
 
     // "openInWeathFileID" values
     totNCInSize += (sizeof(int) * numVarsInKey[eSW_InWeather]);
@@ -14931,4 +15236,493 @@ size_t SW_NCIN_calc_dyn_mem(
     }
 
     return totNCInSize;
+}
+
+/**
+@brief Check the required coverage attributes of one Markov file.
+
+@param[in] fileName Existing Markov netCDF input file
+@param[in] startYear Requested first estimation year
+@param[in] endYear Requested last estimation year
+@param[out] LogInfo Logging state updated on file or attribute errors
+*/
+static void check_mkv_file_time_coverage(
+    const char *fileName, TimeInt startYear, TimeInt endYear, LOG_INFO *LogInfo
+) {
+    const char *attNames[] = {"time_coverage_start", "time_coverage_end"};
+    const size_t nTestAtts = sizeof attNames / sizeof attNames[0];
+    const TimeInt expected[] = {startYear, endYear};
+    int fileID = -1;
+    int status;
+    nc_type attType;
+    size_t attLen;
+    unsigned int value;
+
+    SW_NC_open(fileName, NC_NOWRITE, &fileID, LogInfo);
+    checkReturn(LogInfo->stopRun);
+
+    for (size_t i = 0; i < nTestAtts; i++) {
+        status = nc_inq_att(fileID, NC_GLOBAL, attNames[i], &attType, &attLen);
+        if (status == NC_ENOTATT) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Required global attribute '%s' is missing in Markov file "
+                "'%s'.",
+                attNames[i],
+                fileName
+            );
+            break;
+        }
+        if (status != NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Cannot read global attribute '%s' in Markov file '%s'.",
+                attNames[i],
+                fileName
+            );
+            break;
+        }
+        if (attLen != 1 ||
+            (attType != NC_BYTE && attType != NC_UBYTE && attType != NC_SHORT &&
+             attType != NC_USHORT && attType != NC_INT && attType != NC_UINT &&
+             attType != NC_INT64 && attType != NC_UINT64)) {
+
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Global attribute '%s' in Markov file '%s' must have one "
+                "integer value.",
+                attNames[i],
+                fileName
+            );
+            break;
+        }
+
+        status = nc_get_att_uint(fileID, NC_GLOBAL, attNames[i], &value);
+        if (status != NC_NOERR) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Cannot read global attribute '%s' in Markov file '%s' as a "
+                "unsigned integer.",
+                attNames[i],
+                fileName
+            );
+            break;
+        }
+        if (value != expected[i]) {
+            LogError(
+                LogInfo,
+                LOGERROR,
+                "Global attribute '%s' in Markov file '%s' is %u. "
+                "The requested estimation years are %u to %u.",
+                attNames[i],
+                fileName,
+                value,
+                startYear,
+                endYear
+            );
+            break;
+        }
+    }
+
+    status = nc_close(fileID);
+    if (status != NC_NOERR && !LogInfo->stopRun) {
+        LogError(
+            LogInfo,
+            LOGERROR,
+            "Cannot close Markov file '%s': %s.",
+            fileName,
+            nc_strerror(status)
+        );
+    }
+}
+
+/**
+@brief Check the coverage attributes of all Markov coefficient files.
+
+@param[in] SW_Domain Input paths and requested estimation years
+@param[out] LogInfo Logging state updated on file or attribute errors
+*/
+void SW_NCIN_check_mkv_time_coverage(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
+    char **files = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov];
+    TimeInt startYear = SW_Domain->SW_ConstInfo.WeatherIn.estYrStart;
+    TimeInt endYear = SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd;
+
+    for (int var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
+        check_mkv_file_time_coverage(files[var], startYear, endYear, LogInfo);
+        if (LogInfo->stopRun) {
+            return;
+        }
+    }
+}
+
+/**
+@brief Create netCDF input files for estimated weather-generator coefficients.
+
+Creates one file per Markov coefficient variable, including its time and
+spatial dimensions, variable metadata, and fill value.
+
+@param[in] SW_Domain Domain state and paths used to create input files
+@param[in,out] LogInfo Logging state updated on file or metadata errors
+*/
+void SW_NCIN_create_mkv_wgen_coeff_files(
+    SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo
+) {
+    const IntU nVars = numVarsInKey[eSW_InMarkov];
+    const IntU probLastIndex = 4;
+    const Bool simDomIsDiscrete = SW_Domain->isSimDomDiscrete;
+    const int nSpatialDims = simDomIsDiscrete ? 1 : 2;
+    const int nVarDims = nSpatialDims + 1; // + time
+    const TimeInt estRangeStart = SW_Domain->SW_ConstInfo.WeatherIn.estYrStart;
+    const TimeInt estRangeEnd = SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd;
+    const IntU nNewGlobAtts = 3;
+    double fillVal = NC_FILL_DOUBLE;
+    char dirName[MAX_FILENAMESIZE];
+    char *freqStr;
+    TimeInt coverageStart = estRangeStart;
+    TimeInt coverageEnd = estRangeEnd;
+    double wetThresholdmm = SW2_WET_LIMIT_CM * 10;
+
+    char **fileNames = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov];
+
+    int fileID = -1;
+    int varID;
+    char *varName;
+    char *yName;
+    char *xName;
+    char *dimName;
+    Bool isProbVar;
+    size_t timeSize;
+
+    const char *attNames[] = {"units", "long_name", "comment"};
+    const char *attVals[][3] = {
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][1][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][1],
+         "probability that a day is wet if the previous day was wet"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][2][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][2],
+         "probability that a day is wet if the previous day was dry"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][3][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][3],
+         "average amount of precipitation if a day is wet"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][4][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][4],
+         "standard deviation of the amount of precipitation if a day is wet"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][5][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][5],
+         "average daily maximum air temperature"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][6][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][6],
+         "average daily minimum air temperature"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][7][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][7],
+         "variance of daily maximum air temperature"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][8][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][8],
+         "covariance between daily maximum air temperature and daily minimum "
+         "air temperature"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][9][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][9],
+         "variance of daily minimum air temperature"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][10][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][10],
+         "difference in average daily maximum air temperature between wet days "
+         "and all days"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][11][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][11],
+         "difference in average daily maximum air temperature between dry days "
+         "and all days"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][12][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][12],
+         "difference in average daily minimum air temperature between wet days "
+         "and all days"},
+        {SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][13][INVARUNITS],
+         (char *) possVarNames[eSW_InMarkov][13],
+         "difference in average daily minimum air temperature between dry days "
+         "and all days"}
+    };
+    const size_t nStrAtts = sizeof attNames / sizeof attNames[0];
+
+    // At most [y, x, t]
+    int dimIDs[3] = {-1, -1, -1};
+    int probTimeID;
+    int covarTimeID;
+
+    char *newGlobAttNames[] = {
+        (char *) "time_coverage_start",
+        (char *) "time_coverage_end",
+        (char *) "wet_day_threshold_mm"
+    };
+
+    int newGlobAttTypes[] = {NC_UINT, NC_UINT, NC_DOUBLE};
+    void *newGlobAttVals[] = {
+        (void *) &coverageStart, (void *) &coverageEnd, (void *) &wetThresholdmm
+    };
+
+    for (IntU var = 1; var < nVars; var++) {
+        if (FileExists(fileNames[var])) {
+            SW_NC_open(fileNames[var], NC_WRITE, &fileID, LogInfo);
+        } else {
+            DirName(fileNames[var], dirName, LogInfo);
+            if (LogInfo->stopRun) {
+                return;
+            }
+
+            if (!DirExists(dirName)) {
+                MkDir(dirName, LogInfo);
+                if (LogInfo->stopRun) {
+                    return;
+                }
+            }
+
+            freqStr = (var <= probLastIndex) ? (char *) "day" : (char *) "week";
+            SW_NC_create_template(
+                SW_Domain->isSimDomDiscrete,
+                SW_Domain->SW_PathInputs.ncInFiles[eSW_InDomain][0],
+                fileNames[var],
+                &fileID,
+                swTRUE,
+                freqStr,
+                swFALSE,
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                goto closeFile;
+            }
+
+            for (IntU att = 0; att < nNewGlobAtts; att++) {
+                SW_NC_write_att(
+                    newGlobAttNames[att],
+                    newGlobAttVals[att],
+                    NC_GLOBAL,
+                    fileID,
+                    1,
+                    newGlobAttTypes[att],
+                    LogInfo
+                );
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
+            }
+        }
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
+
+        isProbVar = (Bool) (var <= probLastIndex);
+        timeSize = isProbVar ? MAX_DAYS : MAX_WEEKS;
+        dimName = SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][var][INTAXIS];
+
+        create_mkv_time_dimvar(
+            fileID,
+            dimName,
+            timeSize,
+            1,
+            isProbVar ? &probTimeID : &covarTimeID,
+            LogInfo
+        );
+        if (LogInfo->stopRun) {
+            goto closeFile;
+        }
+
+        yName = SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][var][INYAXIS];
+        xName = SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][var][INXAXIS];
+        for (int spatDim = 0; spatDim < nSpatialDims; spatDim++) {
+            if (simDomIsDiscrete) {
+                dimName = SW_Domain->OutDom.netCDFOutput.siteName;
+            } else {
+                dimName = (spatDim == 0) ? yName : xName;
+            }
+
+            SW_NC_get_dim_identifier(
+                fileID, dimName, &dimIDs[spatDim], LogInfo
+            );
+            if (LogInfo->stopRun) {
+                goto closeFile;
+            }
+        }
+
+        varName =
+            SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][var][INNCVARNAME];
+        dimIDs[nSpatialDims] = isProbVar ? probTimeID : covarTimeID;
+        if (!SW_NC_varExists(fileID, varName)) {
+            SW_NC_create_netCDF_var(
+                &varID,
+                varName,
+                dimIDs,
+                &fileID,
+                NC_DOUBLE,
+                nVarDims,
+                NULL,
+                1,
+                LogInfo
+            );
+            if (LogInfo->stopRun) {
+                goto closeFile;
+            }
+
+            for (size_t att = 0; att < nStrAtts; att++) {
+                SW_NC_write_string_att(
+                    attNames[att], attVals[var - 1][att], varID, fileID, LogInfo
+                );
+                if (LogInfo->stopRun) {
+                    goto closeFile;
+                }
+            }
+
+            SW_NC_write_att(
+                "_FillValue", &fillVal, varID, fileID, 1, NC_DOUBLE, LogInfo
+            );
+            if (LogInfo->stopRun) {
+                goto closeFile;
+            }
+        }
+
+
+        nc_close(fileID);
+        fileID = -1;
+    }
+
+closeFile:
+    if (fileID > -1) {
+        nc_close(fileID);
+    }
+}
+
+/**
+@brief Store estimated weather-generator coefficients in netCDF input files.
+
+Writes the coefficients for active sites without errors to the corresponding
+Markov variable files so that they can be read as future weather-generator
+inputs. Failed sites retain the netCDF fill value.
+
+@param[in] SW_Domain Domain state, input file paths, and site indexing
+@param[in] SW_Runs Array of simulation runs containing estimated coefficients
+@param[in] siteLogs Site-specific logging states
+@param[in,out] LogInfo Logging state updated on file or write errors
+*/
+void SW_NCIN_store_est_wgen_coeffs(
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *SW_Runs,
+    const LOG_INFO *siteLogs,
+    LOG_INFO *LogInfo
+) {
+    const Bool simDomDiscrete = SW_Domain->isSimDomDiscrete;
+    const IntU nVars = numVarsInKey[eSW_InMarkov];
+    const IntU lastProbVar = 4;
+    const size_t nSpatDims = simDomDiscrete ? 1 : 2;
+    const IntU pptAvgIndex = 3;
+    const IntU pptSDIndex = 4;
+
+    int fileID = -1;
+    const size_t domSize =
+        SW_Domain->domCounts[eSW_InDomain][0] *
+        (simDomDiscrete ? 1 : SW_Domain->domCounts[eSW_InDomain][1]);
+    size_t nSites = SW_Domain->nActiveSuidsProc;
+    size_t *siteIndices = SW_Domain->actSiteIdx[eSW_InDomain];
+    size_t offset;
+    size_t timeSize;
+    char *fileName;
+    char *varName;
+
+    int varID;
+
+    size_t start[3] = {0};
+    size_t count[3] = {0};
+
+    double *writeVals = (double *) Mem_Malloc(
+        sizeof(double) * MAX_DAYS * domSize,
+        "SW_NCIN_store_est_wgen_coeffs",
+        LogInfo
+    );
+    checkReturn(LogInfo->stopRun);
+
+    for (IntU var = 1; var < nVars; var++) {
+        varID = -1;
+
+        fileName = SW_Domain->SW_PathInputs.ncInFiles[eSW_InMarkov][var];
+        varName =
+            SW_Domain->netCDFInput.inVarInfo[eSW_InMarkov][var][INNCVARNAME];
+
+        SW_NC_open_mode(fileName, NC_WRITE, &fileID, LogInfo);
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
+
+        timeSize = (var <= lastProbVar) ? MAX_DAYS : MAX_WEEKS;
+
+        start[0] = SW_Domain->domStartIndex[eSW_InDomain][0];
+        count[0] = SW_Domain->domCounts[eSW_InDomain][0];
+
+        if (!simDomDiscrete) {
+            start[1] = SW_Domain->domStartIndex[eSW_InDomain][1];
+            count[1] = SW_Domain->domCounts[eSW_InDomain][1];
+        }
+
+        start[nSpatDims] = 0;
+        count[nSpatDims] = timeSize;
+
+        for (size_t val = 0; val < MAX_DAYS * domSize; val++) {
+            writeVals[val] = NC_FILL_DOUBLE;
+        }
+
+        for (size_t site = 0; site < nSites; site++) {
+            if (siteLogs[site].stopRun) {
+                continue;
+            }
+
+            const double *const vals[] = {
+                SW_Runs[site].MarkovIn.wetprob,
+                SW_Runs[site].MarkovIn.dryprob,
+                SW_Runs[site].MarkovIn.avg_ppt,
+                SW_Runs[site].MarkovIn.std_ppt,
+                SW_Runs[site].MarkovIn.wTempMax,
+                SW_Runs[site].MarkovIn.wTempMin,
+                SW_Runs[site].MarkovIn.tMaxVar,
+                SW_Runs[site].MarkovIn.tMaxMinCovar,
+                SW_Runs[site].MarkovIn.tMinVar,
+                SW_Runs[site].MarkovIn.cfxw,
+                SW_Runs[site].MarkovIn.cfxd,
+                SW_Runs[site].MarkovIn.cfnw,
+                SW_Runs[site].MarkovIn.cfnd
+            };
+
+            offset = timeSize * siteIndices[site];
+
+            for (size_t timeUnit = 0; timeUnit < timeSize; timeUnit++) {
+                writeVals[offset + timeUnit] = vals[var - 1][timeUnit];
+
+                if (var == pptAvgIndex || var == pptSDIndex) {
+                    // cm to mm
+                    writeVals[offset + timeUnit] *= 10;
+                }
+            }
+        }
+
+#if defined(SWMPI)
+        SW_NC_get_var_identifier(fileID, varName, &varID, LogInfo);
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
+
+        SW_NC_toggle_par_access(fileID, varID, NC_COLLECTIVE, LogInfo);
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
+#endif
+
+        SW_NC_write_vals(
+            &varID, fileID, varName, writeVals, start, count, LogInfo
+        );
+        checkJumpToLabel(LogInfo->stopRun, closeFile);
+
+        nc_close(fileID);
+        fileID = -1;
+    }
+
+closeFile:
+    if (fileID > -1) {
+        nc_close(fileID);
+    }
+
+    if (!isnull(writeVals)) {
+        free((void *) writeVals);
+    }
 }

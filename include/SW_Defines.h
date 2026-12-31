@@ -299,7 +299,7 @@ typedef unsigned short OutPeriod;
 #define SW_OUTNMAXVARS MAX_NSPECIES
 
 /** Number of keys that will be read-in for input netCDFs */
-#define SW_NINKEYSNC 8
+#define SW_NINKEYSNC 9
 
 /** NetCDF domain constants */
 #define NC_DIMS 2

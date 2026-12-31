@@ -15,6 +15,27 @@
 7			# Seed random number generator for weather generator (only used if SOILWAT2)
 			# (seed with 0 to use current time)
 
+0                       # Estimate weather generator coefficients from available weather:
+                        # Text mode: with estimation on, use both existing coefficient files
+                        #   and skip estimation with a warning, or estimate and create both if
+                        #   neither exists. If only one exists, stop with an error.
+                        #   With estimation off, both coefficient files must exist.
+                        # netCDF mode: all `inMarkov` variables except the index must be
+                        #   enabled or disabled together in SW2_netCDF_input_variables.tsv.
+                        #   With `inMarkov` enabled, a restart requires all coefficient files;
+                        #   they are read and estimation is disabled with a warning.
+                        #   On a new run, estimation requires that no coefficient file exists;
+                        #   with estimation off, all coefficient files must exist and are read.
+                        #   With `inMarkov` disabled, estimation is not allowed; text files are read.
+                        #   Required time_coverage_start and time_coverage_end global attributes
+                        #   must match the estimation years below. Missing coefficients read
+                        #   from netCDF or remaining after estimation cause the affected site
+                        #   to fail; failed sites' estimated coefficients are not stored.
+
+none                    # Imputation method to use on missing estimated weather generator coefficients if estimation is enabled (options: none - default, mean)
+
+1980                    # Start year of weather generator coefficient estimations of weather coefficients want to mimic
+2010                    # End year of weather generator coefficient estimations of weather coefficients want to mimic
 
 #--- Flags to fix small problems in weather inputs
 0           # Swap min/max if min > max (air temperature, relative humidity)
