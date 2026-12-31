@@ -15478,8 +15478,7 @@ void SW_NCIN_create_mkv_wgen_coeff_files(
                 }
             }
 
-            freqStr = (char *) ((var <= probLastIndex) ? pd2longstr[eSW_Day] :
-                                                         pd2longstr[eSW_Week]);
+            freqStr = (var <= probLastIndex) ? (char *) "day" : (char *) "week";
             SW_NC_create_template(
                 SW_Domain->isSimDomDiscrete,
                 SW_Domain->SW_PathInputs.ncInFiles[eSW_InDomain][0],
