@@ -147,7 +147,7 @@ Bool SW_NCIN_check_progress(
 );
 
 void SW_NCIN_alloc_weather_indices_years(
-    unsigned int ***ncWeatherStartEndIndices,
+    unsigned int **ncWeathYrStartIndex,
     unsigned int numStartEndIndices,
     unsigned int **numDaysInYear,
     unsigned int numYears,
@@ -310,16 +310,20 @@ size_t SW_NCIN_calc_dyn_mem(
     SW_NETCDF_IN *netCDFInputs,
     SW_PATH_INPUTS *SW_PathInputs,
     size_t nSites,
-    TimeInt n_years,
     TimeInt startDoy
 );
+
+void SW_NCIN_check_mkv_time_coverage(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
 
 void SW_NCIN_create_mkv_wgen_coeff_files(
     SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo
 );
 
 void SW_NCIN_store_est_wgen_coeffs(
-    SW_DOMAIN *SW_Domain, SW_RUN *SW_Runs, LOG_INFO *LogInfo
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *SW_Runs,
+    const LOG_INFO *siteLogs,
+    LOG_INFO *LogInfo
 );
 
 #ifdef SWDEBUG

@@ -402,7 +402,7 @@ void SW_F_init_ptrs(SW_PATH_INPUTS *SW_PathInputs) {
 
     SW_PathInputs->ncWeatherInFiles = NULL;
     SW_PathInputs->ncWeatherInStartEndYrs = NULL;
-    SW_PathInputs->ncWeatherStartEndIndices = NULL;
+    SW_PathInputs->ncWeathYrStartIndex = NULL;
     SW_PathInputs->numSoilVarLyrs = NULL;
     SW_PathInputs->numDaysInYear = NULL;
     SW_PathInputs->openInWeathFileID = NULL;
@@ -527,16 +527,9 @@ void SW_F_deconstruct(SW_PATH_INPUTS *SW_PathInputs) {
         SW_PathInputs->openInWeathFileID = NULL;
     }
 
-    if (!isnull(SW_PathInputs->ncWeatherStartEndIndices)) {
-        for (file = 0; file < numFiles; file++) {
-            if (!isnull(SW_PathInputs->ncWeatherStartEndIndices[file])) {
-                free((void *) SW_PathInputs->ncWeatherStartEndIndices[file]);
-                SW_PathInputs->ncWeatherStartEndIndices[file] = NULL;
-            }
-        }
-
-        free((void *) SW_PathInputs->ncWeatherStartEndIndices);
-        SW_PathInputs->ncWeatherStartEndIndices = NULL;
+    if (!isnull(SW_PathInputs->ncWeathYrStartIndex)) {
+        free((void *) SW_PathInputs->ncWeathYrStartIndex);
+        SW_PathInputs->ncWeathYrStartIndex = NULL;
     }
 
     if (!isnull(SW_PathInputs->ncWeatherInFiles)) {

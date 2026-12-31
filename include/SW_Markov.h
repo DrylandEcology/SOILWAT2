@@ -75,6 +75,10 @@ void SW_MKV_handle_wgen_coeffs(
 
 void SW_MKV_check_wgen_setup(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo);
 
+void SW_MKV_check_wgen_coeffs(
+    const SW_RUN *SW_Runs, size_t nSites, LOG_INFO *siteLogs
+);
+
 void SW_MKV_est_weath_gen_coeff(
     SW_DOMAIN *SW_Domain,
     SW_RUN *sw_template,
