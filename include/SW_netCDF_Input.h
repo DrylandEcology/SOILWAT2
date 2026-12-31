@@ -147,7 +147,7 @@ Bool SW_NCIN_check_progress(
 );
 
 void SW_NCIN_alloc_weather_indices_years(
-    unsigned int ***ncWeatherStartEndIndices,
+    unsigned int **ncWeathYrStartIndex,
     unsigned int numStartEndIndices,
     unsigned int **numDaysInYear,
     unsigned int numYears,
@@ -310,7 +310,6 @@ size_t SW_NCIN_calc_dyn_mem(
     SW_NETCDF_IN *netCDFInputs,
     SW_PATH_INPUTS *SW_PathInputs,
     size_t nSites,
-    TimeInt n_years,
     TimeInt startDoy
 );
 

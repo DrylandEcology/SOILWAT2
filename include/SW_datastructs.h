@@ -1585,7 +1585,7 @@ typedef struct {
                                         every number of files within every
                                         variable, and 2 values for start/end */
 
-    unsigned int **ncWeatherStartEndIndices;
+    unsigned int *ncWeathYrStartIndex;
     unsigned int weathStartFileIndex;
     unsigned int *numDaysInYear;
 

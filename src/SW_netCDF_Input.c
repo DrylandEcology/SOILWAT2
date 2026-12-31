@@ -6028,11 +6028,9 @@ static void get_temporal_vals(
 file-specific indices to know the start/end indices of the temporal
 dimension for weather
 
-@param[out] ncWeatherStartEndIndices Start/end indices for the current
+@param[out] ncWeathYrStartIndex Start/end indices for the current
 weather input file
 @param[in] timeVals List of time values from the current weather input file
-@param[in] numDays A value specifying the number of days within the current
-year we are calculating indices for (base0)
 @param[in] timeSize Time dimension size
 @param[in] target Start temporal value that we will search for to get the
 index
@@ -6041,9 +6039,8 @@ index
 @param[out] LogInfo Holds information dealing with logfile output
 */
 static void get_startend_indices(
-    unsigned int *ncWeatherStartEndIndices,
+    unsigned int *ncWeathYrStartIndex,
     const double *timeVals,
-    unsigned int numDays,
     size_t timeSize,
     double target,
     char *fileName,
@@ -6064,8 +6061,7 @@ static void get_startend_indices(
             left = middle + 1;
         } else {
             /* Set start/end indices */
-            ncWeatherStartEndIndices[0] = middle;
-            ncWeatherStartEndIndices[1] = middle + numDays;
+            *ncWeathYrStartIndex = middle;
 
             return; /* No longer search for results, they were found */
         }
@@ -6242,8 +6238,8 @@ static void calc_temporal_weather_indices(
     Bool lastYear;
     double *timeVals = NULL;
     size_t timeSize = 0;
-    int tempStart = -1;
     char *calOverride = NULL;
+    TimeInt yearIndex;
 
     const TimeInt nYearsInWeathFiles =
         SW_PathInputs->ncWeatherInStartEndYrs[numWeathFiles - 1][1] -
@@ -6301,8 +6297,8 @@ static void calc_temporal_weather_indices(
     hasCalOverride = (Bool) (strcmp(calOverride, "NA") != 0);
 
     SW_NCIN_alloc_weather_indices_years(
-        &SW_PathInputs->ncWeatherStartEndIndices,
-        numWeathFiles,
+        &SW_PathInputs->ncWeathYrStartIndex,
+        nYearsInWeathFiles,
         &SW_PathInputs->numDaysInYear,
         nYearsInWeathFiles,
         LogInfo
@@ -6316,6 +6312,8 @@ static void calc_temporal_weather_indices(
 
     /* Go through each year and get the indices within the input file(s) */
     for (year = startWeathYear; year <= endWeathYear; year++) {
+        yearIndex = year - startWeathYear;
+
         if ((year < startYr || year > endYr) &&
             (!estWeathGenCoeff || (year < estStartYr || year > estEndYr))) {
 
@@ -6340,16 +6338,12 @@ static void calc_temporal_weather_indices(
                 goto freeMem;
             }
 
-            SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0] =
-                (unsigned int) tempStart;
-
             while (SW_PathInputs->ncWeatherInStartEndYrs[fileIndex][1] < year) {
                 fileIndex++;
             }
             nc_close(ncFileID);
 
             ncFileID = -1;
-            tempStart = -1;
         }
 
         fileName = weathInFiles[fileIndex];
@@ -6461,9 +6455,8 @@ static void calc_temporal_weather_indices(
             }
         }
         get_startend_indices(
-            SW_PathInputs->ncWeatherStartEndIndices[fileIndex],
+            &SW_PathInputs->ncWeathYrStartIndex[yearIndex],
             timeVals,
-            SW_PathInputs->numDaysInYear[year - startWeathYear] - 1, /* base0 */
             timeSize,
             valDoy1,
             fileName,
@@ -6475,18 +6468,8 @@ static void calc_temporal_weather_indices(
             goto freeMem;
         }
 
-        if (tempStart == -1) {
-            tempStart =
-                (int) SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0];
-        }
-
         free(timeVals);
         timeVals = NULL;
-    }
-
-    if (tempStart > -1) {
-        SW_PathInputs->ncWeatherStartEndIndices[fileIndex][0] =
-            (unsigned int) tempStart;
     }
 
 freeMem: {
@@ -10933,8 +10916,8 @@ static void read_weather_input(
     double **doubleMissVals =
         SW_Domain->SW_PathInputs.doubleMissVals[eSW_InWeather];
     int **dimOrderInVar = SW_Domain->netCDFInput.dimOrderInVar[eSW_InWeather];
-    unsigned int **weatherIndices =
-        SW_Domain->SW_PathInputs.ncWeatherStartEndIndices;
+    unsigned int *startWeathIndex =
+        SW_Domain->SW_PathInputs.ncWeathYrStartIndex;
     double scaleFactor;
     double addOffset;
     int latIndex;
@@ -10946,10 +10929,6 @@ static void read_weather_input(
     double ***tempWeatherHist = NULL;
     size_t writeIndex = 0;
     size_t inIdx;
-    TimeInt startYr;
-    TimeInt startWeathYear;
-    TimeInt firstUsedYrIdx;
-    TimeInt yearIdx;
     Bool spinup = SW_Domain->SW_SpinUp.spinup;
     Bool useIndexFile = SW_Domain->netCDFInput.useIndexFile[eSW_InWeather];
     size_t *actSiteIdx = (useIndexFile) ? SW_Domain->actSiteIdx[eSW_InWeather] :
@@ -10997,23 +10976,13 @@ static void read_weather_input(
             weathFileIndex++;
         }
 
-        count[timeIndex] = numDaysInYears[yearIndex];
-
         /* set_read_vals() recognizes NAN and nc-missingness as missing */
         tempVals[MAX_DAYS - 1] = NAN;
 
         varName = inVarInfo[varNum][INNCVARNAME];
 
-        /* `weatherIndices[file][0]` is the position of the first day of the
-           first used year of the file; `numDaysInYears[]` is indexed by
-           weather year (base0, relative to the first weather year) */
-        startYr = weathStartEndYrs[weathFileIndex][0];
-        startWeathYear = weathStartEndYrs[0][0];
-        firstUsedYrIdx = startYr - startWeathYear;
-        start[timeIndex] = weatherIndices[weathFileIndex][0];
-        for (yearIdx = firstUsedYrIdx; yearIdx < yearIndex; yearIdx++) {
-            start[timeIndex] += numDaysInYears[yearIdx];
-        }
+        count[timeIndex] = numDaysInYears[yearIndex];
+        start[timeIndex] = startWeathIndex[yearIndex];
 
         scaleFactor = scaleAddFactors[varNum][0];
         addOffset = scaleAddFactors[varNum][1];
@@ -11197,7 +11166,7 @@ closeFile:
 /**
 @brief Helper function to allocate weather input file indices
 
-@param[out] ncWeatherStartEndIndices Start/end indices for the current
+@param[out] ncWeathYrStartIndex Start/end indices for the current
 weather input file
 @param[in] numStartEndIndices Number of start/end index pairs
 @param[in] numDaysInYear A list of values specifying the number
@@ -11206,7 +11175,7 @@ of days within every year of the simulation
 @param[out] LogInfo Holds information dealing with logfile output
 */
 void SW_NCIN_alloc_weather_indices_years(
-    unsigned int ***ncWeatherStartEndIndices,
+    unsigned int **ncWeathYrStartIndex,
     unsigned int numStartEndIndices,
     unsigned int **numDaysInYear,
     unsigned int numYears,
@@ -11214,28 +11183,13 @@ void SW_NCIN_alloc_weather_indices_years(
 ) {
     unsigned int index;
 
-    (*ncWeatherStartEndIndices) = (unsigned int **) Mem_Malloc(
-        sizeof(unsigned int *) * numStartEndIndices,
+    (*ncWeathYrStartIndex) = (unsigned int *) Mem_Malloc(
+        sizeof(unsigned int) * numStartEndIndices,
         "SW_NCIN_alloc_weather_indices_years",
         LogInfo
     );
     if (LogInfo->stopRun) {
         return; /* Exit function prematurely due to error */
-    }
-
-    for (index = 0; index < numStartEndIndices; index++) {
-        (*ncWeatherStartEndIndices)[index] = NULL;
-    }
-
-    for (index = 0; index < numStartEndIndices; index++) {
-        (*ncWeatherStartEndIndices)[index] = (unsigned int *) Mem_Malloc(
-            sizeof(unsigned int) * 2,
-            "SW_NCIN_alloc_weather_indices_years",
-            LogInfo
-        );
-        if (LogInfo->stopRun) {
-            return; /* Exit function prematurely due to error */
-        }
     }
 
     (*numDaysInYear) = (unsigned int *) Mem_Malloc(
@@ -15059,7 +15013,6 @@ SW_NETCDF_IN
 holds basic information about input files and values
 @param[in] nSites Total number of active sites within the process'
 subdomain
-@param[in] n_years Number of years in simulation
 @param[in] startDoy First output day of the first year (StartDoy)
 
 @return Calculated total dynamically-allocated storage used by
@@ -15069,11 +15022,13 @@ size_t SW_NCIN_calc_dyn_mem(
     SW_NETCDF_IN *netCDFInputs,
     SW_PATH_INPUTS *SW_PathInputs,
     size_t nSites,
-    TimeInt n_years,
     TimeInt startDoy
 ) {
     const IntU nDomCoords = 4;
     const IntU nWeathFiles = SW_PathInputs->ncNumWeatherInFiles;
+    const TimeInt nWeathYears =
+        SW_PathInputs->ncWeatherInStartEndYrs[nWeathFiles - 1][0] -
+        SW_PathInputs->ncWeatherInStartEndYrs[0][0] + 1;
 
     size_t totNCInSize = 0;
     size_t strLen;
@@ -15186,12 +15141,13 @@ size_t SW_NCIN_calc_dyn_mem(
 
     // SW_PATH_INPUTS sizes
 
-    // "ncWeatherInStartEndYrs" + "ncWeatherStartEndIndices" values
-    totNCInSize += (size_t) (sizeof(unsigned int) * nWeathFiles *
-                             numVarsInKey[eSW_InWeather] * 2);
+    // "ncWeatherInStartEndYrs" + "ncWeathYrStartIndex" values
+    totNCInSize +=
+        (size_t) (sizeof(unsigned int) * (nWeathFiles + nWeathYears) *
+                  numVarsInKey[eSW_InWeather]);
 
     // "numDaysInYear" values
-    totNCInSize += (n_years * sizeof(unsigned int));
+    totNCInSize += (nWeathYears * sizeof(unsigned int));
 
     // "openInWeathFileID" values
     totNCInSize += (sizeof(int) * numVarsInKey[eSW_InWeather]);
