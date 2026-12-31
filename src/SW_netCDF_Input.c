@@ -2817,10 +2817,10 @@ static void check_inputkey_columns(
 static void test_markov_inputs(const Bool readInVars[], LOG_INFO *LogInfo) {
     const IntU nVars = numVarsInKey[eSW_InMarkov];
 
-    Bool anyEnabled = readInVars[1];
+    Bool anyEnabled = readInVars[0];
 
     for (IntU var = 1; var < nVars; var++) {
-        if (anyEnabled && !readInVars[var]) {
+        if (anyEnabled && !readInVars[var + 1]) {
             LogError(
                 LogInfo,
                 LOGERROR,
