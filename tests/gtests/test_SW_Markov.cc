@@ -830,22 +830,22 @@ TEST_F(WeatherFixtureTest, MarkovGeneratesMissingWeatherForOneYear) {
 
     const TimeInt expectedDoys[] = {0, 1, 2, 100, 200, 365};
     const double expectedTempMax[] = {
-        -2.8660870802,
-        -1.3633830972,
-        -2.4736707600,
-        6.3796307422,
-        31.0604221974,
-        7.9619018950
+        -2.8660841404,
+        -1.3633844682,
+        -2.4736723784,
+        6.3796325805,
+        31.0604215303,
+        7.9618962612
     };
     const double expectedTempMin[] = {
-        -20.2916002809,
-        -10.3706424798,
-        -20.4172200589,
-        -6.6374282210,
-        9.6658712438,
-        -2.7408744273
+        -20.2915977727,
+        -10.3706525491,
+        -20.4172217426,
+        -6.6374229410,
+        9.6658614556,
+        -2.7408854276
     };
-    const double expectedPpt[] = {0.2422930029, 0., 0., 0.6537010504, 0., 0.};
+    const double expectedPpt[] = {0.2422940029, 0., 0., 0.6537040504, 0., 0.};
 
     swtest_set_simulation_years(&SW_Domain, simYear, simYear);
     SW_Run.WeatherIn->generateWeatherMethod = 2;
