@@ -15595,15 +15595,20 @@ closeFile:
 /**
 @brief Store estimated weather-generator coefficients in netCDF input files.
 
-Writes the coefficients for all active sites to the corresponding Markov
-variable files so that they can be read as future weather-generator inputs.
+Writes the coefficients for active sites without errors to the corresponding
+Markov variable files so that they can be read as future weather-generator
+inputs. Failed sites retain the netCDF fill value.
 
 @param[in] SW_Domain Domain state, input file paths, and site indexing
 @param[in] SW_Runs Array of simulation runs containing estimated coefficients
+@param[in] siteLogs Site-specific logging states
 @param[in,out] LogInfo Logging state updated on file or write errors
 */
 void SW_NCIN_store_est_wgen_coeffs(
-    SW_DOMAIN *SW_Domain, SW_RUN *SW_Runs, LOG_INFO *LogInfo
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *SW_Runs,
+    const LOG_INFO *siteLogs,
+    LOG_INFO *LogInfo
 ) {
     const Bool simDomDiscrete = SW_Domain->isSimDomDiscrete;
     const IntU nVars = numVarsInKey[eSW_InMarkov];
@@ -15663,6 +15668,10 @@ void SW_NCIN_store_est_wgen_coeffs(
         }
 
         for (size_t site = 0; site < nSites; site++) {
+            if (siteLogs[site].stopRun) {
+                continue;
+            }
+
             const double *const vals[] = {
                 SW_Runs[site].MarkovIn.wetprob,
                 SW_Runs[site].MarkovIn.dryprob,

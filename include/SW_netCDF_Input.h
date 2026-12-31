@@ -320,7 +320,10 @@ void SW_NCIN_create_mkv_wgen_coeff_files(
 );
 
 void SW_NCIN_store_est_wgen_coeffs(
-    SW_DOMAIN *SW_Domain, SW_RUN *SW_Runs, LOG_INFO *LogInfo
+    SW_DOMAIN *SW_Domain,
+    SW_RUN *SW_Runs,
+    const LOG_INFO *siteLogs,
+    LOG_INFO *LogInfo
 );
 
 #ifdef SWDEBUG
