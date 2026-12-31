@@ -15351,7 +15351,7 @@ void SW_NCIN_check_mkv_time_coverage(SW_DOMAIN *SW_Domain, LOG_INFO *LogInfo) {
     TimeInt startYear = SW_Domain->SW_ConstInfo.WeatherIn.estYrStart;
     TimeInt endYear = SW_Domain->SW_ConstInfo.WeatherIn.estYrEnd;
 
-    for (IntU var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
+    for (int var = 1; var < numVarsInKey[eSW_InMarkov]; var++) {
         check_mkv_file_time_coverage(files[var], startYear, endYear, LogInfo);
         if (LogInfo->stopRun) {
             return;
