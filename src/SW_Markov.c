@@ -1087,7 +1087,7 @@ static void calc_markov_covar_info(
             wTempMax[week] = coeffInfo->wTmax_C[week];
         }
         if ((!coeffInfo->wTMinMissing[week] || removeMissing) &&
-            coeffInfo->nValidDaysWeekMax[week] > 0) {
+            coeffInfo->nValidDaysWeekMin[week] > 0) {
 
             wTempMin[week] = coeffInfo->wTmin_C[week];
         }
